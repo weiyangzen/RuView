@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:58:38 +0800
+Generated at: 2026-04-05 05:59:52 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -363,7 +363,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/test/Makefile
 - [x] [FILE] firmware/esp32-csi-node/test/fuzz_csi_serialize.c
 - [x] [FILE] firmware/esp32-csi-node/test/fuzz_edge_enqueue.c
-- [ ] [FILE] firmware/esp32-csi-node/test/fuzz_nvs_config.c
+- [x] [FILE] firmware/esp32-csi-node/test/fuzz_nvs_config.c
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_err.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_log.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_stubs.c
