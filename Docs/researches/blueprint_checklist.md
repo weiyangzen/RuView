@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:49:52 +0800
+Generated at: 2026-04-05 05:50:12 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -309,7 +309,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] .swarm/schema.sql
 - [ ] [FILE] .swarm/state.json
 - [ ] [FILE] .vscode/launch.json
-- [ ] [FILE] Makefile
+- [x] [FILE] Makefile
 - [ ] [FILE] benchmark_baseline.json
 - [ ] [FILE] data/recordings/pretrain-1775182186.csi.meta.json
 - [ ] [FILE] deploy.sh
