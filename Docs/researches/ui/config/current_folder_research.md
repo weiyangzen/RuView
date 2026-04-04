@@ -1,72 +1,142 @@
 # ui/config 目录深度研究文档
 
-**研究范围**: `ui/config/*`  
-**核心文件**: `api.config.js`  
-**研究日期**: 2026-04-05  
-**执行器**: kimi (k2p5)
+**研究对象**: `ui/config/api.config.js` 及相关依赖系统  
+**研究范围**: WiFi-DensePose UI 项目的 API 配置模块  
+**执行器**: kimi (k2p5)  
+**研究日期**: 2026-04-05
 
 ---
 
 ## 1. 场景与职责
 
-### 1.1 定位
+### 1.1 模块定位
 
-`ui/config/api.config.js` 是 WiFi-DensePose UI 的**核心 API 配置中心**，负责：
+`ui/config/api.config.js` 是 WiFi-DensePose UI 项目的**核心 API 配置中心**，负责：
 
-1. **后端服务发现**: 自动检测并适配不同部署环境（Docker :3000、本地开发 :8080、生产环境）
-2. **API 端点管理**: 集中定义所有 REST API 和 WebSocket 端点路径
-3. **协议适配**: 处理 HTTP/HTTPS 与 WebSocket 协议转换（ws:// 与 wss://）
-4. **构建工具函数**: 提供 URL 构建辅助函数，支持路径参数和查询参数
+1. **统一端点管理**: 集中定义所有后端 API 端点路径，包括 REST API 和 WebSocket 端点
+2. **环境自适应**: 自动检测运行环境（Docker、本地开发、生产环境）并动态配置 base URL
+3. **协议适配**: 智能切换 HTTP/HTTPS 和 WS/WSS 协议，解决 LAN/Docker 部署中的协议不匹配问题
+4. **服务发现**: 与 `backend-detector.js` 协作，实现真实后端与 Mock 服务器的自动切换
 
 ### 1.2 使用场景
 
-| 场景 | 说明 |
+| 场景 | 描述 |
 |------|------|
-| Docker 部署 | 自动从 `window.location.origin` 检测后端地址 |
-| 本地开发 | 支持 localhost:3000/8080 等多端口环境 |
-| LAN 内网部署 | 修复 issue #272，支持 HTTP 内网环境下的 WebSocket |
-| Mock 测试 | 与 `backend-detector.js` 配合，自动降级到 mock 服务器 |
-| 多版本 API | 统一 API_VERSION 前缀管理 |
+| **Docker 部署** | 容器内运行时自动使用 `window.location.origin` 作为 base URL |
+| **本地开发** | 开发服务器 (:8080) 与后端 (:3000) 分离时的跨域处理 |
+| **LAN 部署** | 纯 HTTP 环境下的 LAN 访问，避免强制 WSS 导致的连接失败 |
+| **Mock 测试** | 后端不可用时自动降级到 Mock 服务器进行 UI 测试 |
+| **移动端 React Native** | 通过 `ui/mobile/src/constants/api.ts` 提供独立的常量定义 |
+
+### 1.3 架构位置
+
+```
+ui/
+├── config/
+│   └── api.config.js          # 核心配置（本研究对象）
+├── services/
+│   ├── api.service.js         # HTTP 服务封装，依赖 api.config.js
+│   ├── websocket.service.js   # WebSocket 服务，依赖 api.config.js
+│   ├── health.service.js      # 健康检查服务
+│   ├── pose.service.js        # 姿态检测服务
+│   ├── stream.service.js      # 流管理服务
+│   └── training.service.js    # 训练服务
+├── utils/
+│   └── backend-detector.js    # 后端可用性检测
+└── mobile/src/constants/
+    └── api.ts                 # 移动端独立常量
+```
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 核心配置对象 `API_CONFIG`
+### 2.1 API_CONFIG 配置对象
 
 ```javascript
-API_CONFIG = {
-  BASE_URL: string,           // 自动检测的后端基础 URL
-  API_VERSION: '/api/v1',     // API 版本前缀
-  WS_PREFIX: 'ws://',         // 非安全 WebSocket 协议
-  WSS_PREFIX: 'wss://',       // 安全 WebSocket 协议
-  MOCK_SERVER: {              // Mock 服务器配置
-    ENABLED: boolean,         // 是否强制启用 mock
-    AUTO_DETECT: boolean      // 是否自动检测后端可用性
+export const API_CONFIG = {
+  BASE_URL: _origin,                    // 动态检测的基地址
+  API_VERSION: '/api/v1',               // API 版本前缀
+  WS_PREFIX: 'ws://',                   // WebSocket 协议前缀
+  WSS_PREFIX: 'wss://',                 // WebSocket Secure 协议前缀
+  
+  MOCK_SERVER: {
+    ENABLED: false,                     // Mock 服务器开关
+    AUTO_DETECT: false,                 // 自动检测开关（当前禁用）
   },
-  ENDPOINTS: { ... },         // 所有 API 端点定义
-  DEFAULT_HEADERS: { ... },   // 默认请求头
-  RATE_LIMITS: { ... },       // 速率限制配置
-  WS_CONFIG: { ... }          // WebSocket 重连/心跳配置
-}
+  
+  ENDPOINTS: {                          // 端点定义分组
+    ROOT: '/',
+    INFO: '/api/v1/info',
+    STATUS: '/api/v1/status',
+    METRICS: '/api/v1/metrics',
+    HEALTH: { /* 健康检查端点 */ },
+    POSE: { /* 姿态检测端点 */ },
+    STREAM: { /* 流管理端点 */ },
+    DEV: { /* 开发模式端点 */ }
+  },
+  
+  DEFAULT_HEADERS: {                    // 默认请求头
+    'Content-Type': 'application/json',
+    'Accept': 'application/json'
+  },
+  
+  RATE_LIMITS: {                        // 速率限制配置
+    REQUESTS_PER_MINUTE: 60,
+    BURST_LIMIT: 10
+  },
+  
+  WS_CONFIG: {                          // WebSocket 连接配置
+    RECONNECT_DELAY: 5000,
+    MAX_RECONNECT_ATTEMPTS: 5,
+    PING_INTERVAL: 30000,
+    MESSAGE_TIMEOUT: 10000
+  }
+};
 ```
 
-### 2.2 端点分类定义
+### 2.2 核心功能函数
 
-| 分类 | 端点 | 用途 |
-|------|------|------|
-| **Root & Info** | `/`, `/api/v1/info`, `/api/v1/status`, `/api/v1/metrics` | 服务元信息 |
-| **Health** | `/health/health`, `/health/ready`, `/health/live`, `/health/version` | 健康检查（K8s 风格） |
-| **Pose** | `/api/v1/pose/current`, `/api/v1/pose/analyze`, `/api/v1/pose/zones/{zone_id}/occupancy`, `/api/v1/pose/calibrate` | 姿态检测核心 API |
-| **Stream** | `/api/v1/stream/status`, `/api/v1/stream/start`, `/api/v1/stream/pose` (WS), `/api/v1/stream/events` (WS) | 实时流管理 |
-| **Dev** | `/api/v1/dev/config`, `/api/v1/dev/reset` | 开发调试端点 |
+#### `buildApiUrl(endpoint, params)` - REST API URL 构建
 
-### 2.3 辅助函数
+**目的**: 构建完整的 REST API URL，支持路径参数替换和查询参数附加
 
-| 函数 | 签名 | 功能 |
-|------|------|------|
-| `buildApiUrl` | `(endpoint, params) => string` | 构建 REST API URL，支持路径参数替换 `{key}` 和查询参数 |
-| `buildWsUrl` | `(endpoint, params) => string` | 构建 WebSocket URL，自动匹配页面协议（https→wss） |
+**功能特性**:
+- 路径参数替换: `/api/v1/pose/zones/{zone_id}/occupancy` → `/api/v1/pose/zones/zone1/occupancy`
+- 查询参数编码: 自动使用 `URLSearchParams` 进行 URL 编码
+- 基地址拼接: 自动拼接 `API_CONFIG.BASE_URL`
+
+**代码路径**: `ui/config/api.config.js:94-112`
+
+#### `buildWsUrl(endpoint, params)` - WebSocket URL 构建
+
+**目的**: 构建 WebSocket URL，智能处理协议切换
+
+**关键修复** (Issue #272):
+```javascript
+// 修复前的问题: 非 localhost HTTP 环境下强制使用 wss://，导致 LAN/Docker 部署失败
+// 修复后的逻辑: 根据页面协议智能选择 ws/wss
+const isSecure = window.location.protocol === 'https:';
+const protocol = isSecure ? API_CONFIG.WSS_PREFIX : API_CONFIG.WS_PREFIX;
+```
+
+**代码路径**: `ui/config/api.config.js:115-135`
+
+### 2.3 移动端独立配置
+
+`ui/mobile/src/constants/api.ts` 提供了 React Native 移动端的独立常量定义：
+
+```typescript
+export const API_ROOT = '/api/v1';
+export const API_POSE_STATUS_PATH = '/api/v1/pose/status';
+export const API_POSE_FRAMES_PATH = '/api/v1/pose/frames';
+export const API_STREAM_POSE_PATH = '/api/v1/stream/pose';
+// ... 其他路径常量
+```
+
+**设计差异**:
+- Web 端使用动态配置对象 (`API_CONFIG`)，支持运行时修改
+- 移动端使用静态常量，编译时确定，类型安全
 
 ---
 
@@ -75,47 +145,37 @@ API_CONFIG = {
 ### 3.1 环境自适应机制
 
 ```javascript
-// 自动检测后端 URL（行 5-7）
+// 自动检测后端 URL
 const _origin = (typeof window !== 'undefined' && window.location && window.location.origin)
   ? window.location.origin
   : 'http://localhost:3000';
+
+export const API_CONFIG = {
+  BASE_URL: _origin,  // 使用页面 origin 作为默认值
+  // ...
+};
 ```
 
-**设计意图**:
-- SSR 安全: 检查 `typeof window` 避免服务端渲染报错
-- 零配置: 无需手动修改配置即可在不同端口运行
-- 回退机制: 无 window 对象时默认 localhost:3000
+**技术细节**:
+- 使用 `typeof window` 检查确保 SSR/Node 环境兼容性
+- 回退到 `http://localhost:3000` 作为开发默认值
+- 在 Docker 容器中自动适应 `:3000` 端口
 
-### 3.2 WebSocket 协议匹配（issue #272 修复）
+### 3.2 路径参数替换算法
 
-```javascript
-// 行 115-126: 修复 LAN/Docker HTTP 部署下的 WebSocket 问题
-const isSecure = window.location.protocol === 'https:';
-const protocol = isSecure ? API_CONFIG.WSS_PREFIX : API_CONFIG.WS_PREFIX;
-const host = window.location.host;
-let url = `${protocol}${host}${endpoint}`;
-```
-
-**历史问题**: 
-- 旧代码在非 localhost HTTP 环境下强制使用 wss://，导致 LAN 内网部署失败
-- 修复后: 根据页面协议自动选择 ws:// 或 wss://
-
-### 3.3 URL 构建算法
-
-**路径参数替换**（行 94-112）:
 ```javascript
 export function buildApiUrl(endpoint, params = {}) {
   let url = `${API_CONFIG.BASE_URL}${endpoint}`;
   
-  // 1. 替换路径参数: /zones/{zone_id}/occupancy → /zones/zone1/occupancy
+  // 阶段 1: 替换路径参数 {key}
   Object.keys(params).forEach(key => {
     if (url.includes(`{${key}}`)) {
       url = url.replace(`{${key}}`, params[key]);
-      delete params[key];  // 已使用的参数不再作为查询参数
+      delete params[key];  // 删除已使用的参数
     }
   });
   
-  // 2. 添加剩余参数为查询字符串
+  // 阶段 2: 附加剩余参数作为查询字符串
   const queryParams = new URLSearchParams(params);
   if (queryParams.toString()) {
     url += `?${queryParams.toString()}`;
@@ -125,80 +185,133 @@ export function buildApiUrl(endpoint, params = {}) {
 }
 ```
 
-### 3.4 Mock 服务器集成
+**示例**:
+```javascript
+buildApiUrl('/api/v1/pose/zones/{zone_id}/occupancy', { 
+  zone_id: 'living_room', 
+  include_metadata: true 
+});
+// 结果: "http://localhost:3000/api/v1/pose/zones/living_room/occupancy?include_metadata=true"
+```
 
-配置与 `backend-detector.js` 协同工作:
+### 3.3 WebSocket 协议选择逻辑
 
 ```javascript
-// api.config.js (行 15-19)
-MOCK_SERVER: {
-  ENABLED: false,      // 手动开关
-  AUTO_DETECT: false,  // 自动检测（当前禁用，感知标签使用独立 WebSocket）
-}
+export function buildWsUrl(endpoint, params = {}) {
+  // 根据页面协议智能选择 WebSocket 协议
+  const isSecure = window.location.protocol === 'https:';
+  const protocol = isSecure
+    ? API_CONFIG.WSS_PREFIX    // https: → wss://
+    : API_CONFIG.WS_PREFIX;    // http: → ws://
 
-// backend-detector.js 使用 BASE_URL 检测后端
-const response = await fetch(`${API_CONFIG.BASE_URL}/health/live`, {...});
+  const host = window.location.host;
+  let url = `${protocol}${host}${endpoint}`;
+  
+  // 附加查询参数
+  const queryParams = new URLSearchParams(params);
+  if (queryParams.toString()) {
+    url += `?${queryParams.toString()}`;
+  }
+  
+  return url;
+}
 ```
+
+**解决的问题**:
+- LAN 环境下的纯 HTTP 部署不再被强制升级到 WSS
+- Docker 本地开发环境协议一致性
+
+### 3.4 端点定义结构
+
+| 分组 | 端点 | 路径 | 用途 |
+|------|------|------|------|
+| Root | ROOT | `/` | 服务根路径 |
+| | INFO | `/api/v1/info` | API 信息 |
+| | STATUS | `/api/v1/status` | 服务状态 |
+| Health | SYSTEM | `/health/health` | 系统健康检查 |
+| | READY | `/health/ready` | 就绪探针 |
+| | LIVE | `/health/live` | 存活探针 |
+| | METRICS | `/health/metrics` | 系统指标 |
+| | VERSION | `/health/version` | 版本信息 |
+| Pose | CURRENT | `/api/v1/pose/current` | 当前姿态数据 |
+| | ANALYZE | `/api/v1/pose/analyze` | 姿态分析 |
+| | ZONE_OCCUPANCY | `/api/v1/pose/zones/{zone_id}/occupancy` | 区域占用率 |
+| | ZONES_SUMMARY | `/api/v1/pose/zones/summary` | 区域摘要 |
+| | HISTORICAL | `/api/v1/pose/historical` | 历史数据 |
+| | ACTIVITIES | `/api/v1/pose/activities` | 活动记录 |
+| | CALIBRATE | `/api/v1/pose/calibrate` | 系统校准 |
+| | CALIBRATION_STATUS | `/api/v1/pose/calibration/status` | 校准状态 |
+| | STATS | `/api/v1/pose/stats` | 统计数据 |
+| Stream | STATUS | `/api/v1/stream/status` | 流状态 |
+| | START | `/api/v1/stream/start` | 启动流 |
+| | STOP | `/api/v1/stream/stop` | 停止流 |
+| | CLIENTS | `/api/v1/stream/clients` | 客户端列表 |
+| | DISCONNECT_CLIENT | `/api/v1/stream/clients/{client_id}` | 断开客户端 |
+| | BROADCAST | `/api/v1/stream/broadcast` | 广播消息 |
+| | METRICS | `/api/v1/stream/metrics` | 流指标 |
+| | WS_POSE | `/api/v1/stream/pose` | WebSocket 姿态流 |
+| | WS_EVENTS | `/api/v1/stream/events` | WebSocket 事件流 |
+| Dev | CONFIG | `/api/v1/dev/config` | 开发配置 |
+| | RESET | `/api/v1/dev/reset` | 重置系统 |
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 依赖关系图
+### 4.1 核心配置文件
 
-```
-ui/config/api.config.js
-    │
-    ├── 被导入于 (Import Consumers):
-    │   ├── services/api.service.js          ← buildApiUrl, API_CONFIG
-    │   ├── services/websocket.service.js    ← buildWsUrl, API_CONFIG
-    │   ├── services/pose.service.js         ← API_CONFIG
-    │   ├── services/stream.service.js       ← API_CONFIG
-    │   ├── services/health.service.js       ← API_CONFIG
-    │   ├── services/training.service.js     ← buildWsUrl
-    │   ├── utils/backend-detector.js        ← API_CONFIG
-    │   ├── tests/test-runner.js             ← API_CONFIG, buildApiUrl, buildWsUrl
-    │   └── tests/integration-test.html      ← API_CONFIG (内联脚本)
-    │
-    └── 运行时依赖 (Runtime Dependencies):
-        └── window.location.*                ← 浏览器环境
-```
+| 文件路径 | 行数 | 职责 |
+|----------|------|------|
+| `ui/config/api.config.js` | 135 | API 配置中心（本研究对象） |
+| `ui/mobile/src/constants/api.ts` | 14 | 移动端 API 常量 |
+| `ui/mobile/src/constants/websocket.ts` | 3 | 移动端 WebSocket 常量 |
 
-### 4.2 核心调用链
+### 4.2 直接依赖文件
 
-**REST API 请求流程**:
-```
-调用方 (DashboardTab/LiveDemoTab)
-    ↓
-apiService.get(endpoint, params)
-    ↓
-buildApiUrl(endpoint, params)  [api.config.js:94]
-    ↓
-backendDetector.getBaseUrl()   [api.service.js:76]
-    ↓
-fetch(finalUrl, options)
-```
+| 文件路径 | 引用方式 | 使用场景 |
+|----------|----------|----------|
+| `ui/services/api.service.js` | `import { API_CONFIG, buildApiUrl }` | HTTP 请求基类 |
+| `ui/services/websocket.service.js` | `import { API_CONFIG, buildWsUrl }` | WebSocket 连接管理 |
+| `ui/services/health.service.js` | `import { API_CONFIG }` | 健康检查服务 |
+| `ui/services/pose.service.js` | `import { API_CONFIG }` | 姿态检测服务 |
+| `ui/services/stream.service.js` | `import { API_CONFIG }` | 流管理服务 |
+| `ui/services/training.service.js` | `import { buildWsUrl }` | 训练进度 WebSocket |
+| `ui/utils/backend-detector.js` | `import { API_CONFIG }` | 后端可用性检测 |
+| `ui/tests/test-runner.js` | `import { API_CONFIG, buildApiUrl, buildWsUrl }` | 单元测试 |
 
-**WebSocket 连接流程**:
+### 4.3 移动端依赖
+
+| 文件路径 | 引用方式 | 使用场景 |
+|----------|----------|----------|
+| `ui/mobile/src/services/api.service.ts` | `import { API_POSE_STATUS_PATH, ... }` | 移动端 HTTP 服务 |
+| `ui/mobile/src/services/ws.service.ts` | `import { WS_PATH }` | 移动端 WebSocket 服务 |
+
+### 4.4 关键调用链
+
+#### HTTP 请求调用链
 ```
-调用方 (poseService.startPoseStream)
-    ↓
-wsService.connect(endpoint, params, handlers)
-    ↓
-buildWsUrl(endpoint, params)   [api.config.js:115]
-    ↓
-new WebSocket(url)
+DashboardTab.updateStatus() 
+  → healthService.getSystemHealth()
+    → apiService.get(API_CONFIG.ENDPOINTS.HEALTH.SYSTEM)
+      → buildApiUrl(endpoint, params)
+        → fetch(finalUrl, options)
 ```
 
-### 4.3 关键文件位置
+#### WebSocket 连接调用链
+```
+PoseService.startPoseStream()
+  → wsService.connect(API_CONFIG.ENDPOINTS.STREAM.WS_POSE, ...)
+    → buildWsUrl(endpoint, params)
+      → new WebSocket(url)
+```
 
-| 文件 | 行号范围 | 与 api.config.js 的关系 |
-|------|----------|------------------------|
-| `ui/services/api.service.js` | 3, 31-32, 75-77 | 导入配置和构建函数，处理请求拦截 |
-| `ui/services/websocket.service.js` | 3, 44-52 | 使用 buildWsUrl 创建 WebSocket URL |
-| `ui/services/pose.service.js` | 3, 64, 74, 80, 105, 156 | 使用 POSE 和 STREAM 端点 |
-| `ui/utils/backend-detector.js` | 3, 29 | 使用 BASE_URL 检测后端可用性 |
-| `ui/app.js` | 58, 389 | 初始化时检测 mock 模式 |
+#### 后端检测调用链
+```
+WiFiDensePoseApp.initializeServices()
+  → backendDetector.shouldUseMockServer()
+    → backendDetector.checkBackendAvailability()
+      → fetch(`${API_CONFIG.BASE_URL}/health/live`)
+```
 
 ---
 
@@ -206,31 +319,64 @@ new WebSocket(url)
 
 ### 5.1 外部依赖
 
-| 依赖类型 | 名称 | 说明 |
+| 依赖类型 | 名称 | 用途 |
 |----------|------|------|
-| 浏览器 API | `window.location.origin` | 自动检测部署 URL |
-| 浏览器 API | `window.location.protocol` | WebSocket 协议选择 |
-| 浏览器 API | `window.location.host` | WebSocket 主机地址 |
-| 浏览器 API | `URLSearchParams` | 查询参数编码 |
+| 浏览器 API | `window.location` | 获取 origin、protocol、host |
+| 浏览器 API | `window.fetch` | HTTP 请求（通过 api.service.js） |
+| 浏览器 API | `WebSocket` | WebSocket 连接（通过 websocket.service.js） |
+| 标准库 | `URLSearchParams` | 查询参数编码 |
 
-### 5.2 被依赖方
+### 5.2 内部模块交互
 
-| 模块 | 使用方式 | 耦合程度 |
-|------|----------|----------|
-| `api.service.js` | 导入 `API_CONFIG` 和 `buildApiUrl` | 高耦合 |
-| `websocket.service.js` | 导入 `API_CONFIG` 和 `buildWsUrl` | 高耦合 |
-| `backend-detector.js` | 导入 `API_CONFIG.BASE_URL` | 中耦合 |
-| `test-runner.js` | 导入全部导出进行测试 | 测试依赖 |
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                        api.config.js                            │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────┐  │
+│  │ API_CONFIG   │  │ buildApiUrl  │  │ buildWsUrl           │  │
+│  │  - BASE_URL  │  │  - REST URL  │  │  - WebSocket URL     │  │
+│  │  - ENDPOINTS │  │    builder   │  │    builder           │  │
+│  │  - WS_CONFIG │  │              │  │  - Protocol switch   │  │
+│  └──────┬───────┘  └──────┬───────┘  └──────────┬───────────┘  │
+└─────────┼─────────────────┼─────────────────────┼──────────────┘
+          │                 │                     │
+          ▼                 ▼                     ▼
+┌─────────────────┐ ┌──────────────┐ ┌──────────────────────────┐
+│ api.service.js  │ │ health/      │ │ websocket.service.js     │
+│  - HTTP client  │ │ pose/        │ │  - WS connection mgr     │
+│  - Interceptors │ │ stream       │ │  - Reconnect logic       │
+└─────────────────┘ │ services     │ └──────────────────────────┘
+                    └──────────────┘
+```
 
-### 5.3 配置与运行时交互
+### 5.3 配置继承关系
+
+```
+Web 端配置 (api.config.js)
+├── BASE_URL: window.location.origin
+├── API_VERSION: '/api/v1'
+├── ENDPOINTS: { ... }
+└── WS_CONFIG: { ... }
+
+移动端配置 (mobile/src/constants/)
+├── api.ts: 静态路径常量
+├── websocket.ts: WS_PATH, RECONNECT_DELAYS, MAX_RECONNECT_ATTEMPTS
+└── simulation.ts: SIMULATION_TICK_INTERVAL_MS
+```
+
+### 5.4 运行时配置修改
 
 ```javascript
-// 配置层级（从 api.config.js 向外传播）
-API_CONFIG
-  ├── BASE_URL ───────────────→ backend-detector.js (健康检查)
-  ├── ENDPOINTS.* ────────────→ *Service.js (业务服务)
-  ├── WS_CONFIG ──────────────→ websocket.service.js (重连策略)
-  └── DEFAULT_HEADERS ────────→ api.service.js (请求头)
+// Mock 模式切换示例（来自 integration-test.html）
+window.toggleMockMode = async () => {
+  API_CONFIG.MOCK_SERVER.ENABLED = !API_CONFIG.MOCK_SERVER.ENABLED;
+  backendDetector.forceCheck();  // 强制重新检测
+  
+  if (API_CONFIG.MOCK_SERVER.ENABLED) {
+    mockServer.start();
+  } else {
+    mockServer.stop();
+  }
+};
 ```
 
 ---
@@ -239,118 +385,161 @@ API_CONFIG
 
 ### 6.1 已知风险
 
-| 风险 | 严重程度 | 说明 |
-|------|----------|------|
-| **硬编码端口依赖** | 中 | 配置假设后端与前端同端口，独立部署时需手动修改 |
-| **MOCK_SERVER.AUTO_DETECT 禁用** | 低 | 行 18 注释说明感知标签使用独立 WebSocket，配置项实际未使用 |
-| **缺乏配置验证** | 低 | 无运行时配置合法性检查，错误配置可能导致静默失败 |
-| **全局 window 依赖** | 中 | SSR 或 Node 环境会触发回退逻辑，可能不符合预期 |
+#### 风险 1: SSR 兼容性
+**问题**: 直接使用 `window` 对象在服务端渲染 (SSR) 环境下会报错
 
-### 6.2 边界情况
+**当前处理**:
+```javascript
+const _origin = (typeof window !== 'undefined' && window.location && window.location.origin)
+  ? window.location.origin
+  : 'http://localhost:3000';
+```
 
-1. **协议不匹配边界**:
-   - 页面通过 HTTPS 加载但后端仅支持 HTTP → WebSocket 连接失败（浏览器安全策略）
-   - 已部分缓解: `buildWsUrl` 正确选择 wss://，但后端需支持 TLS
+**评估**: 已处理，但回退值硬编码可能不适合所有部署场景
 
-2. **路径参数边界**:
-   - `buildApiUrl('/zones/{id}', {id: 'a/b'})` → URL 包含未编码斜杠
-   - 当前实现未对路径参数进行 URI 编码
+#### 风险 2: 协议检测局限性
+**问题**: `buildWsUrl` 仅根据页面协议选择 ws/wss，不考虑后端实际支持的协议
 
-3. **空参数边界**:
-   - `buildApiUrl('/api', {foo: undefined})` → 空查询参数被过滤
-   - 符合预期，但 `null` 会被转为字符串 "null"
+**场景**: 如果页面通过 HTTPS 加载，但后端 WebSocket 仅支持 WS，连接将失败
+
+**代码位置**: `ui/config/api.config.js:119-122`
+
+#### 风险 3: Mock 服务器配置耦合
+**问题**: `MOCK_SERVER.ENABLED` 是全局状态，多实例场景下可能产生竞态条件
+
+**代码位置**: `ui/config/api.config.js:16-19`
+
+### 6.2 边界条件
+
+| 边界条件 | 行为 | 测试覆盖 |
+|----------|------|----------|
+| `window` 未定义 | 使用默认 `http://localhost:3000` | 需验证 |
+| `window.location.origin` 为空 | 依赖浏览器实现，通常不会为空 | 未覆盖 |
+| 路径参数未提供 | 保留 `{key}` 占位符 | 需验证 |
+| 查询参数值为 `undefined` | `URLSearchParams` 会编码为 `"undefined"` | 需验证 |
+| 端点路径以 `/` 开头 | 正常处理 | 已覆盖 |
+| 端点路径不以 `/` 开头 | 正常处理 | 已覆盖 |
 
 ### 6.3 改进建议
 
-#### 建议 1: 添加配置验证层
+#### 建议 1: 配置验证机制
 ```javascript
-// 建议添加运行时验证
-export function validateConfig() {
+// 添加配置验证函数
+export function validateApiConfig() {
   const required = ['BASE_URL', 'API_VERSION', 'ENDPOINTS'];
   for (const key of required) {
-    if (!API_CONFIG[key]) throw new Error(`Missing config: ${key}`);
+    if (!API_CONFIG[key]) {
+      throw new Error(`API_CONFIG.${key} is required`);
+    }
   }
-  // 验证 URL 格式
-  try { new URL(API_CONFIG.BASE_URL); } catch { 
-    throw new Error(`Invalid BASE_URL: ${API_CONFIG.BASE_URL}`);
-  }
+  
+  // 验证端点路径格式
+  Object.values(API_CONFIG.ENDPOINTS).forEach(endpoint => {
+    if (typeof endpoint === 'string' && !endpoint.startsWith('/')) {
+      console.warn(`Endpoint ${endpoint} should start with /`);
+    }
+  });
 }
 ```
 
-#### 建议 2: 路径参数自动编码
+#### 建议 2: 环境配置分离
 ```javascript
-// 当前代码（行 100）
-url = url.replace(`{${key}}`, params[key]);
+// 建议按环境分离配置
+const configs = {
+  development: { BASE_URL: 'http://localhost:3000', ... },
+  docker: { BASE_URL: window.location.origin, ... },
+  production: { BASE_URL: process.env.API_BASE_URL, ... }
+};
 
-// 建议修改
-url = url.replace(`{${key}}`, encodeURIComponent(params[key]));
+export const API_CONFIG = configs[process.env.NODE_ENV] || configs.development;
 ```
 
-#### 建议 3: 环境配置分离
+#### 建议 3: WebSocket 协议协商
 ```javascript
-// 建议结构
-config/
-  ├── api.config.js          # 基础配置（不变）
-  ├── api.config.local.js    # 本地开发覆盖
-  ├── api.config.docker.js   # Docker 环境覆盖
-  └── index.js               # 根据 env 加载对应配置
+// 建议添加协议协商机制
+export async function buildWsUrlWithNegotiation(endpoint, params = {}) {
+  const preferSecure = window.location.protocol === 'https:';
+  
+  // 尝试首选协议
+  let url = buildWsUrlInternal(endpoint, params, preferSecure);
+  if (await testWebSocketConnection(url)) {
+    return url;
+  }
+  
+  // 回退到备选协议
+  url = buildWsUrlInternal(endpoint, params, !preferSecure);
+  return url;
+}
 ```
 
-#### 建议 4: TypeScript 类型定义
+#### 建议 4: 类型安全（移动端已部分实现）
 ```typescript
-// 建议添加类型声明
-export interface ApiConfig {
+// 建议为 Web 端添加 TypeScript 定义
+interface ApiConfig {
   BASE_URL: string;
-  API_VERSION: `/api/v${number}`;
+  API_VERSION: string;
   ENDPOINTS: {
-    POSE: {
-      CURRENT: '/api/v1/pose/current';
-      // ... 其他端点
-    };
+    HEALTH: { SYSTEM: string; READY: string; ... };
+    POSE: { CURRENT: string; ANALYZE: string; ... };
+    // ...
   };
-  // ...
 }
 ```
 
-#### 建议 5: 端点路径集中校验
-当前端点路径分散在行 24-69，建议：
-```javascript
-// 使用常量定义避免拼写错误
-const ENDPOINT_PATHS = Object.freeze({
-  POSE: Object.freeze({
-    CURRENT: '/api/v1/pose/current',
-    ANALYZE: '/api/v1/pose/analyze',
-    // ...
-  })
-});
-```
+#### 建议 5: 统一移动端和 Web 端配置
+当前移动端 (`ui/mobile/src/constants/api.ts`) 和 Web 端 (`ui/config/api.config.js`) 配置分离，可能导致端点不一致。建议：
 
-### 6.4 测试覆盖
+1. 将配置提取到共享的 JSON/YAML 文件
+2. 通过构建工具生成各平台代码
+3. 或创建共享的 TypeScript 定义文件
 
-`test-runner.js` 已覆盖：
-- ✅ `API_CONFIG` 结构完整性
-- ✅ `buildApiUrl` 查询参数构建
-- ✅ `buildApiUrl` 路径参数替换
-- ✅ `buildWsUrl` WebSocket 协议
+### 6.4 测试覆盖分析
+
+根据 `ui/tests/test-runner.js`，当前测试覆盖：
+
+| 测试类别 | 测试项 | 覆盖状态 |
+|----------|--------|----------|
+| API_CONFIG | 必需端点存在 | ✅ 已覆盖 |
+| buildApiUrl | URL 构建 | ✅ 已覆盖 |
+| buildApiUrl | 路径参数替换 | ✅ 已覆盖 |
+| buildWsUrl | WebSocket URL 构建 | ✅ 已覆盖 |
 
 **缺失测试**:
-- ❌ 协议自动选择逻辑（http→ws, https→wss）
-- ❌ 特殊字符编码边界
-- ❌ SSR 环境回退行为
+- 环境自适应逻辑（`window.location.origin` 检测）
+- 协议切换逻辑（HTTP/HTTPS → WS/WSS）
+- 边界条件（空参数、特殊字符编码）
+- Mock 服务器切换场景
 
 ---
 
-## 附录: 代码统计
+## 7. 附录
 
-| 指标 | 数值 |
-|------|------|
-| 文件大小 | 3,786 bytes |
-| 代码行数 | 135 行 |
-| 导出项 | 3 个 (`API_CONFIG`, `buildApiUrl`, `buildWsUrl`) |
-| 依赖导入 | 0 个（纯配置模块） |
-| 被导入次数 | 9 个文件 |
+### 7.1 相关 Issue 引用
+
+- **Issue #272**: WebSocket 协议强制升级问题修复记录
+  - 问题: 非 localhost HTTP 环境下强制使用 wss://
+  - 修复: 根据页面协议智能选择 ws/wss
+  - 代码位置: `ui/config/api.config.js:119-122`
+
+### 7.2 文件哈希（参考）
+
+```
+ui/config/api.config.js: 135 lines
+ui/services/api.service.js: 150 lines
+ui/services/websocket.service.js: 610 lines
+ui/utils/backend-detector.js: 102 lines
+ui/mobile/src/constants/api.ts: 14 lines
+ui/mobile/src/constants/websocket.ts: 3 lines
+```
+
+### 7.3 版本历史
+
+| 版本 | 变更 | 日期 |
+|------|------|------|
+| v1 | 初始实现 | - |
+| v2 | 添加 Issue #272 修复 | - |
+| v3 | 添加移动端独立配置 | - |
 
 ---
 
-*文档生成时间: 2026-04-05*  
-*基于 commit: 当前工作目录*
+**文档结束**

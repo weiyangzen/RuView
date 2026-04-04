@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 04:50:33 +0800
+Generated at: 2026-04-05 04:50:39 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -137,7 +137,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/signal
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/viewpoint
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server
-- [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src
+- [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/tests
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/benches
@@ -175,13 +175,13 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [DIR] ui
 - [x] [DIR] ui/components
 - [x] [DIR] ui/config
-- [ ] [DIR] ui/mobile
+- [x] [DIR] ui/mobile
 - [x] [DIR] ui/mobile/e2e
 - [x] [DIR] ui/mobile/e2e/.maestro
 - [ ] [DIR] ui/mobile/src
-- [ ] [DIR] ui/mobile/src/__tests__
+- [x] [DIR] ui/mobile/src/__tests__
 - [x] [DIR] ui/mobile/src/__tests__/__mocks__
-- [ ] [DIR] ui/mobile/src/__tests__/components
+- [x] [DIR] ui/mobile/src/__tests__/components
 - [ ] [DIR] ui/mobile/src/__tests__/hooks
 - [ ] [DIR] ui/mobile/src/__tests__/screens
 - [ ] [DIR] ui/mobile/src/__tests__/services
