@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:44:36 +0800
+Generated at: 2026-04-05 06:44:48 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -612,7 +612,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/breathing.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/ensemble.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/heartbeat.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/mod.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/movement.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/pipeline.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/domain/alert.rs
@@ -644,7 +644,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/tracking/tracker.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/tests/integration_adr001.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn/Cargo.toml
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn/benches/inference_bench.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn/benches/inference_bench.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn/src/densepose.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn/src/error.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn/src/inference.rs

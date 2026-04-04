@@ -1,406 +1,274 @@
-# mmwave_sensor.h 深度研究文档
+# mmwave_sensor.h 研究报告
 
-## 文件信息
-- **路径**: `firmware/esp32-csi-node/main/mmwave_sensor.h`
-- **大小**: 3,029 bytes
-- **所属模块**: ESP32-S3 CSI Node - mmWave 传感器驱动接口
-- **架构标准**: ADR-063
+## 场景与职责
 
----
+`mmwave_sensor.h` 是 ADR-063 毫米波传感器驱动的公共头文件，定义了：
 
-## 1. 场景与职责
+1. **传感器类型抽象**：统一接口支持多种 mmWave 传感器型号
+2. **能力声明机制**：通过标志位声明传感器支持的功能
+3. **共享状态结构**：线程安全的状态访问接口
+4. **跨模块集成点**：为边缘处理和主程序提供数据契约
 
-### 1.1 核心定位
-`mmwave_sensor.h` 是 mmWave 传感器驱动的**公共接口定义文件**，为上层模块提供传感器类型枚举、能力标志、状态结构和 API 声明，实现硬件抽象和解耦。
+该头文件是 mmWave 子系统与系统其余部分的唯一接口边界，实现了实现细节隐藏和模块化设计。
 
-### 1.2 设计目标
+## 功能点目的
 
-| 目标 | 实现方式 |
-|------|----------|
-| **硬件抽象** | 通过 `mmwave_type_t` 枚举隐藏具体传感器型号 |
-| **能力发现** | `capabilities` 位掩码动态报告支持的功能 |
-| **线程安全** | 状态快照模式避免锁竞争 |
-| **可扩展性** | 预留标志位和未来传感器类型 |
+### 1. 传感器类型枚举 (`mmwave_type_t`)
+- **目的**：类型安全地标识检测到的传感器型号
+- **设计**：
+  - `MMWAVE_TYPE_NONE` (0)：显式表示未检测到传感器
+  - `MMWAVE_TYPE_MR60BHA2` (1)：60GHz 高精度生命体征
+  - `MMWAVE_TYPE_LD2410` (2)：24GHz 低成本存在检测
+  - `MMWAVE_TYPE_MOCK` (99)：测试/模拟专用
 
-### 1.3 使用场景
+### 2. 能力标志位系统
+- **目的**：运行时查询传感器能力，支持能力驱动的 UI/逻辑
+- **标志定义**：
+  ```c
+  #define MMWAVE_CAP_HEART_RATE   (1 << 0)  /* 心率检测 */
+  #define MMWAVE_CAP_BREATHING    (1 << 1)  /* 呼吸检测 */
+  #define MMWAVE_CAP_PRESENCE     (1 << 2)  /* 存在检测 */
+  #define MMWAVE_CAP_DISTANCE     (1 << 3)  /* 距离测量 */
+  #define MMWAVE_CAP_FALL         (1 << 4)  /* 跌倒检测 */
+  #define MMWAVE_CAP_MULTI_TARGET (1 << 5)  /* 多目标跟踪 */
+  ```
 
-1. **初始化阶段**: `main.c` 调用 `mmwave_sensor_init()` 检测传感器
-2. **数据采集**: 后台任务持续更新 `mmwave_state_t`
-3. **状态查询**: 主循环调用 `mmwave_sensor_get_state()` 获取快照
-4. **数据融合**: `edge_processing.c` 读取生命体征进行融合
+### 3. 共享状态结构 (`mmwave_state_t`)
+- **目的**：提供线程安全的数据交换格式
+- **字段设计**：
+  - 检测元数据：type, capabilities, detected
+  - 生命体征：heart_rate_bpm, breathing_rate（MR60BHA2 专用）
+  - 存在检测：person_present, distance_cm, target_count
+  - 质量指标：frame_count, error_count, last_update_us
 
----
+### 4. 公共 API 接口
+- **`mmwave_sensor_init`**：自动检测并初始化传感器
+- **`mmwave_sensor_get_state`**：获取状态快照（线程安全拷贝）
+- **`mmwave_type_name`**：类型枚举到可读字符串
 
-## 2. 功能点目的
+## 具体技术实现
 
-### 2.1 传感器类型枚举 (`mmwave_type_t`)
+### 类型定义详解
 
 ```c
+/* 传感器类型枚举 */
 typedef enum {
-    MMWAVE_TYPE_NONE      = 0,   // 无传感器
-    MMWAVE_TYPE_MR60BHA2  = 1,   // Seeed 60GHz 传感器
-    MMWAVE_TYPE_LD2410    = 2,   // HLK 24GHz 传感器
-    MMWAVE_TYPE_MOCK      = 99,  // 模拟传感器（QEMU）
+    MMWAVE_TYPE_NONE      = 0,   /* 无传感器 */
+    MMWAVE_TYPE_MR60BHA2  = 1,   /* Seeed 60GHz */
+    MMWAVE_TYPE_LD2410    = 2,   /* HLK 24GHz */
+    MMWAVE_TYPE_MOCK      = 99,  /* 模拟模式 */
 } mmwave_type_t;
 ```
 
-**设计考量**:
-- `NONE = 0` 作为默认值，未初始化即为无效状态
-- `MOCK = 99` 远离正常范围，避免与真实类型冲突
-- 预留 3-98 用于未来传感器扩展
+**设计决策**：
+- 使用 `typedef enum` 而非 `#define` 提供类型安全
+- 显式数值赋值确保 ABI 稳定性
+- MOCK 类型使用 99 避免与未来真实类型冲突
 
-### 2.2 能力标志系统
+### 能力标志位设计
 
 ```c
-#define MMWAVE_CAP_HEART_RATE   (1 << 0)   // 心率检测
-#define MMWAVE_CAP_BREATHING    (1 << 1)   // 呼吸检测
-#define MMWAVE_CAP_PRESENCE     (1 << 2)   // 存在检测
-#define MMWAVE_CAP_DISTANCE     (1 << 3)   // 距离测量
-#define MMWAVE_CAP_FALL         (1 << 4)   // 跌倒检测
-#define MMWAVE_CAP_MULTI_TARGET (1 << 5)   // 多目标追踪
+#define MMWAVE_CAP_HEART_RATE   (1 << 0)  /* csi_get_bpm_heartrate */
+#define MMWAVE_CAP_BREATHING    (1 << 1)  /* csi_get_bpm_breathing */
+#define MMWAVE_CAP_PRESENCE     (1 << 2)  /* csi_get_presence */
+#define MMWAVE_CAP_DISTANCE     (1 << 3)  /* 距离数据可用 */
+#define MMWAVE_CAP_FALL         (1 << 4)  /* 跌倒检测 */
+#define MMWAVE_CAP_MULTI_TARGET (1 << 5)  /* 多目标跟踪 */
 ```
 
-**能力矩阵**:
+**使用模式**：
+```c
+if (state.capabilities & MMWAVE_CAP_HEART_RATE) {
+    /* 显示心率数据 */
+}
+```
 
-| 传感器 | 能力值 | 二进制 |
-|--------|--------|--------|
-| MR60BHA2 | 0x0F | 00001111 |
-| LD2410 | 0x0C | 00001100 |
-| Mock | 0x0F | 00001111 |
-
-### 2.3 状态结构 (`mmwave_state_t`)
-
-**设计原则**: 64 字节对齐，包含完整传感器状态
+### 状态结构设计
 
 ```c
 typedef struct {
-    // 检测信息 (8 bytes)
-    mmwave_type_t type;         // 4 bytes (enum)
-    uint16_t      capabilities; // 2 bytes
-    bool          detected;     // 1 byte
-    // padding: 1 byte
+    /* 检测信息 */
+    mmwave_type_t type;         /* 传感器类型 */
+    uint16_t      capabilities; /* 能力标志 */
+    bool          detected;     /* 检测状态 */
     
-    // 生命体征 (8 bytes)
-    float    heart_rate_bpm;    // 4 bytes
-    float    breathing_rate;    // 4 bytes
+    /* 生命体征 (MR60BHA2) */
+    float    heart_rate_bpm;    /* 心率 BPM */
+    float    breathing_rate;    /* 呼吸率 次/分 */
     
-    // Presence 和距离 (6 bytes)
-    bool     person_present;    // 1 byte
-    // padding: 1 byte
-    float    distance_cm;       // 4 bytes
-    uint8_t  target_count;      // 1 byte
-    // padding: 1 byte
+    /* 存在和距离 (通用) */
+    bool     person_present;    /* 人员存在 */
+    float    distance_cm;       /* 距离厘米 */
+    uint8_t  target_count;      /* 目标数量 */
     
-    // 质量指标 (16 bytes)
-    uint32_t frame_count;       // 4 bytes
-    uint32_t error_count;       // 4 bytes
-    int64_t  last_update_us;    // 8 bytes
-} mmwave_state_t;  // 总计: ~48 bytes
+    /* 质量指标 */
+    uint32_t frame_count;       /* 总帧数 */
+    uint32_t error_count;       /* 错误计数 */
+    int64_t  last_update_us;    /* 最后更新微秒 */
+} mmwave_state_t;
 ```
 
-### 2.4 API 设计
+**内存布局**：约 48 字节，适合栈拷贝和消息传递
 
-#### 初始化函数
-```c
-esp_err_t mmwave_sensor_init(int uart_tx_pin, int uart_rx_pin);
-```
-- `-1` 表示使用默认 GPIO（TX=17, RX=18）
-- 返回 `ESP_OK` 或 `ESP_ERR_NOT_FOUND`
+### API 设计原则
 
-#### 状态获取
-```c
-bool mmwave_sensor_get_state(mmwave_state_t *state);
-```
-- 线程安全：内部使用 `memcpy` 复制快照
-- 返回 `false` 表示传感器未检测或参数无效
+1. **初始化接口**：
+   ```c
+   esp_err_t mmwave_sensor_init(int uart_tx_pin, int uart_rx_pin);
+   ```
+   - `-1` 表示使用默认 GPIO（17/18）
+   - 返回错误码而非断言，支持优雅降级
 
-#### 类型名称
-```c
-const char *mmwave_type_name(mmwave_type_t type);
-```
-- 用于日志输出和调试
-- 返回静态字符串，无需释放
+2. **状态获取接口**：
+   ```c
+   bool mmwave_sensor_get_state(mmwave_state_t *state);
+   ```
+   - 返回 `bool` 表示数据有效性
+   - 完整结构体拷贝（非指针）确保线程安全
 
----
+3. **工具函数**：
+   ```c
+   const char *mmwave_type_name(mmwave_type_t type);
+   ```
+   - 返回静态字符串，无需释放
+   - 覆盖所有枚举值，包含默认值
 
-## 3. 具体技术实现
+## 关键代码路径与文件引用
 
-### 3.1 头文件保护
-
-```c
-#ifndef MMWAVE_SENSOR_H
-#define MMWAVE_SENSOR_H
-
-// ... 内容 ...
-
-#endif /* MMWAVE_SENSOR_H */
-```
-
-### 3.2 依赖的头文件
-
-```c
-#include <stdint.h>   // 固定宽度整数类型
-#include <stdbool.h>  // bool 类型
-#include "esp_err.h"  // ESP-IDF 错误码
-```
-
-**设计考量**:
-- 仅依赖标准 C 库和 ESP-IDF 核心类型
-- 不依赖 FreeRTOS（避免循环依赖）
-- 可被测试桩轻松模拟
-
-### 3.3 内存布局分析
-
-```
-mmwave_state_t 内存布局 (假设 4 字节对齐):
-
-Offset  Field                    Size
-------  -----                    ----
-0       type                     4
-4       capabilities             2
-6       detected                 1
-7       [padding]                1
-8       heart_rate_bpm           4
-12      breathing_rate           4
-16      person_present           1
-17      [padding]                1
-18      distance_cm              4
-22      target_count             1
-23      [padding]                1
-24      frame_count              4
-28      error_count              4
-32      last_update_us           8
-40      [end]                    -
-
-实际大小: 40 bytes (编译器可能填充到 40 或 44)
-```
-
----
-
-## 4. 关键代码路径与文件引用
-
-### 4.1 文件引用关系
+### 包含关系
 
 ```
 mmwave_sensor.h
-├── 被引用者:
-│   ├── main.c              (初始化调用)
-│   ├── mmwave_sensor.c     (实现)
-│   └── edge_processing.c   (数据融合)
-├── 引用者:
-│   ├── <stdint.h>
-│   ├── <stdbool.h>
-│   └── "esp_err.h"
+├── <stdint.h>           /* 固定宽度整数 */
+├── <stdbool.h>          /* bool 类型 */
+└── esp_err.h            /* ESP-IDF 错误码 */
 ```
 
-### 4.2 代码行分析
+### 被包含关系
 
-| 行号范围 | 内容 | 说明 |
-|----------|------|------|
-| 1-11 | 文件头注释 | ADR-063 引用，支持传感器列表 |
-| 13-14 | 头文件保护 | 标准宏保护 |
-| 16-18 | 系统头文件 | 最小依赖集 |
-| 20-26 | 传感器类型枚举 | 4 种类型定义 |
-| 28-34 | 能力标志 | 6 个能力位 |
-| 36-56 | 状态结构 | mmwave_state_t 定义 |
-| 58-67 | 初始化函数声明 | mmwave_sensor_init |
-| 69-76 | 状态获取声明 | mmwave_sensor_get_state |
-| 78-81 | 类型名称声明 | mmwave_type_name |
-| 83 | 头文件结束 | #endif |
-
----
-
-## 5. 依赖与外部交互
-
-### 5.1 编译时依赖
-
-| 依赖项 | 用途 | 替代方案 |
-|--------|------|----------|
-| `stdint.h` | 固定宽度类型 | 无（标准 C） |
-| `stdbool.h` | bool 类型 | 使用 int 替代 |
-| `esp_err.h` | ESP 错误码 | 定义本地错误码 |
-
-### 5.2 运行时依赖
-
-| 模块 | 交互 | 说明 |
-|------|------|------|
-| `mmwave_sensor.c` | 实现 | 必须链接 |
-| `main.c` | 调用 | 初始化触发 |
-| `edge_processing.c` | 读取 | 数据融合 |
-
-### 5.3 测试桩实现
-
-```c
-// test/stubs/mmwave_sensor_stub.c
-#ifdef TEST_BUILD
-
-mmwave_state_t stub_state = {
-    .type = MMWAVE_TYPE_MOCK,
-    .capabilities = 0x0F,
-    .detected = true,
-    .heart_rate_bpm = 72.0f,
-    .breathing_rate = 16.0f,
-    .person_present = true,
-    .distance_cm = 150.0f,
-};
-
-bool mmwave_sensor_get_state(mmwave_state_t *state) {
-    if (!state) return false;
-    memcpy(state, &stub_state, sizeof(stub_state));
-    return true;
-}
-
-const char *mmwave_type_name(mmwave_type_t type) {
-    switch (type) {
-        case MMWAVE_TYPE_MR60BHA2: return "MR60BHA2";
-        case MMWAVE_TYPE_LD2410: return "LD2410";
-        case MMWAVE_TYPE_MOCK: return "Mock";
-        default: return "None";
-    }
-}
-
-#endif
+```
+main.c ──────┐
+             ├──→ mmwave_sensor.h
+edge_processing.c ┘
 ```
 
----
+### 数据流向
 
-## 6. 风险、边界与改进建议
+```
+┌──────────────────┐
+│ mmwave_sensor.c  │
+│  (UART 任务)      │
+└────────┬─────────┘
+         │ 更新 s_state
+         ↓
+┌──────────────────┐
+│ mmwave_sensor.h  │
+│  (接口定义)       │
+└────────┬─────────┘
+         │ mmwave_sensor_get_state()
+         ↓
+┌──────────────────┐
+│  edge_processing │
+│   (数据融合)      │
+└──────────────────┘
+```
 
-### 6.1 接口风险
+## 依赖与外部交互
 
-| 风险 | 等级 | 描述 | 缓解 |
-|------|------|------|------|
-| ABI 变化 | 中 | 结构体字段增减导致二进制不兼容 | 使用版本字段，预留填充 |
-| 枚举扩展 | 低 | 新传感器类型值冲突 | 预留充足范围 (3-98) |
-| 能力标志耗尽 | 低 | 6 位已用，仅剩 10 位 | 可扩展到 uint32_t |
+### 标准库依赖
 
-### 6.2 边界条件
+| 头文件 | 用途 |
+|---|---|
+| `<stdint.h>` | `uint8_t`, `uint16_t`, `int64_t` 等 |
+| `<stdbool.h>` | `bool`, `true`, `false` |
 
-1. **浮点精度**
-   ```c
-   // heart_rate_bpm: 单精度浮点
-   // 范围: 0.0 - 250.0
-   // 精度: ~0.001 BPM (足够)
-   ```
+### ESP-IDF 依赖
 
-2. **时间戳溢出**
-   ```c
-   // last_update_us: int64_t
-   // 溢出时间: 292471 年 (足够)
-   ```
+| 头文件 | 用途 |
+|---|---|
+| `esp_err.h` | `esp_err_t` 错误码类型 |
 
-3. **帧计数器**
-   ```c
-   // frame_count: uint32_t
-   // 溢出时间: 约 6.8 年 (@ 20Hz)
-   ```
+### 模块间契约
 
-### 6.3 改进建议
+**与 main.c 的契约**：
+- main.c 调用 `mmwave_sensor_init()` 启动检测
+- 通过 `mmwave_sensor_get_state()` 轮询状态
+- 使用 `mmwave_type_name()` 日志输出
 
-#### 高优先级
+**与 edge_processing.c 的契约**：
+- edge_processing 包含此头文件
+- 在融合逻辑中读取 `mmwave_state_t` 字段
+- 使用 `capabilities` 判断可用数据
 
-1. **添加版本字段**
+## 风险、边界与改进建议
+
+### 设计风险
+
+1. **ABI 稳定性**
+   - 风险：结构体字段增减导致二进制不兼容
+   - 现状：无版本字段
+   - 建议：添加 `struct_version` 字段
+
+2. **浮点 ABI**
+   - 风险：`float` 字段在不同编译器/架构下布局可能不同
+   - 现状：ESP32-S3 使用 IEEE 754 单精度
+
+3. **时间戳溢出**
+   - 风险：`int64_t last_update_us` 约 29 万年后溢出
+   - 评估：实际无风险
+
+### 边界条件
+
+| 边界 | 定义 | 处理 |
+|---|---|---|
+| 未初始化 | `detected == false` | API 返回 false |
+| 心率无效 | `heart_rate_bpm == 0.0f` | 表示无有效数据 |
+| 距离无效 | `distance_cm == 0.0f` | 表示无目标 |
+| 时间戳过期 | 长时间未更新 | 调用方判断 |
+
+### 改进建议
+
+1. **版本控制**
    ```c
    typedef struct {
-       uint16_t version;  // 新增: 结构体版本
-       mmwave_type_t type;
-       // ...
-   } mmwave_state_t;
-   #define MMWAVE_STATE_VERSION 1
-   ```
-
-2. **扩展能力标志到 32 位**
-   ```c
-   // 当前: uint16_t capabilities
-   // 建议: uint32_t capabilities
-   // 预留更多扩展空间
-   ```
-
-#### 中优先级
-
-3. **添加传感器元数据**
-   ```c
-   typedef struct {
-       // ... 现有字段 ...
-       char sensor_name[16];     // 传感器型号字符串
-       char firmware_ver[8];     // 固件版本
-       uint32_t serial_number;   // 序列号
+       uint16_t struct_version;  /* MMWAVE_STATE_VERSION = 1 */
+       /* ... 现有字段 ... */
    } mmwave_state_t;
    ```
 
-4. **分离只读和可变状态**
+2. **扩展能力标志**
+   - 添加 `MMWAVE_CAP_SIGNAL_QUALITY` 信号质量指示
+   - 添加 `MMWAVE_CAP_DIRECTION` 运动方向检测
+
+3. **校准数据接口**
    ```c
    typedef struct {
-       mmwave_type_t type;
-       uint32_t capabilities;
-       // ... 静态信息 ...
-   } mmwave_info_t;
-   
-   typedef struct {
-       float heart_rate_bpm;
-       // ... 动态数据 ...
-   } mmwave_data_t;
+       float noise_floor;
+       float calibration_date;
+   } mmwave_calibration_t;
    ```
 
-#### 低优先级
-
-5. **添加配置结构**
+4. **统计信息扩展**
    ```c
    typedef struct {
-       int uart_tx_pin;
-       int uart_rx_pin;
-       uint32_t baud_rate;
-       uint32_t probe_timeout_ms;
+       float avg_hr;
+       float avg_br;
+       float signal_quality;
+   } mmwave_statistics_t;
+   ```
+
+5. **配置接口**
+   ```c
+   typedef struct {
+       uint8_t sensitivity;      /* 灵敏度 1-10 */
+       uint16_t detection_range; /* 检测范围 cm */
    } mmwave_config_t;
    
-   esp_err_t mmwave_sensor_init_ex(const mmwave_config_t *config);
+   esp_err_t mmwave_sensor_configure(const mmwave_config_t *cfg);
    ```
 
-6. **异步回调接口**
-   ```c
-   typedef void (*mmwave_data_cb_t)(const mmwave_state_t *state);
-   void mmwave_set_data_callback(mmwave_data_cb_t cb);
-   ```
+### 文档建议
 
-### 6.4 文档改进
-
-1. **添加单位注释**
-   ```c
-   float distance_cm;       /**< Distance in centimeters (cm) */
-   int64_t last_update_us;  /**< Timestamp in microseconds (us) */
-   ```
-
-2. **添加范围注释**
-   ```c
-   float heart_rate_bpm;    /**< 0.0 if unavailable, typical range 30-200 */
-   ```
-
----
-
-## 7. 与 ADR-063 的关联
-
-### 7.1 ADR-063 要求
-
-> 实现 mmWave 传感器 UART 驱动，支持自动检测 Seeed MR60BHA2 和 HLK-LD2410
-
-### 7.2 实现映射
-
-| ADR-063 要求 | 本文件实现 |
-|--------------|------------|
-| 自动检测 | `mmwave_sensor_init()` 内部实现 |
-| 双协议支持 | `mmwave_type_t` 枚举 |
-| 能力报告 | `capabilities` 位掩码 |
-| 线程安全 | `mmwave_sensor_get_state()` 快照模式 |
-
-### 7.3 数据融合接口
-
-```c
-// edge_fused_vitals_pkt_t 使用 mmwave 数据:
-typedef struct {
-    // ... CSI vitals ...
-    float    mmwave_hr_bpm;   // 来自 mmwave_state_t.heart_rate_bpm
-    float    mmwave_br_bpm;   // 来自 mmwave_state_t.breathing_rate
-    float    mmwave_distance; // 来自 mmwave_state_t.distance_cm
-    uint8_t  mmwave_targets;  // 来自 mmwave_state_t.target_count
-} edge_fused_vitals_pkt_t;
-```
+1. **添加 Doxygen 注释**：完整记录每个字段的单位和有效范围
+2. **使用示例**：提供典型使用模式的代码片段
+3. **协议文档**：链接到各传感器的官方协议规范
