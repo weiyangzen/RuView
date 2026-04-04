@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:32:56 +0800
+Generated at: 2026-04-05 07:33:29 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -923,7 +923,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] scripts/swarm_presets/line_relay.yaml
 - [x] [FILE] scripts/swarm_presets/ring_fault.yaml
 - [x] [FILE] scripts/swarm_presets/smoke.yaml
-- [ ] [FILE] scripts/swarm_presets/standard.yaml
+- [x] [FILE] scripts/swarm_presets/standard.yaml
 - [x] [FILE] scripts/through-wall-detector.js
 - [x] [FILE] scripts/train-camera-free.js
 - [x] [FILE] scripts/train-ruvllm.js
