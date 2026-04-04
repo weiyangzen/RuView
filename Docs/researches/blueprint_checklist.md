@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:24:30 +0800
+Generated at: 2026-04-05 07:24:35 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -864,7 +864,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/Cargo.lock
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/error.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/lib.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/lib.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/session.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_i.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_ii.rs
@@ -879,7 +879,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] scripts/benchmark-ruvllm.js
 - [ ] [FILE] scripts/benchmark-wiflow.js
 - [ ] [FILE] scripts/check_health.py
-- [ ] [FILE] scripts/collect-training-data.py
+- [x] [FILE] scripts/collect-training-data.py
 - [ ] [FILE] scripts/csi-graph-visualizer.js
 - [ ] [FILE] scripts/csi-spectrogram.js
 - [ ] [FILE] scripts/deep-scan.js
