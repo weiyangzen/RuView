@@ -1,27 +1,27 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-04 17:12:38 +0800
+Generated at: 2026-04-05 03:59:03 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
 
 ## Directories
-- [ ] [DIR] .
-- [ ] [DIR] .claude
+- [x] [DIR] .
+- [x] [DIR] .claude
 - [x] [DIR] .claude-flow
-- [ ] [DIR] .claude-flow/metrics
-- [ ] [DIR] .claude-flow/security
-- [ ] [DIR] .claude/agents
-- [ ] [DIR] .claude/agents/browser
-- [ ] [DIR] .claude/helpers
-- [ ] [DIR] .claude/skills
-- [ ] [DIR] .claude/skills/skill-builder
-- [ ] [DIR] .claude/skills/skill-builder/.claude-flow
-- [ ] [DIR] .claude/skills/skill-builder/.claude-flow/metrics
+- [x] [DIR] .claude-flow/metrics
+- [x] [DIR] .claude-flow/security
+- [x] [DIR] .claude/agents
+- [x] [DIR] .claude/agents/browser
+- [x] [DIR] .claude/helpers
+- [x] [DIR] .claude/skills
+- [x] [DIR] .claude/skills/skill-builder
+- [x] [DIR] .claude/skills/skill-builder/.claude-flow
+- [x] [DIR] .claude/skills/skill-builder/.claude-flow/metrics
 - [ ] [DIR] .github
 - [ ] [DIR] .github/workflows
-- [ ] [DIR] .swarm
+- [x] [DIR] .swarm
 - [ ] [DIR] .vscode
 - [ ] [DIR] data
 - [ ] [DIR] data/recordings
