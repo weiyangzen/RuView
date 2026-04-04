@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:25:33 +0800
+Generated at: 2026-04-05 07:25:38 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -855,7 +855,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/mod.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/motion_estimator.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/orchestrator.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/predictive_gate.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/predictive_gate.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/quality_gate.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/port/mod.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/port/scan_port.rs
@@ -865,7 +865,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/error.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/lib.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/session.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/session.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_i.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_ii.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_iii.rs
@@ -874,24 +874,24 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_vi.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/types.rs
 - [x] [FILE] scripts/apnea-detector.js
-- [ ] [FILE] scripts/benchmark-model.py
+- [x] [FILE] scripts/benchmark-model.py
 - [ ] [FILE] scripts/benchmark-rf-scan.js
 - [ ] [FILE] scripts/benchmark-ruvllm.js
 - [ ] [FILE] scripts/benchmark-wiflow.js
 - [ ] [FILE] scripts/check_health.py
 - [x] [FILE] scripts/collect-training-data.py
-- [ ] [FILE] scripts/csi-graph-visualizer.js
+- [x] [FILE] scripts/csi-graph-visualizer.js
 - [ ] [FILE] scripts/csi-spectrogram.js
 - [ ] [FILE] scripts/deep-scan.js
 - [ ] [FILE] scripts/device-fingerprint.js
-- [ ] [FILE] scripts/esp32_wasm_test.py
+- [x] [FILE] scripts/esp32_wasm_test.py
 - [ ] [FILE] scripts/gait-analyzer.js
 - [ ] [FILE] scripts/gcloud-train.sh
 - [ ] [FILE] scripts/generate-witness-bundle.sh
 - [ ] [FILE] scripts/generate_nvs_matrix.py
 - [ ] [FILE] scripts/inject_fault.py
 - [ ] [FILE] scripts/install-qemu.sh
-- [ ] [FILE] scripts/mac-mini-train.sh
+- [x] [FILE] scripts/mac-mini-train.sh
 - [ ] [FILE] scripts/material-classifier.js
 - [ ] [FILE] scripts/material-detector.js
 - [ ] [FILE] scripts/mesh-graph-transformer.js
