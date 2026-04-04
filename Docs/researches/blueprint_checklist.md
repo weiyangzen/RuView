@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:41:01 +0800
+Generated at: 2026-04-05 07:41:48 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -970,7 +970,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/package-lock.json
 - [x] [FILE] ui/mobile/package.json
 - [x] [FILE] ui/mobile/src/__tests__/__mocks__/getBundleUrl.js
-- [ ] [FILE] ui/mobile/src/__tests__/__mocks__/importMetaRegistry.js
+- [x] [FILE] ui/mobile/src/__tests__/__mocks__/importMetaRegistry.js
 - [x] [FILE] ui/mobile/src/__tests__/components/ConnectionBanner.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/components/GaugeArc.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/components/HudOverlay.test.tsx
