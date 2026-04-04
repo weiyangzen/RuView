@@ -2,337 +2,448 @@
 
 ## 1. 场景与职责
 
-`lib.rs` 是 **wifi-densepose-sensing-server crate 的库入口文件**，定义了该 crate 对外暴露的公共模块接口。作为库的根模块，它负责组织和导出感知服务器的核心功能组件。
+`lib.rs` 是 `wifi-densepose-sensing-server` crate 的库入口文件，定义了该 crate 的公共 API 结构和模块组织。作为 Rust 库的标准入口点，它承担着以下核心职责：
 
 ### 核心职责
 
-1. **模块组织**：声明并导出 crate 内的所有公共子模块
-2. **API 边界定义**：明确区分库的内部实现与对外暴露的接口
-3. **文档入口**：提供 crate 级别的高级文档和使用说明
+1. **模块声明与导出**：声明 crate 内部的所有子模块，控制哪些模块对外可见
+2. **API 边界定义**：作为库与外部调用者之间的契约，明确公开接口
+3. **文档入口**：提供 crate 级别的高层次文档和用途说明
+4. **功能聚合**：将分散的功能模块（vital signs、embedding、training 等）组织为统一的整体
 
-### 架构定位
+### 在系统架构中的位置
 
 ```
 wifi-densepose-sensing-server crate
-├── lib.rs (本文件) - 库入口，模块导出
-├── main.rs - 二进制入口（sensing-server 可执行文件）
-├── vital_signs.rs - 生命体征检测
-├── rvf_container.rs - RVF 模型容器
-├── rvf_pipeline.rs - RVF 管道
-├── graph_transformer.rs - 图 Transformer 模型
-├── trainer.rs - 训练器
-├── dataset.rs - 数据集处理
-├── sona.rs - SONA 在线适应
-├── sparse_inference.rs - 稀疏推理
-└── embedding.rs - 对比学习嵌入
+├── lib.rs          (本文件 - 库入口)
+├── main.rs         (二进制入口 - 服务器主程序)
+├── vital_signs.rs  (生命体征检测)
+├── rvf_container.rs (RVF 模型容器)
+├── rvf_pipeline.rs  (RVF 加载流水线)
+├── graph_transformer.rs (图 Transformer 模型)
+├── trainer.rs      (训练逻辑)
+├── dataset.rs      (数据集处理)
+├── sona.rs         (SONA 在线适应)
+├── sparse_inference.rs (稀疏推理)
+└── embedding.rs    (对比学习嵌入)
 ```
 
 ## 2. 功能点目的
 
 ### 2.1 模块导出声明
 
-**目的**：将内部模块暴露为 crate 的公共 API
+**目的**：明确哪些模块对外公开，哪些仅供内部使用
 
-**导出模块列表**：
-
-| 模块名 | 功能描述 | 主要使用者 |
-|-------|---------|-----------|
-| `vital_signs` | 生命体征检测（呼吸率、心率） | main.rs |
-| `rvf_container` | RuVector Format 模型容器 | main.rs, trainer.rs |
-| `rvf_pipeline` | 模型加载管道 | main.rs |
-| `graph_transformer` | CSI 到姿态的图 Transformer 模型 | main.rs, embedding.rs, trainer.rs |
-| `trainer` | 模型训练管道 | main.rs, training_api.rs |
-| `dataset` | 数据集加载和处理 | trainer.rs |
-| `sona` | SONA 在线适应（LoRA + EWC++） | embedding.rs, trainer.rs |
-| `sparse_inference` | 稀疏推理和量化 | embedding.rs |
-| `embedding` | 对比学习嵌入和指纹索引 | main.rs, trainer.rs |
+```rust
+pub mod vital_signs;      // 公开：生命体征检测 API
+pub mod rvf_container;    // 公开：RVF 模型容器格式
+pub mod rvf_pipeline;     // 公开：模型加载流水线
+pub mod graph_transformer;// 公开：图 Transformer 模型
+pub mod trainer;          // 公开：训练接口
+pub mod dataset;          // 公开：数据集处理
+pub mod sona;             // 公开：SONA 在线适应
+pub mod sparse_inference; // 公开：稀疏推理引擎
+pub mod embedding;        // 公开：对比学习嵌入
+```
 
 ### 2.2 Crate 级别文档
 
-**目的**：提供高级功能概述和使用指引
+**目的**：向库使用者说明 crate 的功能和使用场景
 
-**文档内容**：
-- 生命体征检测功能
-- RVF（RuVector Format）二进制容器支持
+```rust
+//! WiFi-DensePose Sensing Server library.
+//!
+//! This crate provides:
+//! - Vital sign detection from WiFi CSI amplitude data
+//! - RVF (RuVector Format) binary container for model weights
+```
+
+**当前功能范围**：
+- 从 WiFi CSI 幅度数据进行生命体征检测
+- RVF（RuVector Format）二进制容器用于模型权重存储
 
 ## 3. 具体技术实现
 
-### 3.1 模块声明语法
+### 3.1 代码结构分析
 
 ```rust
-// 使用 pub mod 声明公共模块
-pub mod vital_signs;
-pub mod rvf_container;
-pub mod rvf_pipeline;
-pub mod graph_transformer;
-pub mod trainer;
-pub mod dataset;
-pub mod sona;
-pub mod sparse_inference;
-pub mod embedding;
+//! WiFi-DensePose Sensing Server library.
+//!
+//! This crate provides:
+//! - Vital sign detection from WiFi CSI amplitude data
+//! - RVF (RuVector Format) binary container for model weights
+
+pub mod vital_signs;      // 生命体征检测模块
+pub mod rvf_container;    // RVF 容器格式模块
+pub mod rvf_pipeline;     // RVF 加载流水线模块
+pub mod graph_transformer;// 图 Transformer 神经网络
+pub mod trainer;          // 模型训练模块
+pub mod dataset;          // 数据集处理模块
+pub mod sona;             // SONA 在线适应模块
+pub mod sparse_inference; // 稀疏推理与量化模块
+pub mod embedding;        // 对比学习嵌入模块
 ```
 
-### 3.2 模块可见性规则
+### 3.2 模块可见性分析
 
-```rust
-// 当前实际导出的模块（全部 public）
-pub mod adaptive_classifier;  // 在 main.rs 中直接声明，不在 lib.rs 中
-// ... 其他 main.rs 中声明的模块
+| 模块 | 可见性 | 用途 |
+|------|--------|------|
+| vital_signs | pub | 外部可访问，用于生命体征检测 |
+| rvf_container | pub | 外部可访问，用于模型序列化 |
+| rvf_pipeline | pub | 外部可访问，用于渐进式模型加载 |
+| graph_transformer | pub | 外部可访问，用于姿态估计推理 |
+| trainer | pub | 外部可访问，用于模型训练 |
+| dataset | pub | 外部可访问，用于数据集处理 |
+| sona | pub | 外部可访问，用于在线适应 |
+| sparse_inference | pub | 外部可访问，用于边缘部署优化 |
+| embedding | pub | 外部可访问，用于对比学习 |
+
+**注意**：所有模块均为 `pub`，意味着这是一个完全开放的库，所有功能都对外可用。
+
+### 3.3 模块间依赖关系
+
 ```
-
-**注意**：`lib.rs` 中导出的模块与 `main.rs` 中通过 `mod` 声明的模块是独立的。
-- `lib.rs` 导出的模块用于库的使用者（其他 crate 或集成测试）
-- `main.rs` 中的 `mod` 声明用于二进制可执行文件的私有模块
+lib.rs (导出)
+    ├── vital_signs          (独立模块)
+    ├── rvf_container        (独立模块)
+    ├── rvf_pipeline         (依赖 rvf_container)
+    ├── graph_transformer    (独立模块，被 embedding 依赖)
+    ├── trainer              (依赖 graph_transformer, dataset, embedding)
+    ├── dataset              (独立模块)
+    ├── sona                 (独立模块，被 embedding 依赖)
+    ├── sparse_inference     (独立模块，被 embedding 依赖)
+    └── embedding            (依赖 graph_transformer, sona, sparse_inference)
+```
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 模块文件映射
+### 4.1 外部调用入口
 
-```
-lib.rs 声明          实际文件路径
-─────────────────────────────────────────────────
-vital_signs     →    src/vital_signs.rs
-rvf_container   →    src/rvf_container.rs
-rvf_pipeline    →    src/rvf_pipeline.rs
-graph_transformer →  src/graph_transformer.rs
-trainer         →    src/trainer.rs
-dataset         →    src/dataset.rs
-sona            →    src/sona.rs
-sparse_inference →   src/sparse_inference.rs
-embedding       →    src/embedding.rs
-```
+```rust
+// 其他 crate 或 main.rs 中使用方式
 
-### 4.2 调用方分析
-
-**库的使用者**：
-```
-main.rs (sensing-server 二进制)
-├── wifi_densepose_sensing_server::graph_transformer
-├── wifi_densepose_sensing_server::trainer
-├── wifi_densepose_sensing_server::dataset
-└── wifi_densepose_sensing_server::embedding
-
-training_api.rs
-└── wifi_densepose_sensing_server::trainer
-
-// 其他 crate（潜在）
-external_crate
-└── wifi_densepose_sensing_server::graph_transformer
+use wifi_densepose_sensing_server::vital_signs::{VitalSignDetector, VitalSigns};
+use wifi_densepose_sensing_server::graph_transformer::{CsiToPoseTransformer, TransformerConfig};
+use wifi_densepose_sensing_server::embedding::{EmbeddingExtractor, EmbeddingConfig};
+use wifi_densepose_sensing_server::trainer::{Trainer, TrainingConfig};
+use wifi_densepose_sensing_server::dataset::{Dataset, DatasetConfig};
+use wifi_densepose_sensing_server::sona::{SonaAdapter, SonaConfig};
+use wifi_densepose_sensing_server::sparse_inference::{SparseModel, SparseConfig};
+use wifi_densepose_sensing_server::rvf_container::{RvfReader, RvfBuilder};
+use wifi_densepose_sensing_server::rvf_pipeline::ProgressiveLoader;
 ```
 
-### 4.3 Cargo.toml 配置
+### 4.2 main.rs 中的使用
 
-```toml
-[lib]
-name = "wifi_densepose_sensing_server"
-path = "src/lib.rs"
+```rust
+// main.rs 中的导入（来自 lib.rs 的导出）
+use wifi_densepose_sensing_server::{graph_transformer, trainer, dataset, embedding};
 
-[[bin]]
-name = "sensing-server"
-path = "src/main.rs"
+// 具体使用场景
+use graph_transformer::{CsiToPoseTransformer, TransformerConfig};
+use trainer::{Trainer, TrainingConfig};
+use dataset::{Dataset, DatasetConfig};
+use embedding::{EmbeddingExtractor, EmbeddingConfig, CsiAugmenter};
 ```
+
+### 4.3 模块文件映射
+
+| 模块声明 | 对应文件路径 |
+|----------|-------------|
+| `pub mod vital_signs` | `src/vital_signs.rs` |
+| `pub mod rvf_container` | `src/rvf_container.rs` |
+| `pub mod rvf_pipeline` | `src/rvf_pipeline.rs` |
+| `pub mod graph_transformer` | `src/graph_transformer.rs` |
+| `pub mod trainer` | `src/trainer.rs` |
+| `pub mod dataset` | `src/dataset.rs` |
+| `pub mod sona` | `src/sona.rs` |
+| `pub mod sparse_inference` | `src/sparse_inference.rs` |
+| `pub mod embedding` | `src/embedding.rs` |
 
 ## 5. 依赖与外部交互
 
-### 5.1 模块间依赖关系
+### 5.1 内部模块交互
+
+```rust
+// embedding.rs 中的依赖（通过 lib.rs 导出）
+use crate::graph_transformer::{CsiToPoseTransformer, TransformerConfig, Linear};
+use crate::sona::{LoraAdapter, EnvironmentDetector, DriftInfo};
+use crate::sparse_inference::Quantizer;
+
+// trainer.rs 中的依赖
+use crate::graph_transformer::CsiToPoseTransformer;
+use crate::dataset::Dataset;
+use crate::embedding::ProjectionHead;
+
+// rvf_pipeline.rs 中的依赖
+use crate::rvf_container::{RvfReader, RvfContainerInfo};
+```
+
+### 5.2 外部 Crate 依赖
+
+`lib.rs` 本身不直接声明外部依赖，但各子模块的依赖通过 `Cargo.toml` 统一管理：
+
+```toml
+[dependencies]
+# 序列化
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# 异步运行时
+tokio = { version = "1", features = ["full"] }
+
+# Web 框架（main.rs 使用）
+axum = "0.7"
+tower-http = "0.5"
+
+# 命令行解析
+clap = { version = "4", features = ["derive"] }
+
+# 日志
+tracing = "0.1"
+
+# 时间处理
+chrono = { version = "0.4", features = ["serde"] }
+
+# 信号处理（外部 crate）
+wifi-densepose-signal = { path = "../wifi-densepose-signal" }
+wifi-densepose-wifiscan = { path = "../wifi-densepose-wifiscan" }
+ruvector-mincut = { path = "../ruvector-mincut" }
+```
+
+### 5.3 跨 Crate 依赖
 
 ```
-lib.rs (导出层)
-    │
-    ├── graph_transformer ←── 被 embedding, trainer 使用
-    ├── sona ←────────────── 被 embedding 使用
-    ├── sparse_inference ←── 被 embedding 使用
-    ├── embedding ←───────── 被 trainer 使用
-    ├── trainer ←─────────── 依赖 dataset, graph_transformer, embedding
-    ├── dataset ←─────────── 独立
-    ├── vital_signs ←─────── 独立
-    ├── rvf_container ←───── 独立
-    └── rvf_pipeline ←────── 依赖 rvf_container
+wifi-densepose-sensing-server
+├── wifi-densepose-signal      (信号处理算法)
+│   ├── ruvsense::field_model  (场模型)
+│   ├── ruvsense::multistatic  (多静态融合)
+│   └── ruvsense::pose_tracker (姿态追踪)
+├── wifi-densepose-wifiscan    (WiFi 扫描)
+│   ├── BssidRegistry          (BSSID 注册表)
+│   └── WindowsWifiPipeline    (Windows WiFi 流水线)
+└── ruvector-mincut            (图割算法)
+    └── DynamicMinCut          (动态最小割)
 ```
-
-### 5.2 外部 crate 依赖
-
-通过 `Cargo.toml` 引入：
-- `axum` - Web 框架
-- `tokio` - 异步运行时
-- `serde` - 序列化
-- `tracing` - 日志
-- `wifi-densepose-signal` - 信号处理
-- `wifi-densepose-wifiscan` - WiFi 扫描
 
 ## 6. 风险、边界与改进建议
 
 ### 6.1 已知风险
 
-| 风险 | 影响 | 缓解措施 |
-|-----|------|---------|
-| **模块导出不完整** | 某些模块只在 main.rs 中声明，库用户无法访问 | 评估是否应移至 lib.rs |
-| **循环依赖** | 模块间依赖复杂，可能形成循环 | 当前无循环，但需谨慎维护 |
-| **API 稳定性** | 频繁重构可能导致 API 变化 | 使用语义化版本控制 |
+| 风险 | 严重程度 | 说明 |
+|------|----------|------|
+| 模块膨胀 | 中 | 所有模块均为 pub，可能导致 API 面过大 |
+| 文档不完整 | 中 | 模块级别文档较简略，缺少使用示例 |
+| 循环依赖风险 | 低 | 当前无循环依赖，但未来扩展需注意 |
+| 版本兼容性 | 低 | pub 模块的变更可能影响外部使用者 |
 
 ### 6.2 边界条件
 
-1. **模块加载顺序**：Rust 模块系统按声明顺序处理，但无实际运行时依赖
-2. **条件编译**：当前无 `#[cfg]` 条件模块，所有模块始终编译
-3. **文档测试**：`cargo test --doc` 会测试文档中的代码示例
+```rust
+// 1. 模块加载边界
+// 如果某个模块文件缺失，编译错误：
+// error: cannot determine resolution for the module
+
+// 2. 可见性边界
+// lib.rs 中声明为 pub 的模块，crate 外部完全可见
+// 内部模块（如 main.rs 中的子模块）无法通过 lib.rs 访问
+
+// 3. 重导出边界
+// 当前没有使用 pub use 重导出子模块的特定项
+// 使用者需要深入模块路径访问具体类型
+```
 
 ### 6.3 改进建议
 
 #### 短期（高优先级）
 
-1. **统一模块导出**：
+1. **精细化可见性控制**：
    ```rust
-   // 当前：main.rs 中声明的模块 lib.rs 中不可用
-   // 建议：评估哪些模块应该同时导出到 lib
+   // 当前：全部公开
+   pub mod vital_signs;
+   pub mod rvf_container;
+   // ...
    
-   // 例如，如果其他 crate 需要用到：
-   pub mod adaptive_classifier;
-   pub mod field_bridge;
-   pub mod multistatic_bridge;
-   pub mod tracker_bridge;
+   // 改进：区分公共 API 和内部实现
+   pub mod vital_signs;       // 稳定公共 API
+   pub mod graph_transformer; // 稳定公共 API
+   pub mod embedding;         // 稳定公共 API
+   
+   // 内部模块（如果不需要外部访问）
+   pub(crate) mod rvf_pipeline;  // 仅 crate 内可见
    ```
 
-2. **预lude 模块**：
+2. **重导出常用类型**：
    ```rust
-   // 添加 prelude 方便用户使用
-   pub mod prelude {
-       pub use crate::graph_transformer::{CsiToPoseTransformer, TransformerConfig};
-       pub use crate::embedding::{EmbeddingExtractor, EmbeddingConfig};
-       pub use crate::trainer::Trainer;
-   }
+   // 在 lib.rs 中重导出常用类型，简化使用
+   pub use vital_signs::{VitalSignDetector, VitalSigns};
+   pub use graph_transformer::{CsiToPoseTransformer, TransformerConfig, PoseOutput};
+   pub use embedding::{EmbeddingExtractor, EmbeddingConfig, ProjectionHead};
+   
+   // 使用者可以这样写：
+   // use wifi_densepose_sensing_server::{VitalSignDetector, CsiToPoseTransformer};
    ```
 
-3. **特性标志**：
-   ```toml
-   # Cargo.toml
-   [features]
-   default = ["training"]
-   training = ["trainer", "dataset"]
-   edge = ["sparse_inference"]  # 仅边缘部署所需
-   ```
-   
+3. **完善文档**：
    ```rust
-   // lib.rs
-   #[cfg(feature = "training")]
-   pub mod trainer;
-   #[cfg(feature = "training")]
-   pub mod dataset;
+   //! WiFi-DensePose Sensing Server library.
+   //!
+   //! This crate provides real-time human pose estimation and vital sign detection
+   //! using WiFi Channel State Information (CSI).
+   //!
+   //! # Quick Start
+   //!
+   //! ```rust
+   //! use wifi_densepose_sensing_server::{CsiToPoseTransformer, TransformerConfig};
+   //! 
+   //! let config = TransformerConfig::default();
+   //! let model = CsiToPoseTransformer::new(config);
+   //! let pose = model.forward(&csi_data);
+   //! ```
+   //!
+   //! # Modules
+   //!
+   //! - [`vital_signs`]: Breathing and heart rate detection
+   //! - [`graph_transformer`]: Neural network for pose estimation
+   //! - [`embedding`]: Contrastive learning for environment adaptation
+   //! - ...
    ```
 
 #### 中期（中优先级）
 
-4. **模块文档完善**：
+4. **特性门控（Feature Gates）**：
+   ```toml
+   # Cargo.toml
+   [features]
+   default = ["vital-signs", "pose-estimation"]
+   vital-signs = []
+   pose-estimation = ["graph-transformer"]
+   training = ["trainer", "dataset"]
+   edge-deployment = ["sparse_inference"]
+   ```
+   
    ```rust
-   /// # vital_signs 模块
-   /// 
-   /// 提供从 WiFi CSI 数据检测生命体征的功能。
-   /// 
-   /// ## 主要类型
-   /// - [`VitalSignDetector`]: 生命体征检测器
-   /// - [`VitalSigns`]: 检测结果（呼吸率、心率、置信度）
-   /// 
-   /// ## 使用示例
-   /// ```
-   /// use wifi_densepose_sensing_server::vital_signs::VitalSignDetector;
-   /// 
-   /// let detector = VitalSignDetector::new(config);
-   /// let signs = detector.detect(&csi_data);
-   /// ```
+   // lib.rs
+   #[cfg(feature = "vital-signs")]
    pub mod vital_signs;
+   
+   #[cfg(feature = "pose-estimation")]
+   pub mod graph_transformer;
+   
+   #[cfg(feature = "training")]
+   pub mod trainer;
+   pub mod dataset;
    ```
 
-5. **重新导出常用类型**：
+5. **预lude 模块**：
    ```rust
-   // lib.rs 根级别重新导出
-   pub use graph_transformer::{CsiToPoseTransformer, TransformerConfig, PoseOutput};
-   pub use embedding::{EmbeddingExtractor, EmbeddingConfig, FingerprintIndex};
+   // prelude.rs
+   pub use crate::vital_signs::{VitalSignDetector, VitalSigns};
+   pub use crate::graph_transformer::{CsiToPoseTransformer, TransformerConfig};
+   pub use crate::embedding::{EmbeddingExtractor, EmbeddingConfig};
+   
+   // lib.rs
+   pub mod prelude;
+   
+   // 使用者
+   use wifi_densepose_sensing_server::prelude::*;
    ```
 
-6. **版本兼容性声明**：
+6. **版本兼容性标记**：
    ```rust
-   //! # 版本兼容性
-   //! 
-   //! 本 crate 遵循语义化版本控制：
-   //! - 主版本：不兼容的 API 变更
-   //! - 次版本：向后兼容的功能添加
-   //! - 补丁版本：向后兼容的问题修复
+   // 标记 API 稳定性
+   #[stable(feature = "vital_signs", since = "1.0.0")]
+   pub mod vital_signs;
+   
+   #[unstable(feature = "experimental_embedding", issue = "123")]
+   pub mod embedding;
    ```
 
 #### 长期（低优先级）
 
-7. **子 crate 拆分**：
-   - `wifi-densepose-core`: graph_transformer, embedding
-   - `wifi-densepose-training`: trainer, dataset
-   - `wifi-densepose-edge`: sparse_inference, sona
-   - `wifi-densepose-server`: vital_signs, rvf_container, 二进制
+7. **工作区重构**：
+   - 如果模块继续增长，考虑拆分为子 crate：
+     - `wifi-densepose-core`：核心类型和 trait
+     - `wifi-densepose-inference`：推理引擎
+     - `wifi-densepose-training`：训练框架
 
 8. **C FFI 接口**：
    ```rust
+   // 为其他语言提供 C 接口
    #[no_mangle]
-   pub extern "C" fn wifi_densepose_create_model(config: *const c_char) -> *mut Model {
-       // 允许其他语言调用
-   }
+   pub extern "C" fn wdp_create_transformer(config: *const c_char) -> *mut c_void;
    ```
 
-### 6.4 测试覆盖
+9. **WASM 支持**：
+   ```rust
+   // 条件编译 WASM 模块
+   #[cfg(target_arch = "wasm32")]
+   pub mod wasm_bindings;
+   ```
 
-当前 `lib.rs` 本身无测试代码（仅模块声明），但可通过以下方式验证：
+### 6.4 测试覆盖分析
 
-```bash
-# 编译检查
-cargo check --lib
-
-# 文档构建
-cargo doc --lib --no-deps
-
-# 文档测试
-cargo test --doc
-
-# 检查公共 API
-cargo public-api  # 需安装 cargo-public-api
-```
-
-**建议补充**：
-- 集成测试（`tests/` 目录）验证模块组合使用
-- 文档示例测试确保代码片段可运行
-- API 兼容性检查（CI 中）
-
-### 6.5 文档质量
-
-当前文档较简洁，建议扩展：
+`lib.rs` 作为入口文件，本身不包含可测试代码，但应确保：
 
 ```rust
-//! WiFi-DensePose Sensing Server 库
-//!
-//! 本库提供 WiFi 信号感知功能，包括：
-//! - 从 CSI 数据估计人体姿态
-//! - 生命体征检测（呼吸、心率）
-//! - 对比学习嵌入提取
-//! - 在线模型适应
-//!
-//! ## 快速开始
-//!
-//! ```no_run
-//! use wifi_densepose_sensing_server::graph_transformer::{
-//!     CsiToPoseTransformer, TransformerConfig
-//! };
-//!
-//! let config = TransformerConfig::default();
-//! let model = CsiToPoseTransformer::new(config);
-//! ```
-//!
-//! ## 特性
-//!
-//! - `training`: 启用训练功能（默认开启）
-//! - `edge`: 优化边缘部署
-//!
-//! ## 架构
-//!
-//! ```text
-//! CSI 输入 → Graph Transformer → 姿态输出
-//!     ↓
-//! Embedding Extractor → 指纹索引
-//!     ↓
-//! SONA 适应 → 模型更新
-//! ```
+// 建议添加的集成测试结构
+
+// tests/integration_test.rs
+use wifi_densepose_sensing_server::*;
+
+#[test]
+fn test_all_modules_loadable() {
+    // 验证所有模块可以正常加载
+    let _ = vital_signs::VitalSignDetector::new(20.0);
+    let _ = graph_transformer::CsiToPoseTransformer::new(
+        graph_transformer::TransformerConfig::default()
+    );
+}
+
+#[test]
+fn test_public_api_compiles() {
+    // 验证公共 API 的编译时兼容性
+    fn check_vital_signs() {
+        use vital_signs::*;
+        let _: VitalSigns = VitalSigns::default();
+    }
+    
+    fn check_transformer() {
+        use graph_transformer::*;
+        let _: TransformerConfig = TransformerConfig::default();
+    }
+}
 ```
+
+### 6.5 代码统计
+
+```
+文件: lib.rs
+行数: 15
+代码行: 10
+注释行: 5
+空行: 0
+
+复杂度: 极低（纯模块声明）
+```
+
+虽然代码量极小，但作为 crate 的"门面"，其设计质量直接影响：
+- 外部使用者的第一印象
+- API 的可发现性
+- 未来版本升级的兼容性
+
+### 6.6 最佳实践对比
+
+| 实践 | 当前状态 | 推荐改进 |
+|------|----------|----------|
+| 文档完整性 | 基本描述 | 添加使用示例和模块说明 |
+| 可见性控制 | 全部公开 | 区分 pub/pub(crate) |
+| 重导出 | 无 | 添加 prelude 或常用类型重导出 |
+| 特性门控 | 无 | 添加条件编译特性 |
+| 版本标记 | 无 | 添加 API 稳定性标记 |
+
+参考优秀的 Rust 库设计（如 `tokio`、`serde`），`lib.rs` 应该：
+1. 提供清晰的 crate 级别文档
+2. 通过 prelude 或重导出简化常用类型的访问
+3. 使用特性门控控制编译时依赖
+4. 明确标记 API 的稳定性保证

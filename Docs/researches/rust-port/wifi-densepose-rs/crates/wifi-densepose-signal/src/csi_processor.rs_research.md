@@ -1,106 +1,135 @@
 # CSI Processor 模块研究文档
 
-## 场景与职责
+## 1. 场景与职责
 
-CSI (Channel State Information) Processor 是 WiFi-DensePose 信号处理库的核心入口模块，负责 WiFi 信道状态信息的预处理、清洗和标准化。该模块为后续的特征提取和人体姿态估计提供干净、可靠的输入数据。
+### 1.1 使用场景
+CSI (Channel State Information) Processor 是 WiFi-DensePose 信号处理系统的核心数据预处理模块，负责：
 
-### 核心职责
-1. **数据结构化**：将原始 CSI 数据组织为统一的 `CsiData` 结构
-2. **预处理流水线**：噪声过滤、窗函数应用、幅度归一化
-3. **历史管理**：维护 CSI 数据的时间序列缓冲区
-4. **统计跟踪**：记录处理统计信息（错误率、检测率等）
-5. **配置管理**：提供灵活的配置构建器模式
+- **原始 CSI 数据解析**：从 WiFi 网卡接收原始 CSI 采样数据
+- **数据清洗与预处理**：噪声过滤、窗函数应用、归一化
+- **时序数据管理**：维护 CSI 数据历史缓冲区
+- **人体存在检测预处理**：为下游运动检测模块准备特征数据
 
-### 应用场景
-- WiFi 人体检测与跟踪
-- 基于 CSI 的动作识别
-- 呼吸监测
-- 室内定位
-- 手势识别
+### 1.2 核心职责
+1. **数据结构化**：将原始幅度/相位数据封装为 `CsiData` 结构
+2. **预处理流水线**：噪声移除 → 窗函数 → 归一化
+3. **历史管理**：维护固定大小的 CSI 数据缓冲区
+4. **统计跟踪**：处理计数、错误率、检测率等
 
----
+## 2. 功能点目的
 
-## 功能点目的
+### 2.1 `CsiData` - CSI 数据结构
+**目的**：封装单次 CSI 测量的完整信息
 
-### 1. `CsiData` - CSI 数据结构
-**目的**：统一表示 WiFi CSI 测量数据
+**字段**：
+```rust
+pub struct CsiData {
+    pub timestamp: DateTime<Utc>,        // 测量时间戳
+    pub amplitude: Array2<f64>,          // 幅度 (天线 × 子载波)
+    pub phase: Array2<f64>,              // 相位 (天线 × 子载波)
+    pub frequency: f64,                  // 中心频率 (Hz)
+    pub bandwidth: f64,                  // 带宽 (Hz)
+    pub num_subcarriers: usize,          // 子载波数量
+    pub num_antennas: usize,             // 天线数量
+    pub snr: f64,                        // 信噪比 (dB)
+    pub metadata: CsiMetadata,           // 处理元数据
+}
+```
 
-**字段说明**：
-| 字段 | 类型 | 说明 |
+### 2.2 `CsiDataBuilder` - 构建器模式
+**目的**：提供类型安全的 `CsiData` 构造方式
+
+**方法链**：
+```rust
+CsiData::builder()
+    .amplitude(amp_array)
+    .phase(phase_array)
+    .frequency(5.0e9)
+    .bandwidth(20.0e6)
+    .snr(25.0)
+    .build()
+```
+
+### 2.3 `CsiPreprocessor` - 预处理器
+**目的**：执行三阶段预处理流水线
+
+| 阶段 | 方法 | 功能 |
 |------|------|------|
-| `timestamp` | `DateTime<Utc>` | 测量时间戳 |
-| `amplitude` | `Array2<f64>` | 幅度值 (天线数 × 子载波数) |
-| `phase` | `Array2<f64>` | 相位值 (弧度) |
-| `frequency` | `f64` | 中心频率 (Hz) |
-| `bandwidth` | `f64` | 带宽 (Hz) |
-| `num_subcarriers` | `usize` | 子载波数量 |
-| `num_antennas` | `usize` | 天线数量 |
-| `snr` | `f64` | 信噪比 (dB) |
-| `metadata` | `CsiMetadata` | 处理状态元数据 |
+| 1 | `remove_noise` | 基于幅度阈值 dB 的噪声过滤 |
+| 2 | `apply_windowing` | Hamming 窗减少频谱泄漏 |
+| 3 | `normalize_amplitude` | 单位方差归一化 |
 
-### 2. `CsiPreprocessor` - 预处理器
-**目的**：提供三种核心预处理功能
+### 2.4 `CsiProcessor` - 主处理器
+**目的**：协调预处理、历史管理和统计跟踪
 
-**功能列表**：
-- `remove_noise()`: 基于幅度阈值（dB）的噪声过滤
-- `apply_windowing()`: 应用 Hamming 窗减少频谱泄漏
-- `normalize_amplitude()`: 单位方差归一化
-
-### 3. `CsiProcessor` - 主处理器
-**目的**：整合预处理流水线、历史管理和统计跟踪
-
-**核心方法**：
+**核心功能**：
 - `preprocess()`: 执行完整预处理流水线
-- `add_to_history()`: 添加数据到历史缓冲区
+- `add_to_history()`: 添加数据到循环缓冲区
 - `apply_temporal_smoothing()`: 指数移动平均平滑
 - `get_statistics()`: 获取处理统计
 
----
+### 2.5 配置结构
 
-## 具体技术实现
+| 配置项 | 默认值 | 说明 |
+|--------|--------|------|
+| sampling_rate | 1000.0 Hz | 采样率 |
+| window_size | 256 | 处理窗口大小 |
+| overlap | 0.5 | 重叠比例 (0-1) |
+| noise_threshold | -30.0 dB | 噪声阈值 |
+| human_detection_threshold | 0.8 | 人体检测阈值 |
+| smoothing_factor | 0.9 | 平滑因子 |
+| max_history_size | 500 | 最大历史记录数 |
 
-### 关键流程：预处理流水线
+## 3. 具体技术实现
+
+### 3.1 预处理流水线
 
 ```rust
 pub fn preprocess(&self, csi_data: &CsiData) -> Result<CsiData, CsiProcessorError> {
-    // 1. 噪声过滤
+    if !self.config.enable_preprocessing {
+        return Ok(csi_data.clone());
+    }
+
+    // 阶段 1: 噪声移除
     let cleaned = self.preprocessor.remove_noise(csi_data)?;
     
-    // 2. 窗函数应用
+    // 阶段 2: 窗函数应用
     let windowed = self.preprocessor.apply_windowing(&cleaned)?;
     
-    // 3. 幅度归一化
+    // 阶段 3: 归一化
     let normalized = self.preprocessor.normalize_amplitude(&windowed)?;
     
     Ok(normalized)
 }
 ```
 
-### 技术细节
+### 3.2 噪声过滤算法
 
-#### 1. 噪声过滤算法
 ```rust
 pub fn remove_noise(&self, csi_data: &CsiData) -> Result<CsiData, CsiProcessorError> {
-    // 转换为 dB 尺度
+    // 1. 转换为 dB: dB = 20 * log10(amplitude + 1e-12)
     let amplitude_db = csi_data.amplitude.mapv(|a| 20.0 * (a + 1e-12).log10());
     
-    // 创建噪声掩码
+    // 2. 创建噪声掩码: db > threshold
     let noise_mask = amplitude_db.mapv(|db| db > self.noise_threshold);
     
-    // 应用掩码（低于阈值的置零）
+    // 3. 应用掩码（低于阈值的置零）
+    let mut filtered_amplitude = csi_data.amplitude.clone();
     for ((i, j), &mask) in noise_mask.indexed_iter() {
         if !mask {
             filtered_amplitude[[i, j]] = 0.0;
         }
     }
+    
+    // 4. 更新元数据
+    metadata.noise_filtered = true;
+    
+    Ok(CsiData { ... })
 }
 ```
 
-**关键参数**：
-- `noise_threshold`: 默认 -30.0 dB
-- 使用 `1e-12` 避免 `log10(0)` 错误
+### 3.3 Hamming 窗函数
 
-#### 2. Hamming 窗函数
 ```rust
 fn hamming_window(n: usize) -> Vec<f64> {
     (0..n)
@@ -111,22 +140,13 @@ fn hamming_window(n: usize) -> Vec<f64> {
 
 **特性**：
 - 第一旁瓣衰减约 -43 dB
-- 适合 CSI 信号的频谱分析
+- 主瓣宽度较窄，适合频谱分析
 
-#### 3. 幅度归一化
-```rust
-pub fn normalize_amplitude(&self, csi_data: &CsiData) -> Result<CsiData, CsiProcessorError> {
-    let std_dev = self.calculate_std(&csi_data.amplitude);
-    let normalized_amplitude = csi_data.amplitude.mapv(|a| a / (std_dev + 1e-12));
-    // ...
-}
-```
+### 3.4 时间平滑算法
 
-**目的**：消除不同设备、不同时间采集数据的幅度差异
-
-#### 4. 时间平滑
 ```rust
 pub fn apply_temporal_smoothing(&mut self, raw_confidence: f64) -> f64 {
+    // 指数移动平均: y[t] = α * y[t-1] + (1-α) * x[t]
     let smoothed = self.config.smoothing_factor * self.previous_detection_confidence
         + (1.0 - self.config.smoothing_factor) * raw_confidence;
     self.previous_detection_confidence = smoothed;
@@ -134,187 +154,212 @@ pub fn apply_temporal_smoothing(&mut self, raw_confidence: f64) -> f64 {
 }
 ```
 
-**默认参数**：`smoothing_factor = 0.9`（90% 历史权重）
-
-### 配置结构
+### 3.5 复数转换
 
 ```rust
-pub struct CsiProcessorConfig {
-    pub sampling_rate: f64,              // 采样率 (Hz)，默认 1000.0
-    pub window_size: usize,              // 窗口大小，默认 256
-    pub overlap: f64,                    // 重叠比例 (0.0-1.0)，默认 0.5
-    pub noise_threshold: f64,            // 噪声阈值 (dB)，默认 -30.0
-    pub human_detection_threshold: f64,  // 人体检测阈值，默认 0.8
-    pub smoothing_factor: f64,           // 平滑因子，默认 0.9
-    pub max_history_size: usize,         // 最大历史大小，默认 500
-    pub enable_preprocessing: bool,      // 启用预处理，默认 true
-    pub enable_feature_extraction: bool, // 启用特征提取，默认 true
-    pub enable_human_detection: bool,    // 启用人体检测，默认 true
+impl CsiData {
+    /// 幅度+相位 → 复数
+    pub fn to_complex(&self) -> Array2<Complex64> {
+        let mut complex = Array2::zeros(self.amplitude.dim());
+        for ((i, j), amp) in self.amplitude.indexed_iter() {
+            let phase = self.phase[[i, j]];
+            complex[[i, j]] = Complex64::from_polar(*amp, phase);
+        }
+        complex
+    }
+    
+    /// 复数 → 幅度+相位
+    pub fn from_complex(
+        complex: &Array2<Complex64>,
+        frequency: f64,
+        bandwidth: f64,
+    ) -> Result<Self, CsiProcessorError> {
+        // norm() → 幅度, arg() → 相位
+    }
 }
 ```
 
----
+## 4. 关键代码路径与文件引用
 
-## 关键代码路径与文件引用
+### 4.1 模块位置
+- **主文件**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/csi_processor.rs`
+- **模块导出**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/lib.rs` (第 35, 48-51 行)
 
-### 本文件关键组件
+### 4.2 核心类型导出
 
-| 组件 | 行号 | 功能 |
-|------|------|------|
-| `CsiProcessorError` | 15-36 | 错误类型定义 |
-| `CsiData` | 39-68 | 核心数据结构 |
-| `CsiDataBuilder` | 88-176 | 构建器模式实现 |
-| `CsiProcessorConfig` | 224-272 | 配置结构 |
-| `CsiPreprocessor` | 385-491 | 预处理器 |
-| `CsiProcessor` | 530-645 | 主处理器 |
-
-### 模块导出 (lib.rs)
 ```rust
+// lib.rs 第 48-51 行
 pub use csi_processor::{
     CsiData, CsiDataBuilder, CsiPreprocessor, CsiProcessor, CsiProcessorConfig,
     CsiProcessorConfigBuilder, CsiProcessorError,
 };
 ```
 
-### 被依赖关系
+### 4.3 函数调用链
+
+```
+CsiProcessor::new(config)
+    └── config.validate()
+        ├── sampling_rate > 0
+        ├── window_size > 0
+        └── overlap in (0.0, 1.0)
+
+CsiProcessor::preprocess(csi_data)
+    ├── CsiPreprocessor::remove_noise()
+    │   ├── amplitude → dB conversion
+    │   ├── noise_mask generation
+    │   └── mask application
+    ├── CsiPreprocessor::apply_windowing()
+    │   └── hamming_window()
+    └── CsiPreprocessor::normalize_amplitude()
+        └── calculate_std()
+
+CsiProcessor::add_to_history(csi_data)
+    └── VecDeque::push_back() / pop_front()
+```
+
+### 4.4 测试覆盖
+
+| 测试函数 | 行号 | 测试目的 |
+|---------|------|---------|
+| `test_config_validation` | 670-679 | 验证有效配置 |
+| `test_invalid_config` | 681-688 | 无效配置错误处理 |
+| `test_csi_processor_creation` | 690-695 | 处理器创建 |
+| `test_preprocessing` | 697-710 | 完整预处理流水线 |
+| `test_history_management` | 712-725 | 历史缓冲区管理 |
+| `test_temporal_smoothing` | 727-739 | 时间平滑算法 |
+| `test_csi_data_builder` | 741-758 | 构建器模式 |
+| `test_complex_conversion` | 760-774 | 复数转换 |
+| `test_hamming_window` | 776-788 | Hamming 窗对称性 |
+
+## 5. 依赖与外部交互
+
+### 5.1 外部依赖
+
+| 依赖 crate | 用途 | 版本来源 |
+|-----------|------|---------|
+| `ndarray` | 2D 数组操作 | workspace |
+| `num_complex::Complex64` | 复数运算 | workspace |
+| `chrono` | 时间戳处理 | 0.4 |
+| `serde` | 序列化/反序列化 | workspace |
+| `thiserror` | 错误处理 | workspace |
+
+### 5.2 内部依赖
+
 ```
 csi_processor.rs
-  ├── 被 lib.rs 导出为公共 API
-  ├── 被 features.rs 使用 (CsiData 输入)
-  ├── 被 motion.rs 使用 (CsiData 输入)
-  └── 被 phase_sanitizer.rs 使用 (相位数据)
+└── wifi-densepose-core (版本 0.3.0)
+    └── 基础类型定义
 ```
 
-### 测试覆盖
-- 配置验证测试
-- 处理器创建测试
-- 预处理流水线测试
-- 历史管理测试
-- 时间平滑测试
-- 复数转换测试
-- Hamming 窗测试
+### 5.3 被调用方
 
----
-
-## 依赖与外部交互
-
-### 直接依赖
-| 依赖 | 用途 |
-|------|------|
-| `chrono` | 时间戳处理 |
-| `ndarray` | 多维数组操作 |
-| `num_complex` | 复数运算 |
-| `serde` | 序列化/反序列化 |
-| `thiserror` | 错误处理宏 |
-
-### 内部模块交互
-```
-┌─────────────────┐
-│   csi_processor │ ← 核心入口
-│   (本模块)      │
-└────────┬────────┘
-         │
-    ┌────┴────┬─────────────┐
-    ▼         ▼             ▼
-┌────────┐ ┌────────┐  ┌──────────┐
-│features│ │ motion │  │phase_sanitizer│
-└────────┘ └────────┘  └──────────┘
-```
-
-### 外部系统交互
-- **WiFi 驱动/固件**：原始 CSI 数据来源
-- **数据库/存储**：`CsiData` 可序列化保存
-- **ML 推理管道**：预处理后的数据输入到模型
-
----
-
-## 风险、边界与改进建议
-
-### 已知风险
-
-#### 1. 噪声阈值硬编码风险
-**风险**：默认 -30 dB 噪声阈值可能不适用于所有环境
-**影响**：过于激进会丢失有效信号，过于保守会保留噪声
-**建议**：添加自适应阈值算法或环境校准流程
-
-#### 2. 历史缓冲区内存占用
-**风险**：`max_history_size = 500` 在大规模部署时可能占用大量内存
-**计算**：500 × (4×64×8×2 bytes) ≈ 2 MB per 处理器实例
-**建议**：添加内存限制检查或 LRU 缓存策略
-
-#### 3. 相位数据未预处理
-**风险**：`preprocess()` 仅处理幅度，相位数据原样传递
-**影响**：相位跳变（wrap-around）可能影响后续处理
-**建议**：集成相位解卷绕到预处理流水线
-
-### 边界条件处理
-
-| 边界条件 | 当前处理 | 评估 |
-|----------|----------|------|
-| 幅度/相位形状不匹配 | 构建时返回错误 | ✅ 良好 |
-| 空幅度数据 | 构建时返回错误 | ✅ 良好 |
-| 采样率 <= 0 | 配置验证错误 | ✅ 良好 |
-| 窗口大小 = 0 | 配置验证错误 | ✅ 良好 |
-| 重叠比例不在 [0,1] | 配置验证错误 | ✅ 良好 |
-| 历史缓冲区满 | 弹出最旧数据 | ✅ 良好 |
-
-### 改进建议
-
-#### 1. 功能增强
-- **自适应预处理**：根据 SNR 动态调整预处理强度
-- **多天线校准**：添加天线间相位校准
-- **数据质量评分**：为每个 `CsiData` 添加质量指标
-- **批处理支持**：优化大批量 CSI 帧的处理性能
-
-#### 2. 性能优化
 ```rust
-// 当前：逐个处理子载波
-for sc in 0..n_sc { ... }
+// lib.rs 中作为核心类型导出
+pub use csi_processor::{CsiData, ...};
 
-// 建议：使用 ndarray 的并行迭代
-use rayon::prelude::*;
-amplitude.axis_iter(Axis(1)).into_par_iter().for_each(...)
+// 被以下模块使用：
+// - features.rs: 特征提取的输入
+// - motion.rs: 运动检测的数据源
+// - phase_sanitizer.rs: 相位数据处理
+// - bvp.rs: BVP 提取的输入
 ```
 
-#### 3. 错误处理改进
-- 添加更详细的错误上下文（如哪一步预处理失败）
-- 实现部分失败恢复（如噪声过滤失败仍继续其他步骤）
+### 5.4 模块交互图
 
-#### 4. 配置管理
-- 支持从配置文件加载（JSON/YAML）
-- 添加配置热更新能力
-- 实现配置版本兼容性检查
+```
+csi_processor.rs
+    ├── CsiData (核心数据结构)
+    │   ├── 被 features.rs 使用
+    │   ├── 被 motion.rs 使用
+    │   └── 被 phase_sanitizer.rs 使用
+    ├── CsiProcessor
+    │   └── 被上层应用使用
+    └── CsiPreprocessor
+        └── 被 CsiProcessor 内部使用
+```
 
-#### 5. 监控与可观测性
-- 添加处理延迟指标
-- 记录预处理前后的 SNR 变化
-- 实现数据质量直方图
+## 6. 风险、边界与改进建议
 
-### 代码质量建议
+### 6.1 已知风险
 
-#### 当前优点
-- ✅ 完整的 Builder 模式实现
-- ✅ 全面的单元测试覆盖
-- ✅ 清晰的错误类型层次
-- ✅ 合理的默认值
+| 风险 | 严重程度 | 说明 | 缓解措施 |
+|------|---------|------|---------|
+| 历史缓冲区溢出 | 低 | 未限制 max_history_size 上限 | 配置验证 |
+| 除零风险 | 低 | normalize 中 std_dev 可能为零 | +1e-12 保护 |
+| 相位范围未验证 | 中 | CsiData::from_complex 不验证相位 | 添加验证 |
+| 内存拷贝开销 | 中 | 预处理流水线多次克隆 Array2 | 考虑原地修改 |
 
-#### 待改进点
-- ⚠️ 部分函数过长（`remove_noise` 可拆分）
-- ⚠️ 缺少文档示例
-- ⚠️ `CsiMetadata` 扩展性有限
+### 6.2 边界条件
 
-### 测试建议
-当前测试：
-- ✅ 配置验证
-- ✅ 处理器创建
-- ✅ 预处理流水线
-- ✅ 历史管理
-- ✅ 时间平滑
-- ✅ 复数转换
-- ✅ Hamming 窗
+1. **最小数据维度**: 至少 1 天线 × 1 子载波
+2. **幅度范围**: 未明确限制，但噪声过滤使用 dB 转换
+3. **相位范围**: 默认 (-π, π)，可通过配置调整
+4. **历史缓冲区**: 固定大小，FIFO 淘汰
 
-建议添加：
-- 大规模数据压力测试
-- 多线程安全测试
-- 内存使用测试
-- 不同 WiFi 标准数据测试（802.11n/ac/ax）
+### 6.3 性能特征
+
+- **预处理时间复杂度**: O(n_antennas × n_subcarriers)
+- **历史缓冲区**: O(max_history_size × n_antennas × n_subcarriers)
+- **主要开销**: Array2 克隆操作
+
+### 6.4 改进建议
+
+1. **内存优化**
+   ```rust
+   // 当前：每次预处理都克隆
+   let cleaned = self.preprocessor.remove_noise(csi_data)?;
+   let windowed = self.preprocessor.apply_windowing(&cleaned)?;
+   
+   // 建议：使用原地修改模式
+   let mut data = csi_data.clone();
+   self.preprocessor.remove_noise_in_place(&mut data)?;
+   ```
+
+2. **配置增强**
+   - 添加 `max_history_size` 上限验证（如 10000）
+   - 支持动态调整预处理参数
+   - 添加预处理阶段开关的独立控制
+
+3. **错误处理细化**
+   ```rust
+   // 当前：统一 InvalidData 错误
+   // 建议：细分错误类型
+   pub enum CsiProcessorError {
+       AmplitudePhaseShapeMismatch { amp: Shape, phase: Shape },
+       InvalidAmplitudeValue { index: (usize, usize), value: f64 },
+       // ...
+   }
+   ```
+
+4. **统计增强**
+   - 添加预处理耗时统计
+   - 跟踪每阶段的修改比例
+   - 记录信噪比分布直方图
+
+5. **并发安全**
+   ```rust
+   // 当前：&mut self 用于时间平滑
+   // 考虑：使用 interior mutability 模式
+   pub struct CsiProcessor {
+       previous_confidence: AtomicF64,  // 替代 f64
+   }
+   ```
+
+6. **元数据扩展**
+   ```rust
+   pub struct CsiMetadata {
+       // 现有字段...
+       pub preprocessing_timestamp: Option<DateTime<Utc>>,
+       pub processing_latency_ms: Option<f64>,
+       pub quality_score: Option<f64>,
+   }
+   ```
+
+### 6.5 与 Python 版本的差异
+
+该 Rust 实现相比原始 Python 版本的优势：
+- 类型安全：编译时捕获维度错误
+- 零成本抽象：Builder 模式无运行时开销
+- 内存效率：Array2 连续内存布局
+- 错误处理：显式 Result 类型而非异常
