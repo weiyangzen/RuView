@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:45:07 +0800
+Generated at: 2026-04-05 07:45:12 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -960,7 +960,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/e2e/offline_fallback.yaml
 - [x] [FILE] ui/mobile/e2e/settings_screen.yaml
 - [x] [FILE] ui/mobile/e2e/vitals_screen.yaml
-- [ ] [FILE] ui/mobile/e2e/zones_screen.yaml
+- [x] [FILE] ui/mobile/e2e/zones_screen.yaml
 - [x] [FILE] ui/mobile/eas.json
 - [x] [FILE] ui/mobile/index.ts
 - [x] [FILE] ui/mobile/jest.config.js
@@ -985,7 +985,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/__tests__/screens/MATScreen.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/screens/SettingsScreen.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/screens/VitalsScreen.test.tsx
-- [ ] [FILE] ui/mobile/src/__tests__/screens/ZonesScreen.test.tsx
+- [x] [FILE] ui/mobile/src/__tests__/screens/ZonesScreen.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/services/api.service.test.ts
 - [x] [FILE] ui/mobile/src/__tests__/services/rssi.service.test.ts
 - [x] [FILE] ui/mobile/src/__tests__/services/simulation.service.test.ts
@@ -994,10 +994,10 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/mobile/src/__tests__/stores/poseStore.test.ts
 - [ ] [FILE] ui/mobile/src/__tests__/stores/settingsStore.test.ts
 - [x] [FILE] ui/mobile/src/__tests__/test-utils.tsx
-- [ ] [FILE] ui/mobile/src/__tests__/utils/colorMap.test.ts
+- [x] [FILE] ui/mobile/src/__tests__/utils/colorMap.test.ts
 - [ ] [FILE] ui/mobile/src/__tests__/utils/ringBuffer.test.ts
 - [ ] [FILE] ui/mobile/src/__tests__/utils/urlValidator.test.ts
-- [ ] [FILE] ui/mobile/src/components/ConnectionBanner.tsx
+- [x] [FILE] ui/mobile/src/components/ConnectionBanner.tsx
 - [ ] [FILE] ui/mobile/src/components/ErrorBoundary.tsx
 - [ ] [FILE] ui/mobile/src/components/GaugeArc.tsx
 - [ ] [FILE] ui/mobile/src/components/HudOverlay.tsx
@@ -1009,11 +1009,11 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/mobile/src/components/StatusDot.tsx
 - [ ] [FILE] ui/mobile/src/components/ThemedText.tsx
 - [ ] [FILE] ui/mobile/src/components/ThemedView.tsx
-- [ ] [FILE] ui/mobile/src/constants/api.ts
+- [x] [FILE] ui/mobile/src/constants/api.ts
 - [ ] [FILE] ui/mobile/src/constants/simulation.ts
 - [ ] [FILE] ui/mobile/src/constants/websocket.ts
 - [x] [FILE] ui/mobile/src/hooks/usePoseStream.ts
-- [ ] [FILE] ui/mobile/src/hooks/useRssiScanner.ts
+- [x] [FILE] ui/mobile/src/hooks/useRssiScanner.ts
 - [ ] [FILE] ui/mobile/src/hooks/useServerReachability.ts
 - [ ] [FILE] ui/mobile/src/hooks/useTheme.ts
 - [ ] [FILE] ui/mobile/src/hooks/useWebViewBridge.ts
