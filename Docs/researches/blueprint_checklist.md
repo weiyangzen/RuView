@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:55:29 +0800
+Generated at: 2026-04-05 07:55:40 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1075,7 +1075,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/observatory/js/holographic-panel.js
 - [x] [FILE] ui/observatory/js/hud-controller.js
 - [x] [FILE] ui/observatory/js/main.js
-- [ ] [FILE] ui/observatory/js/nebula-background.js
+- [x] [FILE] ui/observatory/js/nebula-background.js
 - [ ] [FILE] ui/observatory/js/phase-constellation.js
 - [ ] [FILE] ui/observatory/js/pose-system.js
 - [ ] [FILE] ui/observatory/js/post-processing.js
