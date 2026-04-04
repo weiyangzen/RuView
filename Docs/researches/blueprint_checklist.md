@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:56:21 +0800
+Generated at: 2026-04-05 07:56:26 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1058,7 +1058,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/theme/index.ts
 - [x] [FILE] ui/mobile/src/theme/spacing.ts
 - [x] [FILE] ui/mobile/src/theme/typography.ts
-- [ ] [FILE] ui/mobile/src/types/api.ts
+- [x] [FILE] ui/mobile/src/types/api.ts
 - [ ] [FILE] ui/mobile/src/types/html.d.ts
 - [ ] [FILE] ui/mobile/src/types/mat.ts
 - [ ] [FILE] ui/mobile/src/types/navigation.ts
@@ -1093,7 +1093,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/pose-fusion/js/video-capture.js
 - [x] [FILE] ui/pose-fusion/pkg/ruvector-attention/package.json
 - [x] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_browser.js
-- [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm.d.ts
+- [x] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm.d.ts
 - [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm.js
 - [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm_bg.wasm.d.ts
 - [x] [FILE] ui/pose-fusion/pkg/ruvector_cnn_wasm/package.json
