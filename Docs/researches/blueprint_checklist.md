@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:51:53 +0800
+Generated at: 2026-04-05 05:51:58 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -312,7 +312,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] Makefile
 - [ ] [FILE] benchmark_baseline.json
 - [ ] [FILE] data/recordings/pretrain-1775182186.csi.meta.json
-- [ ] [FILE] deploy.sh
+- [x] [FILE] deploy.sh
 - [ ] [FILE] docker/docker-compose.yml
 - [ ] [FILE] examples/environment/room_monitor.py
 - [ ] [FILE] examples/happiness-vector/happiness_vector_schema.json
