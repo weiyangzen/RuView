@@ -3,69 +3,61 @@
 ## 1. 场景与职责
 
 ### 1.1 功能定位
-`wasm_runtime.h` 是 **ADR-040 Tier 3** WASM 可编程感知运行时的公共接口头文件。它定义了模块生命周期管理、Host API 接口、数据包格式和配置常量，是连接 WASM 运行时与上层应用（HTTP 上传、边缘处理）的桥梁。
+`wasm_runtime.h` 是 ADR-040 Tier 3 可编程感知架构的公共接口头文件。它定义了 WASM 运行时的配置常量、数据结构和 API，使其他模块能够加载、管理和执行 WebAssembly 模块。
 
-### 1.2 架构位置
+### 1.2 架构角色
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                    Application Layer                        │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐ │
-│  │ wasm_upload │  │ edge_proc   │  │       main          │ │
-│  │   .c/h      │  │   .c/h      │  │       .c            │ │
-│  └──────┬──────┘  └──────┬──────┘  └──────────┬──────────┘ │
-└─────────┼────────────────┼────────────────────┼────────────┘
-          │                │                    │
-          ▼                ▼                    ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    wasm_runtime.h                           │
-│  ┌─────────────────────────────────────────────────────┐   │
-│  │  - 模块生命周期 API (init/load/start/stop/unload)    │   │
-│  │  - 执行时序 API (on_frame/on_timer)                  │   │
-│  │  - 数据包格式定义 (wasm_output_pkt_t)                │   │
-│  │  - 配置常量 (MAX_MODULES, BUDGET_US, ARENA_SIZE)     │   │
-│  └─────────────────────────────────────────────────────┘   │
-└──────────────────────────┬──────────────────────────────────┘
-                           │
-                           ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    wasm_runtime.c                           │
-│              (WASM3 解释器封装实现)                          │
-└─────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────┐
+│                      Tier 3: WASM 可编程感知                      │
+│  ┌───────────────────────────────────────────────────────────┐  │
+│  │                 wasm_runtime.h                            │  │
+│  │  - 配置常量 (最大模块数、栈大小、预算等)                     │  │
+│  │  - 数据结构 (事件、输出包、模块信息)                         │  │
+│  │  - 状态枚举 (EMPTY, LOADED, RUNNING, STOPPED, ERROR)        │  │
+│  │  - API 声明 (load/start/stop/unload/on_frame/on_timer)      │  │
+│  └───────────────────────────────────────────────────────────┘  │
+│                      ▲                    ▲                      │
+│          ┌───────────┴──────────┐ ┌───────┴────────┐             │
+│          ▼                      ▼ ▼                ▼             │
+│  ┌───────────────┐      ┌──────────────┐   ┌──────────────┐     │
+│  │ wasm_runtime.c│      │wasm_upload.c │   │edge_processing│     │
+│  │   (实现)      │      │  (HTTP API)  │   │  (调用 on_frame)│    │
+│  └───────────────┘      └──────────────┘   └──────────────┘     │
+└─────────────────────────────────────────────────────────────────┘
 ```
 
-### 1.3 设计目标
-- **清晰的模块抽象**: 槽位 (slot) 概念简化多模块管理
-- **类型安全**: 使用 packed 结构体确保网络字节序一致
-- **可配置性**: 通过 Kconfig 或编译时常量调整参数
-- **可观测性**: 详细的模块信息结构体支持监控
+### 1.3 核心职责
+1. **配置抽象**: 提供可配置的编译时参数
+2. **数据契约**: 定义 WASM 模块与宿主之间的数据交换格式
+3. **生命周期管理**: 声明模块管理 API
+4. **协议规范**: 定义输出包格式 (magic number, 事件结构)
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 核心常量定义
-
-| 常量 | 值 | 用途 |
-|------|-----|------|
-| `WASM_MAX_MODULES` | 4 (可配置) | 最大并发模块数 |
-| `WASM_MAX_MODULE_SIZE` | 128KB | 单个 WASM 二进制上限 |
-| `WASM_STACK_SIZE` | 8KB | WASM 执行栈大小 |
+### 2.1 配置常量
+| 常量 | 默认值 | 说明 |
+|------|--------|------|
+| `WASM_MAX_MODULES` | 4 | 最大并发模块数 (可配置) |
+| `WASM_MAX_MODULE_SIZE` | 128 KB | 单个 WASM 二进制大小上限 |
+| `WASM_STACK_SIZE` | 8 KB | WASM 执行栈大小 |
 | `WASM_OUTPUT_MAGIC` | 0xC5110004 | 输出包魔数 |
 | `WASM_MAX_EVENTS` | 16 | 每包最大事件数 |
-| `WASM_FRAME_BUDGET_US` | 10000μs | 每帧执行预算 |
-| `WASM_ARENA_SIZE` | 160KB | 每槽位 PSRAM 预分配 |
+| `WASM_FRAME_BUDGET_US` | 10000 | 每帧执行预算 (10ms) |
+| `WASM_ARENA_SIZE` | 160 KB | 每模块 PSRAM 预分配 |
 
-### 2.2 数据包格式
+### 2.2 核心数据结构
 
-#### 2.2.1 WASM 事件 (5 字节)
+#### WASM 事件 (5 字节)
 ```c
 typedef struct __attribute__((packed)) {
-    uint8_t event_type;  // 事件类型标识
-    float   value;       // 事件值 (IEEE 754)
+    uint8_t event_type;   // 事件类型标识
+    float   value;        // 事件值 (32位浮点)
 } wasm_event_t;
 ```
 
-#### 2.2.2 WASM 输出包 (变长)
+#### WASM 输出包 (变长)
 ```c
 typedef struct __attribute__((packed)) {
     uint32_t magic;                    // 0xC5110004
@@ -76,12 +68,7 @@ typedef struct __attribute__((packed)) {
 } wasm_output_pkt_t;
 ```
 
-**包大小计算**:
-- 头部: 8 字节 (magic + node_id + module_id + event_count)
-- 事件: 5 字节 × event_count
-- 最大包: 8 + 5×16 = 88 字节
-
-### 2.3 模块状态机定义
+#### 模块状态枚举
 ```c
 typedef enum {
     WASM_MODULE_EMPTY = 0,   // 槽位空闲
@@ -92,29 +79,42 @@ typedef enum {
 } wasm_module_state_t;
 ```
 
-### 2.4 模块信息结构
+#### 模块信息 (用于查询)
 ```c
 typedef struct {
-    uint8_t             id;               // 槽位索引
-    wasm_module_state_t state;            // 当前状态
-    uint32_t            binary_size;      // WASM 大小
-    uint32_t            frame_count;      // 处理帧数
-    uint32_t            event_count;      // 事件总数
-    uint32_t            error_count;      // 错误次数
-    uint32_t            total_us;         // 累计执行时间
-    uint32_t            max_us;           // 最大单帧时间
-    uint32_t            budget_faults;    // 预算超限次数
-    char                module_name[32];  // 模块名称
-    uint32_t            capabilities;     // 能力位掩码
-    uint32_t            manifest_budget_us; // 清单预算
+    uint8_t             id;                // 槽位索引
+    wasm_module_state_t state;             // 当前状态
+    uint32_t            binary_size;       // 二进制大小
+    uint32_t            frame_count;       // 处理帧数
+    uint32_t            event_count;       // 事件总数
+    uint32_t            error_count;       // 错误计数
+    uint32_t            total_us;          // 累计执行时间
+    uint32_t            max_us;            // 最大单帧时间
+    uint32_t            budget_faults;     // 预算超限次数
+    char                module_name[32];   // 模块名称
+    uint32_t            capabilities;      // 能力标志
+    uint32_t            manifest_budget_us;// 自定义预算
 } wasm_module_info_t;
 ```
+
+### 2.3 API 概览
+| 函数 | 用途 |
+|------|------|
+| `wasm_runtime_init()` | 初始化运行时环境 |
+| `wasm_runtime_load()` | 加载 WASM 二进制到槽位 |
+| `wasm_runtime_start()` | 启动模块 (调用 on_init) |
+| `wasm_runtime_stop()` | 停止模块 |
+| `wasm_runtime_unload()` | 卸载模块并释放资源 |
+| `wasm_runtime_on_frame()` | 帧处理回调 (从 DSP 调用) |
+| `wasm_runtime_on_timer()` | 定时器回调 |
+| `wasm_runtime_get_info()` | 获取模块信息 |
+| `wasm_runtime_set_manifest()` | 应用 RVF 清单元数据 |
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 可配置常量实现
+### 3.1 配置可覆盖机制
 ```c
 #ifdef CONFIG_WASM_MAX_MODULES
 #define WASM_MAX_MODULES CONFIG_WASM_MAX_MODULES
@@ -122,33 +122,29 @@ typedef struct {
 #define WASM_MAX_MODULES 4
 #endif
 ```
+- 优先使用 sdkconfig 中的配置
+- 提供合理的默认值
 
-这种设计允许：
-1. **Kconfig 配置**: 通过 menuconfig 调整
-2. **编译时回退**: 无配置时使用默认值
-3. **代码适应性**: 同一套代码适配不同内存配置
-
-### 3.2 Host API 命名空间定义
+### 3.2 打包属性
 ```c
-// 在头文件中以注释形式定义，实际实现在 .c 文件中
-// 命名空间: "csi"
-//
-// csi_get_phase(subcarrier) -> f32
-// csi_get_amplitude(subcarrier) -> f32
-// ...
+typedef struct __attribute__((packed)) { ... } wasm_event_t;
 ```
+- 确保结构体按字节紧凑排列
+- 保证网络传输格式一致性
 
-这种**文档即契约**的方式：
-- 明确了 WASM 模块可使用的功能
-- 便于开发者编写 Rust/C  WASM 模块
-- 版本化后可做兼容性检查
-
-### 3.3 模块生命周期导出函数
+### 3.3 静态断言验证
 ```c
-// WASM 模块应导出的函数（可选）
-// on_init()      — 模块加载时调用一次
-// on_frame(n_sc) — 每帧 CSI 处理后调用 (~20Hz)
-// on_timer()     — 定时调用 (默认 1Hz)
+_Static_assert(sizeof(edge_vitals_pkt_t) == 32, "vitals packet must be 32 bytes");
+```
+- 编译时验证结构体大小
+- 防止对齐问题导致协议不匹配
+
+### 3.4 模块生命周期函数约定
+WASM 模块应导出以下函数（可选）：
+```wat
+(func $on_init (export "on_init"))                    ;; 初始化
+(func $on_frame (export "on_frame") (param i32))      ;; 帧处理，参数为 n_sc
+(func $on_timer (export "on_timer"))                  ;; 定时器回调
 ```
 
 ---
@@ -158,226 +154,170 @@ typedef struct {
 ### 4.1 包含关系
 ```
 wasm_runtime.h
-├── <stdint.h>           // 标准整数类型
-├── <stdbool.h>          // bool 类型
-├── "esp_err.h"          // ESP-IDF 错误码
-└── "edge_processing.h"  // edge_vitals_pkt_t 依赖
+├── <stdint.h>
+├── <stdbool.h>
+├── "esp_err.h"
+└── "edge_processing.h"     // 依赖 edge_vitals_pkt_t
+    └── [定义生命体征结构]
+
+[被以下文件包含]
+├── wasm_runtime.c          // 实现
+├── wasm_upload.c           // HTTP 管理接口
+└── edge_processing.c       // 调用 on_frame
 ```
 
-### 4.2 被包含关系
-```
-main.c ───────────────┐
-edge_processing.c ────┤
-wasm_upload.c ────────┼──► #include "wasm_runtime.h"
-wasm_runtime.c ───────┘
-```
-
-### 4.3 与 edge_processing.h 的耦合
+### 4.2 与 RVF 解析器的关联
 ```c
-#include "edge_processing.h"
+// rvf_parser.h 定义的能力标志
+#define RVF_CAP_READ_PHASE     (1 << 0)
+#define RVF_CAP_READ_AMPLITUDE (1 << 1)
+// ...
+
+// wasm_runtime.h 使用这些标志进行能力检查
 ```
 
-**耦合点**:
-- `edge_vitals_pkt_t` 用于 `wasm_runtime_on_frame()` 参数
-- `EDGE_PHASE_HISTORY_LEN` 用于 Host API 实现
-- `EDGE_MAX_SUBCARRIERS` 用于数组大小限制
+### 4.3 输出包流向
+```
+WASM 模块
+    │ csi_emit_event(type, value)
+    ▼
+wasm_runtime.c (收集到 slot->events[])
+    │
+    ▼
+send_wasm_output() (死区过滤)
+    │
+    ▼
+stream_sender_send() (UDP 发送)
+    │
+    ▼
+聚合器 (解析 0xC5110004 魔数)
+```
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 直接依赖
-| 依赖项 | 类型 | 用途 |
-|--------|------|------|
-| `<stdint.h>` | 标准 C | 固定宽度整数 |
-| `<stdbool.h>` | 标准 C | bool 类型 |
-| `esp_err.h` | ESP-IDF | 错误码 |
-| `edge_processing.h` | 项目内部 | 生命体征数据结构 |
+### 5.1 标准库依赖
+| 头文件 | 用途 |
+|--------|------|
+| `<stdint.h>` | 固定宽度整数类型 |
+| `<stdbool.h>` | bool 类型 |
 
-### 5.2 间接依赖（通过 edge_processing.h）
-- `esp_err.h`（已直接包含）
-- 各种 CSI 处理常量
+### 5.2 ESP-IDF 依赖
+| 头文件 | 用途 |
+|--------|------|
+| `"esp_err.h"` | `esp_err_t` 错误码 |
+| `"edge_processing.h"` | `edge_vitals_pkt_t` 结构 |
 
-### 5.3 Kconfig 配置键
-```
-CONFIG_WASM_ENABLE              // 启用 WASM 支持
-CONFIG_WASM_MAX_MODULES         // 最大模块数
-CONFIG_WASM_FRAME_BUDGET_US     // 帧预算（微秒）
-CONFIG_WASM_TIMER_INTERVAL_MS   // 定时器间隔
-```
-
-### 5.4 与 RVF 格式的关系
-```
-RVF Parser (rvf_parser.h)
-├── RVF_CAP_* 常量 ────────┐
-│                          ▼
-│                   wasm_runtime.h
-│                   └── wasm_module_info_t.capabilities
-│                          │
-└──────────────────────────┘
-```
+### 5.3 协议依赖
+| 协议/格式 | 用途 |
+|----------|------|
+| RVF 清单 | 能力标志定义 (来自 rvf_parser.h) |
+| ADR-018 | 输出包魔数 0xC5110004 |
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 设计风险
+### 6.1 接口设计风险
 
-#### 风险 1: 输出包魔数冲突
-- **问题**: `WASM_OUTPUT_MAGIC = 0xC5110004`
-- **检查**: 与 edge_processing.h 中的魔数对比
-  - `EDGE_VITALS_MAGIC = 0xC5110002`
-  - `EDGE_FEATURE_MAGIC = 0xC5110003`
-  - `EDGE_FUSED_MAGIC = 0xC5110004` ← 冲突！
-- **影响**: 接收方可能无法区分 WASM 输出和融合生命体征包
-- **建议**: 更改为 `0xC5110006` 或其他未使用值
+#### 风险 1: 结构体对齐差异
+- **问题**: `__attribute__((packed))` 是 GCC 扩展
+- **影响**: 其他编译器可能不支持
+- **缓解**: ESP-IDF 使用 GCC，但限制了可移植性
 
-#### 风险 2: 事件类型无定义
-- **问题**: `event_type` (uint8_t) 没有预定义值
-- **影响**: 不同模块可能使用冲突的事件类型
-- **建议**: 定义标准事件类型枚举
+#### 风险 2: 魔数冲突
+- **问题**: `0xC5110004` 与其他 ADR 魔数接近
+- **影响**: 解析器可能误判包类型
+- **当前魔数分配**:
+  - `0xC5110002`: Vitals 包
+  - `0xC5110003`: Feature 向量包
+  - `0xC5110004`: WASM 输出包 / Fused vitals 包
 
-#### 风险 3: 模块名称长度限制
-- **问题**: `module_name[32]` 可能不足以容纳长名称
-- **影响**: 名称被截断，难以区分模块
-- **建议**: 扩展到 64 字节或支持哈希标识
+#### 风险 3: 固定事件数量限制
+```c
+#define WASM_MAX_EVENTS 16
+wasm_event_t events[WASM_MAX_EVENTS];
+```
+- **问题**: 编译时固定，无法动态调整
+- **影响**: 高事件率模块可能丢失事件
+
+#### 风险 4: 浮点精度
+```c
+float value;  // 32位单精度
+```
+- **问题**: 某些应用可能需要双精度
+- **影响**: 精度损失
 
 ### 6.2 边界条件
 
-| 边界条件 | 当前定义 | 建议 |
-|---------|---------|------|
-| MAX_MODULES | 4 | 对于复杂场景可能不够 |
-| MAX_EVENTS | 16 | 高频事件场景可能溢出 |
-| STACK_SIZE | 8KB | 复杂算法可能不足 |
-| ARENA_SIZE | 160KB | WASM + 运行时开销，刚好 |
+| 场景 | 当前行为 | 评估 |
+|------|---------|------|
+| module_id >= WASM_MAX_MODULES | 返回 ESP_ERR_INVALID_ARG | 正确 |
+| 重复调用 start | 返回 ESP_ERR_INVALID_STATE | 正确 |
+| 未加载调用 start | 返回 ESP_ERR_INVALID_STATE | 正确 |
+| info 数组过小 | 未定义行为 | 应添加大小参数 |
+| manifest_budget_us = 0 | 使用全局默认值 | 合理 |
 
 ### 6.3 改进建议
 
-#### 建议 1: 标准化事件类型
+#### 建议 1: 版本化输出格式
 ```c
-// 在头文件中定义标准事件类型
-typedef enum {
-    WASM_EVENT_PRESENCE = 0,      // 存在检测
-    WASM_EVENT_MOTION = 1,        // 运动检测
-    WASM_EVENT_BREATHING = 2,     // 呼吸事件
-    WASM_EVENT_HEARTBEAT = 3,     // 心跳事件
-    WASM_EVENT_FALL = 4,          // 跌倒检测
-    WASM_EVENT_CUSTOM = 128,      // 自定义事件起始
-} wasm_event_type_t;
+#define WASM_OUTPUT_MAGIC_V1 0xC5110004
+#define WASM_OUTPUT_MAGIC_V2 0xC5110005  // 支持更多事件类型
+
+uint32_t wasm_runtime_get_output_magic(void);
 ```
 
-#### 建议 2: 扩展模块信息
+#### 建议 2: 动态事件缓冲
+```c
+// 运行时配置事件缓冲大小
+esp_err_t wasm_runtime_set_event_buffer(uint8_t module_id, uint8_t max_events);
+```
+
+#### 建议 3: 扩展模块信息
 ```c
 typedef struct {
     // ... 现有字段
-    
-    // 新增字段
-    uint32_t min_us;              // 最小执行时间
-    uint32_t p95_us;              // P95 延迟
-    uint32_t host_api_calls;      // Host API 调用次数
-    uint32_t memory_used;         // WASM 内存使用
-    uint32_t memory_peak;         // 峰值内存使用
-    char version[16];             // 模块版本
-    uint64_t compile_timestamp;   // 编译时间戳
-} wasm_module_info_t;
+    uint32_t wasm_memory_size;     // WASM 内存大小
+    uint32_t wasm_table_size;      // 函数表大小
+    uint32_t host_api_version;     // Host API 版本
+    char     wasm_version[16];     // WASM 规范版本
+} wasm_module_info_v2_t;
 ```
 
-#### 建议 3: 配置结构体
+#### 建议 4: 批量状态查询
 ```c
-// 运行时配置（替代编译时常量）
-typedef struct {
-    uint8_t max_modules;
-    uint32_t frame_budget_us;
-    uint32_t arena_size;
-    uint32_t stack_size;
-    uint8_t max_events;
-} wasm_runtime_config_t;
-
-// 初始化时传入配置
-esp_err_t wasm_runtime_init_ex(const wasm_runtime_config_t *cfg);
+// 一次性查询所有模块状态
+esp_err_t wasm_runtime_get_all_info(wasm_module_info_t *info, 
+                                     uint8_t *count,
+                                     uint8_t max_count);
 ```
 
-#### 建议 4: 模块依赖声明
+#### 建议 5: 配置接口
 ```c
-// 支持模块间依赖
-typedef struct {
-    char name[32];
-    uint8_t min_version;
-    uint8_t max_version;
-} wasm_dependency_t;
-
-// 在 manifest 中声明依赖
-#define WASM_MAX_DEPS 4
-typedef struct {
-    // ... 现有字段
-    wasm_dependency_t deps[WASM_MAX_DEPS];
-    uint8_t dep_count;
-} wasm_manifest_ex_t;
+// 运行时修改配置
+esp_err_t wasm_runtime_set_budget(uint8_t module_id, uint32_t budget_us);
+esp_err_t wasm_runtime_set_capabilities(uint8_t module_id, uint32_t caps);
 ```
 
-#### 建议 5: 安全沙箱配置
+#### 建议 6: 事件类型注册
 ```c
-// 细粒度沙箱控制
+// 注册人类可读的事件类型名称
 typedef struct {
-    bool allow_float;             // 允许浮点运算
-    bool allow_memory_grow;       // 允许内存增长
-    uint32_t max_memory;          // 最大内存限制
-    uint32_t max_table_size;      // 最大表大小
-    uint32_t max_branches;        // 最大分支数（防炸弹）
-} wasm_sandbox_config_t;
+    uint8_t event_type;
+    const char *name;
+    const char *unit;  // 单位，如 "dBm", "BPM"
+} wasm_event_schema_t;
+
+esp_err_t wasm_runtime_register_event_schema(uint8_t module_id,
+                                              const wasm_event_schema_t *schema,
+                                              uint8_t count);
 ```
 
-#### 建议 6: 版本兼容性检查
-```c
-// 运行时版本
-#define WASM_RUNTIME_VERSION_MAJOR 1
-#define WASM_RUNTIME_VERSION_MINOR 0
-#define WASM_RUNTIME_VERSION_PATCH 0
-
-// 模块要求的最低运行时版本
-typedef struct {
-    // ... 现有字段
-    uint16_t min_runtime_major;
-    uint16_t min_runtime_minor;
-} wasm_manifest_ex_t;
-```
-
-### 6.4 文档化改进
-```c
-/**
- * @file wasm_runtime.h
- * @brief ADR-040 Tier 3 — WASM programmable sensing runtime.
- * 
- * ## Quick Start
- * 
- * 1. Compile your Rust/C code to wasm32-unknown-unknown
- * 2. Package as RVF with `rvf-builder`
- * 3. Upload via POST /wasm/upload
- * 4. Module auto-starts and receives on_frame() calls
- * 
- * ## Host API Usage (Rust Example)
- * 
- * ```rust
- * extern "C" {
- *     fn csi_get_phase(sc: i32) -> f32;
- *     fn csi_emit_event(evt: i32, val: f32);
- * }
- * 
- * #[no_mangle]
- * pub extern "C" fn on_frame(n_sc: i32) {
- *     let phase = unsafe { csi_get_phase(0) };
- *     unsafe { csi_emit_event(0, phase); }
- * }
- * ```
- */
-```
-
----
-
-## 7. 相关文档与参考
-
-- `wasm_runtime.c`: 实现文件
-- `wasm_upload.h`: HTTP 管理接口
-- `edge_processing.h`: CSI 数据提供方
-- `rvf_parser.h`: RVF 容器格式
-- **ADR-040**: Tier 3 WASM 架构设计
+### 6.4 文档改进
+1. **WASM 模块开发指南**: 如何编写兼容的 Rust/C 模块
+2. **Host API 参考**: 每个函数的详细语义和边界
+3. **性能调优**: 预算设置建议和优化技巧
+4. **调试指南**: 如何诊断 WASM 模块问题
+5. **安全最佳实践**: 能力最小化原则
