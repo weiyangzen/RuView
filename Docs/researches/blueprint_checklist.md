@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:51:05 +0800
+Generated at: 2026-04-05 07:51:11 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1004,7 +1004,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/components/LoadingSpinner.tsx
 - [x] [FILE] ui/mobile/src/components/ModeBadge.tsx
 - [x] [FILE] ui/mobile/src/components/OccupancyGrid.tsx
-- [ ] [FILE] ui/mobile/src/components/SignalBar.tsx
+- [x] [FILE] ui/mobile/src/components/SignalBar.tsx
 - [ ] [FILE] ui/mobile/src/components/SparklineChart.tsx
 - [ ] [FILE] ui/mobile/src/components/StatusDot.tsx
 - [ ] [FILE] ui/mobile/src/components/ThemedText.tsx
@@ -1042,9 +1042,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/screens/ZonesScreen/FloorPlanSvg.tsx
 - [x] [FILE] ui/mobile/src/screens/ZonesScreen/ZoneLegend.tsx
 - [x] [FILE] ui/mobile/src/screens/ZonesScreen/index.tsx
-- [ ] [FILE] ui/mobile/src/screens/ZonesScreen/useOccupancyGrid.ts
+- [x] [FILE] ui/mobile/src/screens/ZonesScreen/useOccupancyGrid.ts
 - [x] [FILE] ui/mobile/src/services/api.service.ts
-- [ ] [FILE] ui/mobile/src/services/rssi.service.android.ts
+- [x] [FILE] ui/mobile/src/services/rssi.service.android.ts
 - [ ] [FILE] ui/mobile/src/services/rssi.service.ios.ts
 - [x] [FILE] ui/mobile/src/services/rssi.service.ts
 - [ ] [FILE] ui/mobile/src/services/rssi.service.web.ts
@@ -1055,7 +1055,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/mobile/src/stores/settingsStore.ts
 - [x] [FILE] ui/mobile/src/theme/ThemeContext.tsx
 - [x] [FILE] ui/mobile/src/theme/colors.ts
-- [ ] [FILE] ui/mobile/src/theme/index.ts
+- [x] [FILE] ui/mobile/src/theme/index.ts
 - [ ] [FILE] ui/mobile/src/theme/spacing.ts
 - [ ] [FILE] ui/mobile/src/theme/typography.ts
 - [ ] [FILE] ui/mobile/src/types/api.ts
