@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:06:17 +0800
+Generated at: 2026-04-05 06:06:22 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -330,7 +330,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/display_hal.c
 - [x] [FILE] firmware/esp32-csi-node/main/display_hal.h
 - [x] [FILE] firmware/esp32-csi-node/main/display_task.c
-- [ ] [FILE] firmware/esp32-csi-node/main/display_task.h
+- [x] [FILE] firmware/esp32-csi-node/main/display_task.h
 - [x] [FILE] firmware/esp32-csi-node/main/display_ui.c
 - [x] [FILE] firmware/esp32-csi-node/main/display_ui.h
 - [ ] [FILE] firmware/esp32-csi-node/main/edge_processing.c
@@ -348,7 +348,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/ota_update.h
 - [x] [FILE] firmware/esp32-csi-node/main/power_mgmt.c
 - [x] [FILE] firmware/esp32-csi-node/main/power_mgmt.h
-- [ ] [FILE] firmware/esp32-csi-node/main/rvf_parser.c
+- [x] [FILE] firmware/esp32-csi-node/main/rvf_parser.c
 - [ ] [FILE] firmware/esp32-csi-node/main/rvf_parser.h
 - [x] [FILE] firmware/esp32-csi-node/main/stream_sender.c
 - [x] [FILE] firmware/esp32-csi-node/main/stream_sender.h
@@ -405,7 +405,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/analyze.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/export.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/info.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/info.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/mincut.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/pipeline.rs
@@ -415,7 +415,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/brain.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/embedding.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/error.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/error.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/graph.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/lib.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/rvf.rs
