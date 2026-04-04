@@ -1,94 +1,86 @@
 # CSI Ratio (共轭乘法) 模块研究文档
 
-## 场景与职责
+## 1. 场景与职责
 
-CSI Ratio 模块实现了 WiFi 感知中的核心信号处理技术——共轭乘法（Conjugate Multiplication），用于消除硬件引入的相位误差。该技术是 SpotFi、IndoTrack 等经典 WiFi 定位/跟踪系统的基础组件。
+### 1.1 使用场景
+CSI Ratio 模块实现了 WiFi 感知中的核心技术——**共轭乘法 (Conjugate Multiplication)**，主要用于：
 
-### 核心职责
-1. **硬件误差消除**：通过共轭乘法消除载波频率偏移 (CFO)、采样频率偏移 (SFO) 和包检测延迟 (PDD)
-2. **相位净化**：提取仅由环境变化（人体运动）引起的相位信息
-3. **多天线处理**：支持多天线 CSI 数据的配对处理
-4. **幅度/相位分离**：将复数比值分解为幅度和相位分量
+- **硬件相位偏移消除**：消除载波频率偏移 (CFO)、采样频率偏移 (SFO) 和包检测延迟 (PDD)
+- **环境变化提取**：保留仅由环境变化（人体运动）引起的相位差异
+- **多天线系统**：在多天线配置中提取天线间的相对相位信息
 
-### 应用场景
-- 室内定位与跟踪
-- 人体动作识别
-- 呼吸/心跳监测
-- 跨设备 CSI 数据标准化
-- 多径环境信号分析
+### 1.2 核心职责
+1. **共轭乘法计算**：`H_ref[k] * conj(H_target[k])`
+2. **天线对矩阵构建**：为多天线系统生成所有天线对的比值矩阵
+3. **幅度/相位分离**：从复数比值中提取幅度和相位信息
 
-### 技术原理
-当信号经过不同天线接收时，硬件引入的相位误差（CFO、SFO、PDD）对所有天线是共通的。通过计算：
+## 2. 功能点目的
 
+### 2.1 `conjugate_multiply` - 共轭乘法
+**目的**：计算两个天线流的 CSI 比值，消除共同相位偏移
+
+**数学原理**：
 ```
-ratio[k] = H_ref[k] * conj(H_target[k])
-```
+H_1[k] = A1 * exp(j*(φ1 + θ))  // 天线1，含共同偏移θ
+H_2[k] = A2 * exp(j*(φ2 + θ))  // 天线2，含共同偏移θ
 
-公共相位误差被抵消，仅保留路径差相位：
-
-```
-∠ratio = φ_ref - φ_target = 2π * d * sin(θ) / λ
-```
-
-其中 `d` 是天线间距，`θ` 是到达角， `λ` 是波长。
-
----
-
-## 功能点目的
-
-### 1. `conjugate_multiply` - 共轭乘法
-**目的**：计算两个天线流之间的 CSI 比值
-
-**数学表达**：
-```
-对于每个子载波 k:
-ratio[k] = H_ref[k] * conj(H_target[k])
-
-其中:
-- H_ref: 参考天线 CSI (复数)
-- H_target: 目标天线 CSI (复数)
-- conj(): 复共轭
+ratio = H_1 * conj(H_2)
+      = A1*A2 * exp(j*(φ1 - φ2))  // θ被消除！
 ```
 
 **输入**：
-- `h_ref`: 参考天线 CSI 向量
-- `h_target`: 目标天线 CSI 向量
+- `h_ref`: 参考天线 CSI 向量 `[Complex64]`
+- `h_target`: 目标天线 CSI 向量 `[Complex64]`
 
-**输出**：`Vec<Complex64>` - 比值向量
+**输出**：`Vec<Complex64>` - 每个子载波的复数比值
 
-**错误处理**：
-- `LengthMismatch`: 输入长度不匹配
-- `EmptyInput`: 空输入
-
-### 2. `compute_ratio_matrix` - 比值矩阵计算
-**目的**：为多天线 CSI 数据计算所有天线对的比值矩阵
+### 2.2 `compute_ratio_matrix` - 比值矩阵计算
+**目的**：为多天线系统计算所有天线对的比值矩阵
 
 **算法**：
 ```
-对于 n 个天线，生成 C(n,2) = n*(n-1)/2 个配对
-配对顺序: (0,1), (0,2), ..., (0,n-1), (1,2), (1,3), ..., (n-2,n-1)
+对于 n 个天线，生成 C(n,2) = n*(n-1)/2 个天线对
+矩阵形状: (n_pairs × n_subcarriers)
 ```
 
-**输入**：`csi_complex` - (n_antennas × n_subcarriers) 复数矩阵
+**示例**：
+- 3 天线 → 3 对 (0,1), (0,2), (1,2)
+- 4 天线 → 6 对
 
-**输出**：`Array2<Complex64>` - (n_pairs × n_subcarriers) 比值矩阵
+### 2.3 `ratio_to_amplitude_phase` - 幅度相位分离
+**目的**：从复数比值矩阵中提取幅度和相位
 
-**约束**：至少需要 2 个天线
+**输出**：
+- `amplitude`: 每个元素的 `norm()` (模)
+- `phase`: 每个元素的 `arg()` (相位角)
 
-### 3. `ratio_to_amplitude_phase` - 幅度相位分离
-**目的**：将复数比值矩阵分解为幅度和相位两个实数矩阵
+## 3. 具体技术实现
 
-**计算**：
+### 3.1 共轭乘法算法
+
+```rust
+pub fn conjugate_multiply(
+    h_ref: &[Complex64],
+    h_target: &[Complex64],
+) -> Result<Vec<Complex64>, CsiRatioError> {
+    // 1. 长度验证
+    if h_ref.len() != h_target.len() {
+        return Err(CsiRatioError::LengthMismatch { ... });
+    }
+    if h_ref.is_empty() {
+        return Err(CsiRatioError::EmptyInput);
+    }
+
+    // 2. 逐元素共轭乘法
+    Ok(h_ref
+        .iter()
+        .zip(h_target.iter())
+        .map(|(r, t)| r * t.conj())  // 关键操作
+        .collect())
+}
 ```
-amplitude[i,j] = |ratio[i,j]|
-phase[i,j] = arg(ratio[i,j])  // 弧度，范围 [-π, π]
-```
 
----
-
-## 具体技术实现
-
-### 关键流程：比值矩阵计算
+### 3.2 比值矩阵构建
 
 ```rust
 pub fn compute_ratio_matrix(csi_complex: &Array2<Complex64>) 
@@ -96,255 +88,230 @@ pub fn compute_ratio_matrix(csi_complex: &Array2<Complex64>)
 {
     let (n_ant, n_sc) = csi_complex.dim();
     
-    // 1. 验证天线数量
+    // 至少需要 2 个天线
     if n_ant < 2 {
         return Err(CsiRatioError::InsufficientAntennas { count: n_ant });
     }
-    
-    // 2. 计算配对数量
+
+    // 计算天线对数量: C(n,2)
     let n_pairs = n_ant * (n_ant - 1) / 2;
     let mut ratio_matrix = Array2::zeros((n_pairs, n_sc));
     let mut pair_idx = 0;
-    
-    // 3. 遍历所有天线对
+
+    // 遍历所有天线对 (i, j) 其中 j > i
     for i in 0..n_ant {
         for j in (i + 1)..n_ant {
             let ref_row = csi_complex.row(i).to_vec();
             let target_row = csi_complex.row(j).to_vec();
-            
-            // 4. 计算共轭乘法
             let ratio = conjugate_multiply(&ref_row, &target_row)?;
             
-            // 5. 存储结果
+            // 填充矩阵行
             for (k, &val) in ratio.iter().enumerate() {
                 ratio_matrix[[pair_idx, k]] = val;
             }
             pair_idx += 1;
         }
     }
-    
+
     Ok(ratio_matrix)
 }
 ```
 
-### 技术细节
+### 3.3 幅度相位分离
 
-#### 1. 误差消除原理
-```
-假设:
-H_1[k] = A1 * exp(j*(φ1 + θ_cfo + θ_sfo + θ_pdd))
-H_2[k] = A2 * exp(j*(φ2 + θ_cfo + θ_sfo + θ_pdd))
-
-共轭乘法后:
-ratio = H_1 * conj(H_2) 
-      = A1*A2 * exp(j*(φ1 - φ2))
-      
-公共误差 (θ_cfo, θ_sfo, θ_pdd) 被完全抵消
-```
-
-#### 2. 路径差相位
-```
-对于两个天线间距 d，信号到达角 θ:
-
-路径差 Δd = d * sin(θ)
-相位差 Δφ = 2π * Δd / λ = 2π * d * sin(θ) / λ
-
-因此可以从相位差估计到达角:
-θ = arcsin(Δφ * λ / (2π * d))
-```
-
-#### 3. 天线配对策略
 ```rust
-// 当前实现：上三角矩阵遍历
-for i in 0..n_ant {
-    for j in (i + 1)..n_ant {
-        // 处理配对 (i, j)
+pub fn ratio_to_amplitude_phase(
+    ratio: &Array2<Complex64>
+) -> (Array2<f64>, Array2<f64>) 
+{
+    let (nrows, ncols) = ratio.dim();
+    let mut amplitude = Array2::zeros((nrows, ncols));
+    let mut phase = Array2::zeros((nrows, ncols));
+
+    for ((i, j), val) in ratio.indexed_iter() {
+        amplitude[[i, j]] = val.norm();  // |z| = sqrt(re² + im²)
+        phase[[i, j]] = val.arg();       // θ = atan2(im, re)
     }
-}
 
-// 生成的配对顺序 (4 天线示例):
-// pair 0: (0, 1)
-// pair 1: (0, 2)
-// pair 2: (0, 3)
-// pair 3: (1, 2)
-// pair 4: (1, 3)
-// pair 5: (2, 3)
+    (amplitude, phase)
+}
 ```
 
-### 数据结构
+### 3.4 关键数据结构
 
 ```rust
-/// CSI 比值计算错误
+/// CSI Ratio 错误类型
 #[derive(Debug, thiserror::Error)]
 pub enum CsiRatioError {
     #[error("Antenna stream length mismatch: ref={ref_len}, target={target_len}")]
     LengthMismatch { ref_len: usize, target_len: usize },
-    
+
     #[error("Empty input")]
     EmptyInput,
-    
+
     #[error("Need at least 2 antennas, got {count}")]
     InsufficientAntennas { count: usize },
 }
 ```
 
----
+## 4. 关键代码路径与文件引用
 
-## 关键代码路径与文件引用
+### 4.1 模块位置
+- **主文件**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/csi_ratio.rs`
+- **模块导出**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/lib.rs` (第 36 行)
 
-### 本文件关键函数
+### 4.2 函数调用链
 
-| 函数 | 行号 | 功能 | 复杂度 |
-|------|------|------|--------|
-| `conjugate_multiply` | 22-41 | 两流共轭乘法 | O(n) |
-| `compute_ratio_matrix` | 48-71 | 多天线比值矩阵 | O(n² × m) |
-| `ratio_to_amplitude_phase` | 76-87 | 幅度相位分离 | O(n × m) |
-
-其中 n = 子载波数, m = 配对数
-
-### 模块导出 (lib.rs)
-```rust
-pub mod csi_ratio;
-// 注意：当前 lib.rs 中没有 re-export csi_ratio 的公共类型
+```
+lib.rs::pub mod csi_ratio
+    └── csi_ratio.rs
+        ├── conjugate_multiply() (行 22-41)
+        │   ├── 长度验证 (行 26-34)
+        │   └── 共轭乘法 (行 36-40)
+        ├── compute_ratio_matrix() (行 48-71)
+        │   ├── 天线数验证 (行 50-52)
+        │   ├── 矩阵分配 (行 54-55)
+        │   └── 天线对循环 (行 58-68)
+        └── ratio_to_amplitude_phase() (行 76-87)
+            └── 逐元素 norm/arg (行 81-84)
 ```
 
-### 调用关系
+### 4.3 测试覆盖
+
+| 测试函数 | 行号 | 测试目的 |
+|---------|------|---------|
+| `test_conjugate_multiply_cancels_common_phase` | 108-128 | 验证 CFO 消除 |
+| `test_ratio_matrix_pair_count` | 131-145 | 验证天线对数量 |
+| `test_ratio_preserves_path_difference` | 148-176 | 验证路径差保留 |
+| `test_single_antenna_error` | 178-187 | 单天线错误处理 |
+| `test_length_mismatch` | 189-197 | 长度不匹配错误 |
+
+## 5. 依赖与外部交互
+
+### 5.1 外部依赖
+
+| 依赖 crate | 用途 | 版本来源 |
+|-----------|------|---------|
+| `ndarray` | 2D 数组操作 | workspace |
+| `num_complex::Complex64` | 复数运算 | workspace |
+| `thiserror` | 错误处理 | workspace |
+
+### 5.2 内部依赖
+
+- 无直接内部 crate 依赖（纯算法模块）
+
+### 5.3 被调用方
+
+```rust
+// lib.rs 中公开导出
+pub mod csi_ratio;
+
+// 被以下模块潜在使用：
+// - phase_sanitizer.rs: 相位数据处理
+// - features.rs: 特征提取
+// - 上层应用代码
+```
+
+### 5.4 依赖关系图
+
 ```
 csi_ratio.rs
-  ├── 被 lib.rs 导出为子模块
-  ├── 可能被 phase_sanitizer.rs 调用（相位处理）
-  ├── 可能被 features.rs 调用（特征提取）
-  └── 可能被上层定位/跟踪算法调用
+├── ndarray (Array2)
+├── num_complex (Complex64)
+└── thiserror (Error derive)
 ```
 
-### 测试覆盖
+## 6. 风险、边界与改进建议
 
-| 测试用例 | 行号 | 验证内容 |
-|----------|------|----------|
-| `test_conjugate_multiply_cancels_common_phase` | 108-128 | CFO 消除验证 |
-| `test_ratio_matrix_pair_count` | 131-145 | 配对数量计算 |
-| `test_ratio_preserves_path_difference` | 148-176 | 路径差相位保留 |
-| `test_single_antenna_error` | 179-187 | 单天线错误处理 |
-| `test_length_mismatch` | 190-197 | 长度不匹配错误 |
+### 6.1 已知风险
 
----
+| 风险 | 严重程度 | 说明 |
+|------|---------|------|
+| 单天线系统 | 低 | 至少需要 2 个天线才能计算比值 |
+| 长度不匹配 | 低 | 输入向量长度必须一致 |
+| 空输入 | 低 | 空向量会导致错误 |
+| 数值精度 | 中 | Complex64 的相位计算精度限制 |
 
-## 依赖与外部交互
+### 6.2 边界条件
 
-### 直接依赖
-| 依赖 | 用途 |
-|------|------|
-| `ndarray::Array2` | 二维数组存储和操作 |
-| `num_complex::Complex64` | 复数类型和运算 |
-| `thiserror` | 错误类型定义宏 |
+1. **最小天线数**: 2
+2. **天线对数量**: C(n,2) = n*(n-1)/2
+3. **子载波数**: 任意正整数
+4. **输出矩阵形状**: (n_pairs × n_subcarriers)
 
-### 无内部模块依赖
-本模块是底层工具模块，不依赖库内其他模块，可被任何上层模块使用。
+### 6.3 性能特征
 
-### 与外部算法的关系
-```
-┌─────────────────────────────────────────┐
-│         上层应用 (定位/跟踪/识别)         │
-├─────────────────────────────────────────┤
-│  csi_ratio (本模块) - 硬件误差消除        │
-├─────────────────────────────────────────┤
-│  csi_processor - 数据预处理和结构化       │
-├─────────────────────────────────────────┤
-│  WiFi 驱动/固件 - 原始 CSI 采集           │
-└─────────────────────────────────────────┘
-```
+- **时间复杂度**: 
+  - `conjugate_multiply`: O(n_subcarriers)
+  - `compute_ratio_matrix`: O(n_ant² × n_subcarriers)
+- **空间复杂度**: O(n_pairs × n_subcarriers)
 
----
+### 6.4 改进建议
 
-## 风险、边界与改进建议
+1. **并行化优化**
+   ```rust
+   // 当前：顺序处理天线对
+   for i in 0..n_ant {
+       for j in (i + 1)..n_ant { ... }
+   }
+   
+   // 建议：使用 rayon 并行处理
+   use rayon::prelude::*;
+   let pairs: Vec<_> = (0..n_ant)
+       .flat_map(|i| (i+1..n_ant).map(move |j| (i, j)))
+       .collect();
+   pairs.par_iter().for_each(|(i, j)| { ... });
+   ```
 
-### 已知风险
+2. **内存优化**
+   - 考虑使用视图而非 `to_vec()` 避免拷贝
+   - 预分配 `ratio_matrix` 并直接写入
 
-#### 1. 天线顺序依赖
-**风险**：`compute_ratio_matrix` 的输出顺序依赖于输入天线的顺序
-**影响**：如果天线物理布局与预期不同，到达角估计会出错
-**建议**：添加天线校准配置或自动检测
+3. **功能扩展**
+   ```rust
+   // 添加加权共轭乘法
+   pub fn weighted_conjugate_multiply(
+       h_ref: &[Complex64],
+       h_target: &[Complex64],
+       weights: &[f64],
+   ) -> Result<Vec<Complex64>, CsiRatioError>;
+   
+   // 添加信噪比估计
+   pub fn estimate_snr_from_ratio(
+       ratio: &[Complex64]
+   ) -> f64;
+   ```
 
-#### 2. 相位跳变 (Wrap-around)
-**风险**：`ratio_to_amplitude_phase` 返回的相位在 [-π, π] 范围内，可能存在跳变
-**影响**：直接使用相位进行差分会引入 2π 跳变
-**建议**：调用方需要自行进行相位解卷绕（unwrap）
+4. **数值稳定性**
+   - 添加对极小幅度值的检测和处理
+   - 考虑使用 `Complex32` 选项减少内存占用
 
-#### 3. 数值稳定性
-**风险**：当两个天线信号幅度差异很大时，比值可能数值不稳定
-**当前处理**：无特殊处理
-**建议**：添加幅度平衡检查或加权机制
+5. **API 增强**
+   ```rust
+   // 添加迭代器风格 API
+   pub struct CsiRatioIter<'a> {
+       csi: &'a Array2<Complex64>,
+       current_pair: (usize, usize),
+   }
+   
+   impl<'a> Iterator for CsiRatioIter<'a> {
+       type Item = (usize, usize, Vec<Complex64>);
+       // ...
+   }
+   ```
 
-### 边界条件处理
+### 6.5 参考论文
 
-| 边界条件 | 当前处理 | 评估 |
-|----------|----------|------|
-| 输入长度不匹配 | 返回 `LengthMismatch` 错误 | ✅ 良好 |
-| 空输入 | 返回 `EmptyInput` 错误 | ✅ 良好 |
-| 单天线输入 | 返回 `InsufficientAntennas` 错误 | ✅ 良好 |
-| 两天线输入 | 生成 1 个配对 | ✅ 良好 |
-| 大规模天线阵列 | 配对数 O(n²) 增长 | ⚠️ 需注意性能 |
-
-### 改进建议
-
-#### 1. 功能增强
-- **加权共轭乘法**：根据 SNR 或信号质量对不同子载波加权
-- **自适应天线选择**：自动选择最佳参考天线
-- **多频带支持**：处理不同频段的 CSI 数据
-
-#### 2. 性能优化
-```rust
-// 当前：逐个配对顺序处理
-// 建议：使用 rayon 并行处理
-use rayon::prelude::*;
-
-let pairs: Vec<_> = (0..n_ant)
-    .flat_map(|i| (i+1..n_ant).map(move |j| (i, j)))
-    .collect();
-
-pairs.par_iter().enumerate().for_each(|(idx, (i, j))| {
-    // 并行计算每个配对
-});
-```
-
-#### 3. API 改进
-- 添加 `CsiRatio` 结构体封装比值结果
-- 提供迭代器接口避免一次性分配大矩阵
-- 支持原地计算（in-place）减少内存分配
-
-#### 4. 校准支持
-```rust
-pub struct AntennaCalibration {
-    pub antenna_positions: Vec<(f64, f64, f64)>, // 3D 坐标
-    pub reference_antenna: usize,
-    pub phase_offsets: Vec<f64>, // 固定相位偏移校准
-}
-
-impl CsiRatioConfig {
-    pub fn with_calibration(cal: AntennaCalibration) -> Self { ... }
-}
-```
-
-#### 5. 文档和示例
-- 添加到达角估计的完整示例
-- 提供多径环境下的使用建议
-- 添加与 Python/NumPy 的互操作示例
-
-### 参考论文
 - **SpotFi**: "Decimeter Level Localization Using WiFi" (SIGCOMM 2015)
+  - 首次提出使用 CSI 比值进行精确定位
+  
 - **IndoTrack**: "Device-Free Indoor Human Tracking" (MobiCom 2017)
-- **Widar**: 系列论文中的相位处理技术
+  - 应用 CSI 比值进行无设备人体跟踪
 
-### 测试建议
+### 6.6 与原始论文的对应
 
-当前测试已覆盖：
-- ✅ CFO 消除验证
-- ✅ 配对数量计算
-- ✅ 路径差相位保留
-- ✅ 错误处理
-
-建议添加：
-- 大规模天线阵列性能测试
-- 数值稳定性边界测试
-- 与已知到达角数据的对比测试
-- 多径环境下的鲁棒性测试
+| 论文概念 | 本模块实现 | 位置 |
+|---------|-----------|------|
+| Equation (3) in SpotFi | `conjugate_multiply` | 行 22-41 |
+| Antenna Pair Processing | `compute_ratio_matrix` | 行 48-71 |
+| Phase Sanitization | `ratio_to_amplitude_phase` | 行 76-87 |
