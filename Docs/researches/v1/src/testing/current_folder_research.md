@@ -1,45 +1,55 @@
-# v1/src/testing 目录深度研究文档
+# v1/src/testing 目录深度研究报告
 
-**研究执行器**: kimi (k2p5)  
-**研究日期**: 2026-04-05  
-**研究范围**: v1/src/testing 模块及其上下文依赖
+## 执行摘要
+
+本报告对 `v1/src/testing` 目录进行全面技术调研。该目录是 WiFi-DensePose 项目的测试数据生成模块，专门用于开发和测试环境的模拟数据生成。核心设计原则是：**严格隔离模拟数据生成与生产代码路径**，通过显式的 `mock_mode` 标志控制模拟数据的使用。
 
 ---
 
 ## 1. 场景与职责
 
-### 1.1 模块定位
+### 1.1 核心定位
 
-`v1/src/testing` 是 WiFi-DensePose 项目的**测试数据生成模块**，专门用于开发和测试环境的模拟数据生成。该模块是 ADR-011 (Python Proof-of-Reality and Mock Elimination) 架构决策的产物，旨在将模拟代码与生产代码严格分离。
+`v1/src/testing` 模块是 WiFi-DensePose 系统的**测试数据基础设施**，承担以下关键职责：
 
-### 1.2 核心职责
+| 职责领域 | 具体描述 |
+|---------|---------|
+| **CSI 数据模拟** | 生成合成 Channel State Information (CSI) 数据，模拟 WiFi 信号特征 |
+| **姿态数据模拟** | 生成合成人体姿态检测数据，包括关键点、边界框、活动分类 |
+| **开发环境支持** | 在无硬件环境下支持系统开发和功能验证 |
+| **测试数据供给** | 为单元测试、集成测试、性能测试提供可复现的测试数据 |
 
-| 职责 | 说明 |
-|------|------|
-| **CSI 模拟数据生成** | 生成合成 WiFi CSI (Channel State Information) 数据，模拟真实信号特征 |
-| **姿态模拟数据生成** | 生成合成人姿态检测数据，包括关键点、边界框、活动状态 |
-| **测试环境支持** | 为单元测试、集成测试、端到端测试提供可复现的测试数据 |
-| **开发环境支持** | 在无硬件环境下支持开发调试 |
-
-### 1.3 使用场景
-
-1. **开发阶段**: 开发者无 WiFi 硬件时，启用 mock 模式进行功能开发
-2. **单元测试**: 测试组件使用模拟数据验证逻辑正确性
-3. **集成测试**: 验证系统各模块间的数据流转
-4. **演示环境**: 无硬件环境下的系统演示
-
-### 1.4 重要警告
-
-模块内所有代码均包含明确的 **MOCK MODE** 警告横幅，通过日志系统输出，提醒用户当前使用的是合成数据而非真实信号：
+### 1.2 使用场景
 
 ```
-================================================================================
-  WARNING: MOCK MODE ACTIVE - Using synthetic CSI data
-
-  All CSI data is randomly generated and does NOT represent real WiFi signals.
-  For real pose estimation, configure hardware per docs/hardware-setup.md.
-================================================================================
+┌─────────────────────────────────────────────────────────────────┐
+│                      使用场景分层                                │
+├─────────────────────────────────────────────────────────────────┤
+│  Layer 1: 开发环境 (Development)                                │
+│  - 无硬件路由器的开发调试                                        │
+│  - 前端/后端 API 联调                                           │
+│  - 配置: mock_hardware=True, mock_pose_data=True                │
+├─────────────────────────────────────────────────────────────────┤
+│  Layer 2: 测试环境 (Testing)                                    │
+│  - 单元测试、集成测试                                           │
+│  - CI/CD 流水线验证                                             │
+│  - 使用 get_test_settings() 自动启用 mock                       │
+├─────────────────────────────────────────────────────────────────┤
+│  Layer 3: 生产环境 (Production)                                 │
+│  - 必须使用真实 CSI 硬件数据                                    │
+│  - mock 功能被显式禁用                                          │
+│  - 尝试使用 mock 会抛出异常                                     │
+└─────────────────────────────────────────────────────────────────┘
 ```
+
+### 1.3 安全隔离设计
+
+模块通过以下机制确保模拟数据不会意外进入生产路径：
+
+1. **显式标志控制**: 必须通过 `mock_mode=True` 或 `mock_pose_data=True` 显式启用
+2. **警告横幅**: 首次使用模拟数据时输出醒目的警告日志
+3. **异常保护**: 生产代码路径在未启用 mock 时抛出 `NotImplementedError`
+4. **代码审计**: `verify.py` 脚本可扫描生产代码中的随机数使用模式
 
 ---
 
@@ -47,55 +57,68 @@
 
 ### 2.1 MockCSIGenerator 类
 
-**文件**: `mock_csi_generator.py`
+**文件**: `v1/src/testing/mock_csi_generator.py`
 
-**目的**: 生成模拟 WiFi CSI 数据，用于替代真实硬件采集。
-
-**模拟的信号特征**:
-- 每子载波/每天线幅度和相位变化
+#### 功能目的
+生成合成 CSI 数据，模拟真实 WiFi 信道状态信息，包括：
+- 多天线、多子载波的幅度/相位变化
 - 模拟人体运动引起的信号变化
-- 可配置噪声水平
-- 时间相干性（连续帧之间的连续性）
+- 可配置的高斯噪声
+- 时序一致性（temporal coherence）
 
-**配置参数**:
+#### 核心参数
 
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| `num_subcarriers` | 64 | OFDM 子载波数量 |
-| `num_antennas` | 4 | 天线元素数量 |
-| `num_samples` | 100 | 每帧时间样本数 |
-| `noise_level` | 0.1 | 高斯噪声标准差 |
-| `movement_freq` | 0.5 Hz | 模拟人体运动频率 |
-| `movement_amplitude` | 0.3 | 运动引起的 CSI 变化幅度 |
-
-### 2.2 mock_pose_generator 模块
-
-**文件**: `mock_pose_generator.py`
-
-**目的**: 生成模拟人姿态检测数据，支持多种测试场景。
-
-**功能函数**:
-
-| 函数 | 用途 |
-|------|------|
-| `generate_mock_keypoints()` | 生成 17 个 COCO 格式关键点 |
-| `generate_mock_bounding_box()` | 生成归一化边界框坐标 |
-| `generate_mock_poses()` | 生成完整姿态检测数据（1-3人） |
-| `generate_mock_zone_occupancy()` | 生成区域占用统计数据 |
-| `generate_mock_zones_summary()` | 生成多区域汇总数据 |
-| `generate_mock_historical_data()` | 生成历史时间序列数据 |
-| `generate_mock_recent_activities()` | 生成近期活动记录 |
-| `generate_mock_statistics()` | 生成姿态估计统计信息 |
-
-**COCO 关键点名称** (17个):
 ```python
-["nose", "left_eye", "right_eye", "left_ear", "right_ear",
- "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
- "left_wrist", "right_wrist", "left_hip", "right_hip",
- "left_knee", "right_knee", "left_ankle", "right_ankle"]
+{
+    "num_subcarriers": 64,      # OFDM 子载波数量
+    "num_antennas": 4,          # 天线元素数量
+    "num_samples": 100,         # 每帧时间样本数
+    "noise_level": 0.1,         # 高斯噪声标准差
+    "movement_freq": 0.5,       # 模拟人体运动频率 (Hz)
+    "movement_amplitude": 0.3   # 运动引起的 CSI 变化幅度
+}
 ```
 
-**活动类型**: `standing`, `sitting`, `walking`, `lying`
+#### 输出数据结构
+
+```python
+np.ndarray  # 形状: (num_antennas, num_subcarriers, num_samples)
+            # 类型: complex64 (复数数组)
+```
+
+### 2.2 Mock Pose Generator 模块
+
+**文件**: `v1/src/testing/mock_pose_generator.py`
+
+#### 功能函数矩阵
+
+| 函数名 | 目的 | 输出格式 |
+|-------|------|---------|
+| `generate_mock_keypoints()` | 生成 17 个 COCO 格式关键点 | `List[Dict[name, x, y, confidence]]` |
+| `generate_mock_bounding_box()` | 生成人体边界框 | `Dict[x, y, width, height]` |
+| `generate_mock_poses()` | 生成完整姿态检测数据 | `List[Dict[person_id, confidence, keypoints, bbox, activity]]` |
+| `generate_mock_zone_occupancy()` | 生成区域 occupancy 数据 | `Dict[count, max_occupancy, persons]` |
+| `generate_mock_zones_summary()` | 多区域汇总数据 | `Dict[total_persons, zones, active_zones]` |
+| `generate_mock_historical_data()` | 历史数据时间序列 | `Dict[aggregated_data, raw_data, total_records]` |
+| `generate_mock_recent_activities()` | 近期活动记录 | `List[activity_id, person_id, zone_id, activity, confidence]` |
+| `generate_mock_statistics()` | 统计指标数据 | `Dict[detections, success_rate, avg_confidence, activity_distribution]` |
+
+#### COCO 关键点定义 (17点)
+
+```python
+[
+    "nose", "left_eye", "right_eye", "left_ear", "right_ear",
+    "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
+    "left_wrist", "right_wrist", "left_hip", "right_hip",
+    "left_knee", "right_knee", "left_ankle", "right_ankle"
+]
+```
+
+#### 活动类型枚举
+
+```python
+["standing", "sitting", "walking", "lying"]
+```
 
 ---
 
@@ -103,413 +126,514 @@
 
 ### 3.1 CSI 数据生成算法
 
-**核心算法** (`MockCSIGenerator.generate()`):
+#### 信号模型
 
 ```python
-def generate(self) -> np.ndarray:
-    """生成单帧模拟 CSI 数据"""
-    # 更新内部相位以保持时间相干性
-    self._phase += self._frequency
-    
-    time_axis = np.linspace(0, 1, self.num_samples)
-    csi_data = np.zeros(
-        (self.num_antennas, self.num_subcarriers, self.num_samples),
-        dtype=complex
-    )
-    
-    for antenna in range(self.num_antennas):
-        for subcarrier in range(self.num_subcarriers):
-            # 基础幅度（随子载波和天线变化）
-            amplitude = (
-                self._amplitude_base
-                * (1 + 0.2 * np.sin(2 * π * subcarrier / num_subcarriers))
-                * (1 + 0.1 * antenna)
-            )
-            
-            # 相位偏移（空间+频率变化）
-            phase_offset = (
-                self._phase
-                + 2 * π * subcarrier / num_subcarriers
-                + π * antenna / num_antennas
-            )
-            
-            # 模拟人体运动信号
-            movement = self.movement_amplitude * np.sin(
-                2 * π * self.movement_freq * time_axis
-            )
-            
-            signal_amplitude = amplitude * (1 + movement)
-            signal_phase = phase_offset + movement * 0.5
-            
-            # 添加复高斯噪声
-            noise = np.random.normal(0, self.noise_level, num_samples) + \
-                    1j * np.random.normal(0, self.noise_level, num_samples)
-            
-            csi_data[antenna, subcarrier, :] = (
-                signal_amplitude * np.exp(1j * signal_phase) + noise
-            )
-    
-    return csi_data
+# 基础幅度 (随子载波和天线变化)
+amplitude = base_amplitude 
+    * (1 + 0.2 * sin(2π * subcarrier / num_subcarriers))  # 频率变化
+    * (1 + 0.1 * antenna)                                  # 空间变化
+
+# 相位偏移
+phase_offset = (
+    internal_phase                                    # 时序相位
+    + 2π * subcarrier / num_subcarriers              # 子载波相位
+    + π * antenna / num_antennas                     # 天线间相位差
+)
+
+# 人体运动调制
+movement = movement_amplitude * sin(2π * movement_freq * time_axis)
+signal_amplitude = amplitude * (1 + movement)
+signal_phase = phase_offset + movement * 0.5
+
+# 复数信号 + 高斯噪声
+csi_signal = signal_amplitude * exp(1j * signal_phase) + complex_noise
 ```
 
-**输出数据格式**:
-- Shape: `(num_antennas, num_subcarriers, num_samples)`
-- Dtype: `complex64`
-- 值域: 复数值，幅度归一化
-
-### 3.2 姿态数据生成算法
-
-**关键点生成** (`generate_mock_keypoints()`):
+#### 时序一致性机制
 
 ```python
-def generate_mock_keypoints() -> List[Dict[str, Any]]:
-    keypoint_names = [...]  # 17 COCO keypoints
-    keypoints = []
-    for name in keypoint_names:
+class MockCSIGenerator:
+    def __init__(self, ...):
+        self._phase = 0.0        # 内部相位状态
+        self._frequency = 0.1    # 相位递增速率
+        
+    def generate(self):
+        self._phase += self._frequency  # 每次生成推进相位
+        # 使用 _phase 确保连续帧之间的相关性
+```
+
+### 3.2 Pose 数据生成算法
+
+#### 关键点生成
+
+```python
+def generate_mock_keypoints():
+    for name in keypoint_names:  # 17 个 COCO 关键点
         keypoints.append({
             "name": name,
-            "x": random.uniform(0.1, 0.9),      # 归一化 x 坐标
-            "y": random.uniform(0.1, 0.9),      # 归一化 y 坐标
-            "confidence": random.uniform(0.5, 0.95),  # 置信度
+            "x": random.uniform(0.1, 0.9),      # 归一化坐标
+            "y": random.uniform(0.1, 0.9),
+            "confidence": random.uniform(0.5, 0.95)
         })
-    return keypoints
 ```
 
-**姿态数据结构**:
-```python
-{
-    "person_id": int,           # 人员 ID
-    "confidence": float,        # 检测置信度 (0.3-0.95)
-    "keypoints": [...],         # 17 个关键点
-    "bounding_box": {           # 边界框
-        "x": float, "y": float,
-        "width": float, "height": float
-    },
-    "activity": str,            # 活动类型
-    "timestamp": str,           # ISO 格式时间戳
-}
-```
-
-### 3.3 配置接口
-
-**MockCSIGenerator.configure()** 支持动态参数更新:
+#### 边界框生成
 
 ```python
-def configure(self, config: Dict[str, Any]) -> None:
-    if "sampling_rate" in config:
-        self._frequency = config["sampling_rate"] / 1000.0
-    if "noise_level" in config:
-        self.noise_level = config["noise_level"]
-    # ... 其他参数
+def generate_mock_bounding_box():
+    x = random.uniform(0.1, 0.6)      # 左上角 x
+    y = random.uniform(0.1, 0.6)      # 左上角 y
+    width = random.uniform(0.2, 0.4)  # 宽度
+    height = random.uniform(0.3, 0.5) # 高度
+    # 确保 box 在 [0,1] 范围内
 ```
 
-### 3.4 横幅显示机制
+### 3.3 警告横幅机制
 
-**单次显示控制**:
+#### CSI Mock 横幅
+
 ```python
-def show_banner(self) -> None:
-    if not self._banner_shown:
-        logger.warning(MOCK_MODE_BANNER)
-        self._banner_shown = True
+MOCK_MODE_BANNER = """
+================================================================================
+  WARNING: MOCK MODE ACTIVE - Using synthetic CSI data
+
+  All CSI data is randomly generated and does NOT represent real WiFi signals.
+  For real pose estimation, configure hardware per docs/hardware-setup.md.
+================================================================================
+"""
 ```
 
-使用实例变量 `_banner_shown` 确保每个会话只显示一次警告，避免日志过度重复。
+#### Pose Mock 横幅
+
+```python
+MOCK_POSE_BANNER = """
+================================================================================
+  WARNING: MOCK POSE MODE ACTIVE - Using synthetic pose data
+
+  All pose detections are randomly generated and do NOT represent real humans.
+  For real pose estimation, provide trained model weights and real CSI data.
+  See docs/hardware-setup.md for configuration instructions.
+================================================================================
+"""
+```
+
+#### 横幅显示控制
+
+```python
+# 模块级状态确保只显示一次
+_banner_shown = False
+
+def _show_banner():
+    global _banner_shown
+    if not _banner_shown:
+        logger.warning(MOCK_POSE_BANNER)
+        _banner_shown = True
+```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 模块文件结构
+### 4.1 模块导出接口
 
-```
-v1/src/testing/
-├── __init__.py              # 模块导出接口
-├── mock_csi_generator.py    # CSI 模拟生成器 (178 行)
-└── mock_pose_generator.py   # 姿态模拟生成器 (301 行)
-```
+**文件**: `v1/src/testing/__init__.py`
 
-### 4.2 导出接口
-
-**`__init__.py`** 导出的公共 API:
 ```python
 __all__ = [
-    "MockCSIGenerator",           # 类
-    "generate_mock_poses",        # 函数
-    "generate_mock_keypoints",    # 函数
-    "generate_mock_bounding_box", # 函数
+    "MockCSIGenerator",           # CSI 数据生成器类
+    "generate_mock_poses",        # 姿态数据生成函数
+    "generate_mock_keypoints",    # 关键点生成函数
+    "generate_mock_bounding_box", # 边界框生成函数
 ]
 ```
 
-### 4.3 调用方代码路径
+### 4.2 调用方引用路径
 
-#### 4.3.1 RouterInterface (核心路由器接口)
+#### 4.2.1 RouterInterface (核心调用方)
 
 **文件**: `v1/src/core/router_interface.py`
 
-**调用点**:
-- 第 67-69 行: `_initialize_mock_generator()` 方法导入并初始化 `MockCSIGenerator`
-- 第 148-150 行: `_generate_mock_csi_data()` 调用 `MockCSIGenerator.generate()`
-- 第 222-224 行: `get_router_info()` 调用 `MockCSIGenerator.get_router_info()`
-- 第 251-253 行: `configure_csi_collection()` 调用 `MockCSIGenerator.configure()`
-
-**调用条件**:
 ```python
-if mock_mode:
+# 第 67 行: 延迟导入测试模块
+def _initialize_mock_generator(self):
     from src.testing.mock_csi_generator import MockCSIGenerator
     self._mock_csi_generator = MockCSIGenerator()
+    self._mock_csi_generator.show_banner()
+
+# 第 148-150 行: Mock 数据生成
+def _generate_mock_csi_data(self) -> np.ndarray:
+    if self._mock_csi_generator is None:
+        self._initialize_mock_generator()
+    return self._mock_csi_generator.generate()
 ```
 
-#### 4.3.2 PoseService (姿态估计服务)
+**关键调用链**:
+```
+RouterInterface.__init__(mock_mode=True)
+    → _initialize_mock_generator()
+        → import MockCSIGenerator
+        → MockCSIGenerator.generate() [CSI 数据流]
+```
+
+#### 4.2.2 PoseService (姿态服务调用方)
 
 **文件**: `v1/src/services/pose_service.py`
 
-**调用点**:
-- 第 403-404 行: `_generate_mock_poses()` 调用 `generate_mock_poses()`
-- 第 528-532 行: `estimate_poses()` 调用 `generate_mock_poses()`
-- 第 596-597 行: `get_zone_occupancy()` 调用 `generate_mock_zone_occupancy()`
-- 第 620-621 行: `get_zones_summary()` 调用 `generate_mock_zones_summary()`
-- 第 653-660 行: `get_historical_data()` 调用 `generate_mock_historical_data()`
-- 第 682-683 行: `get_recent_activities()` 调用 `generate_mock_recent_activities()`
-- 第 745-746 行: `get_statistics()` 调用 `generate_mock_statistics()`
-
-**调用条件**:
 ```python
-if self.settings.mock_pose_data:
+# 第 403-404 行: Mock 姿态生成
+def _generate_mock_poses(self) -> List[Dict[str, Any]]:
+    if not self.settings.mock_pose_data:
+        raise NotImplementedError("Mock pose generation is disabled...")
     from src.testing.mock_pose_generator import generate_mock_poses
     return generate_mock_poses(max_persons=self.settings.pose_max_persons)
+
+# 第 528-540 行: API 层直接调用
+from src.testing.mock_pose_generator import generate_mock_poses
+mock_poses = generate_mock_poses(max_persons=max_persons)
 ```
 
-### 4.4 测试代码引用
+**多函数调用矩阵**:
 
-**文件**: `v1/tests/fixtures/csi_data.py`
+| PoseService 方法 | 调用的 mock_pose_generator 函数 |
+|-----------------|--------------------------------|
+| `estimate_poses()` | `generate_mock_poses()` |
+| `get_zone_occupancy()` | `generate_mock_zone_occupancy()` |
+| `get_zones_summary()` | `generate_mock_zones_summary()` |
+| `get_historical_data()` | `generate_mock_historical_data()` |
+| `get_recent_activities()` | `generate_mock_recent_activities()` |
+| `get_statistics()` | `generate_mock_statistics()` |
 
-该文件包含独立的 `CSIDataGenerator` 类，与 `MockCSIGenerator` 功能类似但用于测试 fixtures，不直接依赖 `v1/src/testing` 模块。
+#### 4.2.3 HardwareService (硬件服务调用方)
 
-**文件**: `v1/tests/mocks/hardware_mocks.py`
+**文件**: `v1/src/services/hardware_service.py`
 
-包含更复杂的硬件模拟（`MockWiFiRouter`, `MockRouterNetwork`, `MockSensorArray`），用于集成测试，不直接依赖 `v1/src/testing` 模块。
+```python
+# 第 121-129 行: 初始化 RouterInterface 时传递 mock_mode
+router_interface = RouterInterface(
+    router_id=router_id,
+    host=router_config.ip_address,
+    ...
+    mock_mode=self.settings.mock_hardware  # 从 settings 传递
+)
+```
+
+### 4.3 配置设置路径
+
+**文件**: `v1/src/config/settings.py`
+
+```python
+# 第 146-148 行: Mock 相关配置项
+mock_hardware: bool = Field(default=False, description="Use mock hardware for development")
+mock_pose_data: bool = Field(default=False, description="Use mock pose data for development")
+
+# 第 391-402 行: 测试设置工厂函数
+def get_test_settings() -> Settings:
+    return Settings(
+        environment="testing",
+        mock_hardware=True,       # 测试环境自动启用
+        mock_pose_data=True,      # 测试环境自动启用
+        enable_test_endpoints=True,
+        ...
+    )
+```
+
+### 4.4 验证脚本引用
+
+**文件**: `v1/data/proof/verify.py`
+
+```python
+# 第 361-362 行: 代码审计排除 testing 目录
+excluded_dirs = {"testing", "tests", "test", "__pycache__", ".git"}
+
+# 审计逻辑: 扫描生产代码中的随机数使用模式
+suspicious_patterns = [
+    ("np.random.rand", "RANDOM_GENERATOR"),
+    ("random.random(", "RANDOM_GENERATOR"),
+    ("from unittest.mock import", "MOCK_IMPORT"),
+    ...
+]
+```
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 内部依赖
+### 5.1 内部依赖关系
 
-| 依赖模块 | 用途 |
-|----------|------|
-| `numpy` | CSI 数据数组操作、复数运算 |
-| `random` | 姿态数据随机生成 |
-| `datetime` | 时间戳生成 |
-| `logging` | 警告横幅输出 |
+```
+v1/src/testing/
+├── __init__.py
+│   └── exports: MockCSIGenerator, generate_mock_poses, ...
+│
+├── mock_csi_generator.py
+│   └── imports: numpy, logging, typing
+│
+└── mock_pose_generator.py
+    └── imports: random, logging, datetime, typing
 
-### 5.2 外部依赖（调用方）
+Upstream Callers (按依赖强度排序):
+1. v1/src/core/router_interface.py      [强依赖: CSI 数据流]
+2. v1/src/services/pose_service.py      [强依赖: Pose 数据流]
+3. v1/src/services/hardware_service.py  [间接依赖: 通过 RouterInterface]
+4. v1/data/proof/verify.py              [审计依赖: 排除扫描]
+```
 
-| 调用模块 | 依赖类型 | 说明 |
-|----------|----------|------|
-| `v1/src/core/router_interface.py` | 运行时依赖 | mock_mode=True 时导入 |
-| `v1/src/services/pose_service.py` | 运行时依赖 | mock_pose_data=True 时导入 |
-| `v1/tests/fixtures/csi_data.py` | 无依赖 | 独立实现 |
-| `v1/tests/mocks/hardware_mocks.py` | 无依赖 | 独立实现 |
+### 5.2 外部库依赖
 
-### 5.3 配置依赖
+| 库 | 用途 | 版本约束 |
+|---|------|---------|
+| `numpy` | CSI 复数数组计算、信号生成 | >=1.20.0 |
+| `random` (stdlib) | Pose 数据随机生成 | - |
+| `logging` (stdlib) | 警告横幅输出 | - |
+| `datetime` (stdlib) | 时间戳生成 | - |
 
-**Settings 配置** (`v1/src/config/settings.py`):
+### 5.3 被依赖模块详情
+
+#### CSI Processor (数据消费方)
+
+**文件**: `v1/src/core/csi_processor.py`
 
 ```python
-# 第 146-147 行
-mock_hardware: bool = Field(default=False, description="Use mock hardware for development")
-mock_pose_data: bool = Field(default=False, description="Use mock pose data for development")
+# 输入数据契约 (CSIData dataclass)
+@dataclass
+class CSIData:
+    timestamp: datetime
+    amplitude: np.ndarray    # 形状: (num_antennas, num_subcarriers)
+    phase: np.ndarray        # 形状: (num_antennas, num_subcarriers)
+    frequency: float
+    bandwidth: float
+    num_subcarriers: int
+    num_antennas: int
+    snr: float
+    metadata: Dict[str, Any]
 ```
 
-**测试配置** (`get_test_settings()`):
+#### CSI Extractor (数据提供方)
+
+**文件**: `v1/src/hardware/csi_extractor.py`
+
 ```python
-def get_test_settings() -> Settings:
-    return Settings(
-        environment="testing",
-        mock_hardware=True,      # 测试环境默认启用
-        mock_pose_data=True,     # 测试环境默认启用
-        # ...
-    )
-```
-
-### 5.4 数据流向
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                        配置层                                │
-│  Settings (mock_hardware=False, mock_pose_data=False)       │
-└───────────────────────┬─────────────────────────────────────┘
-                        │
-        ┌───────────────┴───────────────┐
-        ▼                               ▼
-┌───────────────┐               ┌───────────────┐
-│  RouterInterface│               │  PoseService  │
-│  (mock_mode)   │               │(mock_pose_data)│
-└───────┬───────┘               └───────┬───────┘
-        │                               │
-        ▼                               ▼
-┌───────────────┐               ┌───────────────┐
-│MockCSIGenerator│              │mock_pose_generator│
-│  (CSI 数据)    │               │  (姿态数据)     │
-└───────────────┘               └───────────────┘
+# 与 MockCSIGenerator 输出格式兼容
+class CSIExtractor:
+    def extract_csi(self) -> CSIData:
+        # 真实硬件数据提取
+        # 输出格式与 MockCSIGenerator.generate() 一致
 ```
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 当前风险
+### 6.1 风险评估
 
-#### 风险 1: 随机数据误用风险
+#### 高风险项
 
-**描述**: 虽然模块明确标记为测试用途，但生产代码在特定配置下仍会导入和使用。
+| 风险 | 描述 | 缓解措施 |
+|-----|------|---------|
+| **生产环境误用** | mock 数据被意外用于生产 | 1. 显式标志检查<br>2. 警告横幅<br>3. 代码审计脚本 |
+| **随机数种子未固定** | 测试结果不可复现 | 建议添加可选 seed 参数 |
+| **时序数据漂移** | 长期运行的 mock 数据可能偏离合理范围 | 内部相位状态可能溢出 |
 
-**缓解措施**:
-- 显式的 `mock_mode` / `mock_pose_data` 标志控制
-- 警告横幅日志输出
-- ADR-011 规定 CI 检查禁止生产代码使用 `np.random`
+#### 中风险项
 
-#### 风险 2: 数据真实性不足
+| 风险 | 描述 | 建议 |
+|-----|------|------|
+| **性能瓶颈** | `generate()` 使用 Python 循环 | 可优化为纯 NumPy 向量化操作 |
+| **内存占用** | 大数组生成时内存消耗 | 考虑生成器模式支持流式输出 |
 
-**描述**: 模拟数据无法完全复现真实 CSI 的复杂物理特性（多径效应、干扰、硬件噪声等）。
+### 6.2 边界条件
 
-**影响**: 基于模拟数据训练的模型可能在真实环境表现不佳。
+#### MockCSIGenerator 边界
 
-#### 风险 3: 维护负担
+```python
+# 参数边界
+num_subcarriers:  建议范围 [16, 256]      # OFDM 子载波典型范围
+num_antennas:     建议范围 [1, 8]         # WiFi 设备常见天线数
+num_samples:      建议范围 [10, 1000]     # 时间样本数
+noise_level:      建议范围 [0.0, 1.0]     # 噪声水平
+movement_freq:    建议范围 [0.01, 5.0]    # 人体运动频率范围
 
-**描述**: 模拟数据生成逻辑需要与真实硬件数据格式保持一致，接口变更时需要同步更新。
+# 内部状态边界
+_phase: 无显式边界，长期运行可能溢出
+```
 
-### 6.2 边界限制
+#### Pose Generator 边界
 
-| 边界 | 限制 |
-|------|------|
-| **物理准确性** | 模拟数据基于简化数学模型，非真实电磁波传播 |
-| **时间精度** | 模拟数据生成速率取决于 CPU，非真实采样率 |
-| **数据格式** | 仅支持特定 CSI 格式（振幅+相位），不支持原始 IQ 数据 |
-| **并发能力** | 无并发控制，不适合高并发压力测试 |
-| **确定性** | 使用 `np.random` 和 `random`，结果非确定性（未设置随机种子） |
+```python
+# 坐标范围
+x, y: [0.0, 1.0]  (归一化坐标)
+
+# 置信度范围
+confidence: [0.0, 1.0]
+
+# 人员数量
+max_persons: 建议 [1, 10]  (API 层限制)
+```
 
 ### 6.3 改进建议
 
-#### 建议 1: 增加确定性模式
-
-**实现**: 支持设置随机种子，使模拟数据可复现。
+#### 建议 1: 添加随机种子控制 (高优先级)
 
 ```python
 class MockCSIGenerator:
     def __init__(self, ..., seed: Optional[int] = None):
         if seed is not None:
             np.random.seed(seed)
-            random.seed(seed)
+        self._rng = np.random.default_rng(seed)  # 使用 Generator API
 ```
 
-**价值**: 便于回归测试和调试。
+#### 建议 2: 向量化优化 (中优先级)
 
-#### 建议 2: 真实 CSI 样本录制/回放
-
-**实现**: 添加从真实硬件录制 CSI 数据并保存为 fixture 的功能。
-
+当前实现使用嵌套循环:
 ```python
-class CSIDataRecorder:
-    def record(self, duration: float) -> CSISample:
-        # 从真实硬件录制
-        
-    def save(self, path: str):
-        # 保存为文件
-        
-    def replay(self) -> Iterator[CSISample]:
-        # 回放录制数据
+for antenna in range(self.num_antennas):
+    for subcarrier in range(self.num_subcarriers):
+        # 逐元素计算
 ```
 
-**价值**: 使用真实数据子集进行测试，提高测试可信度。
+建议改为向量化:
+```python
+antenna_grid, subcarrier_grid = np.meshgrid(
+    np.arange(self.num_antennas),
+    np.arange(self.num_subcarriers),
+    indexing='ij'
+)
+# 批量计算所有元素
+```
 
-#### 建议 3: 更真实的信号模型
-
-**实现**: 引入更复杂的信道模型（如 Saleh-Valenzuela 多径模型）。
+#### 建议 3: 添加数据验证模式 (中优先级)
 
 ```python
-class RealisticCSIChannel:
-    """基于物理的信道模拟"""
-    def __init__(self, num_paths: int = 5):
-        self.paths = self._generate_multipath(num_paths)
+def generate(self, validate: bool = False) -> np.ndarray:
+    data = self._generate_internal()
+    if validate:
+        self._validate_output(data)  # 检查 NaN, Inf, 异常值
+    return data
+```
+
+#### 建议 4: 扩展场景模式 (低优先级)
+
+当前仅支持单一运动模式 (正弦波)。建议添加:
+- 多径衰落模型 (Rician/Rayleigh)
+- 不同活动类型的特征模式 (跌倒、奔跑)
+- 环境干扰模拟 (微波炉、蓝牙)
+
+#### 建议 5: 流式生成支持 (低优先级)
+
+```python
+async def generate_stream(self) -> AsyncGenerator[np.ndarray, None]:
+    """异步流式生成，支持长时间模拟"""
+    while True:
+        yield self.generate()
+        await asyncio.sleep(1.0 / self.sample_rate)
+```
+
+### 6.4 测试覆盖建议
+
+```python
+# 建议添加的测试用例
+
+class TestMockCSIGenerator:
+    """MockCSIGenerator 边界测试"""
     
-    def generate(self, person_position: Tuple[float, float]) -> np.ndarray:
-        # 考虑人体位置对多径的影响
+    def test_reproducibility_with_seed(self):
+        """相同种子应产生相同输出"""
+        gen1 = MockCSIGenerator(seed=42)
+        gen2 = MockCSIGenerator(seed=42)
+        assert np.allclose(gen1.generate(), gen2.generate())
+    
+    def test_temporal_coherence(self):
+        """连续帧应保持相关性"""
+        gen = MockCSIGenerator()
+        frame1 = gen.generate()
+        frame2 = gen.generate()
+        # 计算帧间相关性，应高于随机阈值
+        correlation = np.corrcoef(frame1.flat, frame2.flat)[0,1]
+        assert correlation > 0.5  # 相关性阈值
+    
+    def test_output_shape(self):
+        """输出形状应符合配置"""
+        gen = MockCSIGenerator(
+            num_antennas=3,
+            num_subcarriers=56,
+            num_samples=100
+        )
+        data = gen.generate()
+        assert data.shape == (3, 56, 100)
 ```
-
-**价值**: 提高模拟数据与真实数据的一致性。
-
-#### 建议 4: 性能基准测试支持
-
-**实现**: 添加生成大规模数据集的功能，用于性能测试。
-
-```python
-def generate_benchmark_dataset(
-    num_samples: int = 10000,
-    num_persons: int = 5,
-    duration_hours: float = 1.0
-) -> Dataset:
-    # 生成大规模测试数据集
-```
-
-**价值**: 支持系统性能评估和优化。
-
-#### 建议 5: 与 ADR-011 完全对齐
-
-根据 ADR-011 建议，当前模块已正确隔离，但可进一步：
-
-1. **添加验证脚本**: 在 `v1/data/proof/` 目录添加真实 CSI 样本和验证脚本
-2. **CI 检查**: 确保生产代码路径不包含 `np.random` 调用
-3. **文档完善**: 添加 `docs/hardware-setup.md` 说明真实硬件配置
-
-### 6.4 代码质量评估
-
-| 维度 | 评分 | 说明 |
-|------|------|------|
-| **功能完整性** | ⭐⭐⭐⭐☆ | 覆盖 CSI 和姿态模拟基本需求 |
-| **代码清晰度** | ⭐⭐⭐⭐⭐ | 文档完善，警告明确 |
-| **隔离性** | ⭐⭐⭐⭐⭐ | 完全隔离于 testing 目录 |
-| **可测试性** | ⭐⭐⭐⭐☆ | 易于测试，但缺少确定性模式 |
-| **扩展性** | ⭐⭐⭐☆☆ | 模型较简单，扩展空间有限 |
 
 ---
 
 ## 7. 附录
 
-### 7.1 相关 ADR
+### 7.1 文件清单
 
-- **ADR-011**: Python Proof-of-Reality and Mock Elimination - 定义了模拟代码隔离的架构决策
+| 文件路径 | 行数 | 核心功能 |
+|---------|------|---------|
+| `v1/src/testing/__init__.py` | 21 | 模块导出定义 |
+| `v1/src/testing/mock_csi_generator.py` | 178 | CSI 数据生成器 |
+| `v1/src/testing/mock_pose_generator.py` | 301 | Pose 数据生成函数 |
 
-### 7.2 相关文件索引
+### 7.2 相关配置文件
 
-| 文件路径 | 行数 | 说明 |
-|----------|------|------|
-| `v1/src/testing/__init__.py` | 21 | 模块接口定义 |
-| `v1/src/testing/mock_csi_generator.py` | 178 | CSI 模拟生成器 |
-| `v1/src/testing/mock_pose_generator.py` | 301 | 姿态模拟生成器 |
-| `v1/src/core/router_interface.py` | 294 | 调用方：路由器接口 |
-| `v1/src/services/pose_service.py` | 856 | 调用方：姿态服务 |
-| `v1/src/config/settings.py` | 437 | 配置定义 |
-| `v1/tests/fixtures/csi_data.py` | 487 | 独立测试 fixtures |
-| `v1/tests/mocks/hardware_mocks.py` | 712 | 独立硬件模拟 |
+| 文件路径 | 相关配置项 |
+|---------|-----------|
+| `v1/src/config/settings.py` | `mock_hardware`, `mock_pose_data` |
+| `v1/data/proof/verify.py` | 代码审计排除规则 |
 
-### 7.3 导入关系图
+### 7.3 调用关系图
 
 ```
-v1/src/testing/
-    ├── __init__.py
-    │   └── exports: MockCSIGenerator, generate_mock_poses, 
-    │                generate_mock_keypoints, generate_mock_bounding_box
-    │
-    ├── mock_csi_generator.py
-    │   ├── imports: numpy, logging, typing
-    │   └── called by: v1/src/core/router_interface.py
-    │
-    └── mock_pose_generator.py
-        ├── imports: random, logging, datetime, typing
-        └── called by: v1/src/services/pose_service.py
+┌────────────────────────────────────────────────────────────────────┐
+│                         调用关系拓扑                                │
+└────────────────────────────────────────────────────────────────────┘
+
+  ┌──────────────────┐         ┌──────────────────┐
+  │  Settings        │         │  get_test_settings│
+  │  (mock_hardware) │         │  (自动启用 mock)  │
+  └────────┬─────────┘         └────────┬─────────┘
+           │                            │
+           ▼                            ▼
+  ┌──────────────────┐         ┌──────────────────┐
+  │ HardwareService  │         │  Test Environment │
+  │                  │         │                   │
+  │  _initialize_    │         │  (CI/CD, 单元测试) │
+ │     routers()    │         └──────────────────┘
+  └────────┬─────────┘
+           │ mock_mode=True
+           ▼
+  ┌──────────────────┐
+  │ RouterInterface  │◄────────────────────────────┐
+  │                  │                             │
+  │  _generate_mock_ │                             │
+  │     csi_data()   │                             │
+  └────────┬─────────┘                             │
+           │                                        │
+           ▼                                        │
+  ┌──────────────────┐         ┌──────────────────┐│
+  │ MockCSIGenerator │         │ PoseService      ││
+  │                  │         │                  ││
+  │  generate()      │         │  _generate_mock_ ││
+  │  show_banner()   │         │     poses()      ││
+  │  get_router_info │         │                  ││
+  └──────────────────┘         └────────┬─────────┘│
+                                        │          │
+                                        ▼          │
+                          ┌──────────────────┐     │
+                          │ mock_pose_       │─────┘
+                          │   generator      │
+                          │                  │
+                          │  generate_mock_  │
+                          │    poses()       │
+                          │  generate_mock_  │
+                          │    zone_occupancy│
+                          │  ...             │
+                          └──────────────────┘
 ```
 
 ---
 
-*文档结束*
+*报告生成时间: 2026-04-05*  
+*研究范围: v1/src/testing 目录及其上下游依赖*  
+*执行器: kimi (k2p5)*

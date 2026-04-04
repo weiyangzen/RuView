@@ -1,334 +1,317 @@
-# v1/src/services 目录深度研究报告
+# WiFi-DensePose v1/src/services 深度研究文档
 
-**研究范围**: `v1/src/services` 目录下的所有服务模块  
-**研究执行器**: kimi (k2p5)  
-**研究时间**: 2026-04-05  
-**代码版本**: WiFi-DensePose v1  
+> 研究范围：`v1/src/services/` 目录下的所有服务模块
+> 研究执行器：kimi (k2p5)
+> 生成时间：2026-04-05
 
 ---
 
 ## 1. 场景与职责
 
-### 1.1 整体定位
+### 1.1 整体架构定位
 
-`v1/src/services` 目录是 WiFi-DensePose 系统的**核心服务层**，负责封装业务逻辑、协调硬件交互、管理数据流和提供系统监控能力。该层位于 API 层 (`v1/src/api`) 和核心处理层 (`v1/src/core`) 之间，是系统的"业务逻辑中枢"。
+`v1/src/services/` 是 WiFi-DensePose 系统的**核心业务服务层**，位于 API 层 (`v1/src/api/`) 和数据处理层 (`v1/src/core/`) 之间。该层负责协调硬件数据采集、姿态估计处理、实时流推送和系统健康监控等核心业务逻辑。
 
-### 1.2 服务职责划分
+```
+┌─────────────────────────────────────────────────────────────┐
+│                     API Layer (FastAPI)                     │
+├─────────────────────────────────────────────────────────────┤
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │
+│  │   Services   │  │ Dependencies │  │ WebSocket Handlers│  │
+│  │   (本目录)    │  │              │  │                  │  │
+│  └──────┬───────┘  └──────────────┘  └──────────────────┘  │
+├─────────┼───────────────────────────────────────────────────┤
+│         ▼                                                   │
+│  ┌─────────────────────────────────────────────────────┐   │
+│  │              Core Processing Layer                   │   │
+│  │  ┌──────────┐ ┌──────────┐ ┌──────────────────┐    │   │
+│  │  │CSI Proc. │ │Phase San.│ │ Router Interface │    │   │
+│  │  └──────────┘ └──────────┘ └──────────────────┘    │   │
+│  └─────────────────────────────────────────────────────┘   │
+├─────────────────────────────────────────────────────────────┤
+│                    Hardware Layer                           │
+└─────────────────────────────────────────────────────────────┘
+```
 
-| 服务 | 文件 | 核心职责 |
-|------|------|----------|
-| **ServiceOrchestrator** | `orchestrator.py` | 服务生命周期管理、统一初始化/启动/关闭、服务间协调 |
-| **HealthCheckService** | `health_check.py` | 系统健康状态监控、多服务健康检查聚合 |
-| **MetricsService** | `metrics.py` | 指标收集与统计、系统性能监控 |
-| **PoseService** | `pose_service.py` | 姿态估计核心业务逻辑、CSI数据处理、模型推理协调 |
-| **StreamService** | `stream_service.py` | WebSocket 实时数据流管理、客户端连接管理 |
-| **HardwareService** | `hardware_service.py` | WiFi 路由器硬件接口管理、CSI 数据采集 |
+### 1.2 各服务职责
 
-### 1.3 运行场景
-
-1. **系统启动场景**: Orchestrator 按依赖顺序初始化所有服务
-2. **实时处理场景**: HardwareService 采集 CSI → PoseService 处理 → StreamService 广播
-3. **监控告警场景**: HealthCheckService 定期检查 → MetricsService 收集指标 → 异常上报
-4. **WebSocket 流场景**: StreamService 管理连接 → PoseStreamHandler 推送姿态数据
+| 服务 | 文件 | 核心职责 | 生命周期 |
+|------|------|----------|----------|
+| **ServiceOrchestrator** | `orchestrator.py` | 全局服务编排、生命周期管理、依赖协调 | 应用启动到关闭 |
+| **HardwareService** | `hardware_service.py` | WiFi 路由器 CSI 数据采集、硬件健康监控 | 异步后台任务 |
+| **PoseService** | `pose_service.py` | CSI 数据处理、姿态估计、模型推理 | 请求级/流式 |
+| **StreamService** | `stream_service.py` | WebSocket 实时流推送、连接管理 | 长连接维持 |
+| **HealthCheckService** | `health_check.py` | 全系统健康检查、状态聚合 | 定时轮询 |
+| **MetricsService** | `metrics.py` | 指标收集、性能统计、时序数据 | 定时采样 |
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 ServiceOrchestrator (服务编排器)
+### 2.1 ServiceOrchestrator - 服务编排器
 
-**目的**: 提供统一的服务生命周期管理，解决服务间依赖初始化顺序问题。
+**目的**：提供统一的服务生命周期管理入口，解决多服务初始化顺序、依赖注入、优雅启停等问题。
 
-**核心功能**:
-- **初始化管理** (`initialize`): 按依赖顺序初始化核心服务 → 应用服务 → WebSocket 处理器
-- **启动管理** (`start`): 启动后台任务（健康检查循环、指标收集循环、实时流）
-- **优雅关闭** (`shutdown`): 逆序关闭服务，确保资源释放
-- **服务重启** (`restart_service`): 支持单个服务热重启
-- **状态聚合** (`get_service_status`): 统一查询所有服务状态
+**关键功能**：
+- **初始化顺序控制**：Core Services → Application Services → Background Tasks
+- **服务注册表**：维护 `Dict[str, Any]` 形式的服务实例映射
+- **优雅关闭**：按依赖反向顺序关闭服务，取消后台任务
+- **服务重启**：支持单个服务的热重启
+- **上下文管理器**：提供 `asynccontextmanager` 用于测试和脚本
 
-### 2.2 HealthCheckService (健康检查服务)
+### 2.2 HardwareService - 硬件服务
 
-**目的**: 提供系统可观测性，及时发现服务异常。
+**目的**：抽象底层 WiFi 路由器硬件，提供统一的 CSI (Channel State Information) 数据采集接口。
 
-**核心功能**:
-- **多维度健康检查**: API、Database、Redis、Hardware、Pose、Stream 六大组件
-- **健康状态分级**: HEALTHY / DEGRADED / UNHEALTHY / UNKNOWN
-- **并发检查执行**: 使用 `asyncio.gather` 并行执行多个检查
-- **历史记录维护**: 保留最近 10 次检查结果用于趋势分析
-- **整体状态聚合**: 根据各服务状态计算系统整体健康度
+**关键功能**：
+- **多路由器管理**：支持同时连接多个路由器 (`Dict[str, RouterInterface]`)
+- **数据采集循环**：后台异步任务，按 `hardware_polling_interval` 轮询
+- **健康监控**：每 30 秒检查路由器连接状态，自动重连
+- **数据缓冲**：维护最近 1000 个样本的循环缓冲区
+- **Mock 模式**：开发环境下使用模拟数据，无需真实硬件
 
-### 2.3 MetricsService (指标服务)
+### 2.3 PoseService - 姿态估计服务
 
-**目的**: 收集系统和应用级指标，支持性能分析和容量规划。
+**目的**：将 CSI 数据转换为人体姿态估计结果，是系统的核心 AI 推理层。
 
-**核心功能**:
-- **系统指标采集**: CPU、内存、磁盘、网络 I/O (基于 `psutil`)
-- **应用指标追踪**: HTTP 请求数、WebSocket 连接数、姿态检测次数
-- **指标类型支持**: Counter、Gauge、Histogram 三种类型
-- **时间序列存储**: 使用 `deque(maxlen=1000)` 实现滚动窗口存储
-- **装饰器计时**: `@time_function` 支持自动函数执行时间统计
+**关键功能**：
+- **CSI 预处理**：调用 `CSIProcessor` 进行噪声去除、特征提取
+- **相位处理**：通过 `PhaseSanitizer` 解卷、去噪、平滑相位数据
+- **模态转换**：使用 `ModalityTranslationNetwork` 将 CSI 特征映射到视觉特征空间
+- **姿态估计**：通过 `DensePoseHead` 进行人体部位分割和关键点检测
+- **Mock 数据隔离**：所有模拟数据生成委托给 `src.testing` 模块，生产代码永不生成随机数据
 
-### 2.4 PoseService (姿态估计服务)
+### 2.4 StreamService - 流服务
 
-**目的**: 核心业务服务，将 CSI 数据转换为人体姿态估计结果。
+**目的**：为客户端提供实时数据流推送能力，支持 WebSocket 长连接。
 
-**核心功能**:
-- **CSI 数据处理**: 调用 CSIProcessor 进行预处理、特征提取
-- **相位数据清洗**: 通过 PhaseSanitizer 进行相位解缠绕、去噪
-- **模态转换**: 使用 ModalityTranslationNetwork 将 CSI 特征转为视觉特征
-- **姿态估计**: 通过 DensePoseHead 模型推理人体姿态
-- **结果后处理**: 置信度过滤、人数限制、活动分类
-- **Mock 数据支持**: 开发模式下支持模拟姿态数据生成
+**关键功能**：
+- **连接管理**：维护活跃 WebSocket 连接集合
+- **数据广播**：支持 Pose 数据、CSI 数据、系统状态的多播
+- **缓冲区管理**：Pose/CSI 双缓冲区，支持新连接历史数据回放
+- **心跳机制**：定期发送心跳检测连接活性
+- **自动清理**：检测断连客户端并清理资源
 
-### 2.5 StreamService (流服务)
+### 2.5 HealthCheckService - 健康检查服务
 
-**目的**: 管理 WebSocket 实时数据流，支持多客户端并发订阅。
+**目的**：提供全系统健康状态监控，支持服务发现、负载均衡、故障告警。
 
-**核心功能**:
-- **连接管理**: 客户端连接建立/断开、元数据维护
-- **数据广播**: 姿态数据、CSI 数据、系统状态广播
-- **缓冲区管理**: 使用 `deque` 实现姿态/CSI 数据滑动窗口
-- **心跳维护**: 后台循环发送心跳保持连接
-- **初始数据推送**: 新连接自动推送最近历史数据
+**关键功能**：
+- **多维度检查**：API、Database、Redis、Hardware、Pose、Stream 六大组件
+- **状态分级**：HEALTHY / DEGRADED / UNHEALTHY / UNKNOWN 四级状态
+- **并发执行**：使用 `asyncio.gather` 并行执行所有检查
+- **历史追踪**：保留最近 10 次检查结果
+- **整体状态聚合**：根据各组件状态计算系统整体健康度
 
-### 2.6 HardwareService (硬件服务)
+### 2.6 MetricsService - 指标服务
 
-**目的**: 抽象 WiFi 路由器硬件接口，提供统一的 CSI 数据采集能力。
+**目的**：收集系统和应用级性能指标，支持监控和告警。
 
-**核心功能**:
-- **路由器连接管理**: SSH 连接建立、断线重连
-- **CSI 数据采集**: 从多个路由器并发收集 CSI 数据
-- **数据缓冲**: 最近 1000 条样本的环形缓冲区
-- **采样率统计**: 基于时间戳计算实际采样率
-- **Mock 模式**: 支持无硬件环境下的开发测试
+**关键功能**：
+- **系统指标**：CPU、内存、磁盘、网络 IO (通过 `psutil`)
+- **应用指标**：请求数、处理时间、活跃连接数、姿态检测数
+- **指标类型**：Counter、Gauge、Histogram 三类指标支持
+- **时序存储**：使用 `deque(maxlen=1000)` 限制内存占用
+- **百分位统计**：自动计算 P50/P90/P95/P99 延迟百分位
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 关键流程
+### 3.1 关键数据结构与协议
 
-#### 3.1.1 服务启动流程
-
-```
-ServiceOrchestrator.start()
-├── 1. 初始化核心服务
-│   ├── HealthCheckService.initialize()
-│   └── MetricsService.initialize()
-├── 2. 初始化应用服务
-│   ├── HardwareService.initialize()
-│   │   └── _initialize_routers()  # 建立路由器连接
-│   ├── PoseService.initialize()
-│   │   ├── CSIProcessor 初始化
-│   │   ├── PhaseSanitizer 初始化
-│   │   └── DensePose 模型加载 (非 mock 模式)
-│   └── StreamService.initialize()
-├── 3. 初始化 PoseStreamHandler
-│   └── 绑定 connection_manager + pose_service + stream_service
-├── 4. 启动后台任务
-│   ├── _health_check_loop()  # 定期健康检查
-│   ├── _metrics_collection_loop()  # 定期指标收集
-│   └── pose_stream_handler.start_streaming()  # 实时流推送
-└── 5. 注册服务到 _services 字典
-```
-
-**代码路径**: `v1/src/services/orchestrator.py:109-131`
-
-#### 3.1.2 CSI 数据处理流程
-
-```
-PoseService.process_csi_data(csi_data, metadata)
-├── 1. CSI 数据预处理 (_process_csi)
-│   ├── 构建 CSIData 对象 (amplitude, phase, metadata)
-│   ├── csi_processor.process_csi_data()  # 降噪、加窗、归一化
-│   ├── csi_processor.add_to_history()  # 加入历史缓存
-│   └── phase_sanitizer.sanitize()  # 相位清洗
-├── 2. 姿态估计 (_estimate_poses)
-│   ├── Mock 模式: 调用 mock_pose_generator
-│   └── 生产模式:
-│       ├── modality_translator(csi_tensor)  # CSI → 视觉特征
-│       ├── densepose_model(visual_features)  # 模型推理
-│       └── _parse_pose_outputs()  # 解析输出
-├── 3. 后处理
-│   ├── 置信度过滤 (pose_confidence_threshold)
-│   ├── 人数限制 (pose_max_persons)
-│   └── 活动分类 (_classify_activity)
-└── 4. 统计更新 (_update_stats)
-```
-
-**代码路径**: `v1/src/services/pose_service.py:151-181`
-
-#### 3.1.3 WebSocket 数据流流程
-
-```
-PoseStreamHandler._stream_loop()
-├── 1. 获取当前姿态数据
-│   └── pose_service.get_current_pose_data()
-│       └── estimate_poses()  # 触发姿态估计
-├── 2. 数据处理与广播
-│   └── _process_and_broadcast_pose_data()
-│       ├── 按 zone_id 分组
-│       ├── 构建 PoseStreamData 对象
-│       ├── 置信度过滤
-│       └── _broadcast_pose_data()
-│           └── connection_manager.broadcast()  # 多播到订阅客户端
-├── 3. 流控
-│   └── asyncio.sleep(1.0 / fps)  # 按配置 FPS 控制速率
-└── 4. 异常处理
-    └── 错误时暂停 1 秒继续
-```
-
-**代码路径**: `v1/src/services/stream_service.py:243-262`, `v1/src/api/websocket/pose_stream.py:80-109`
-
-#### 3.1.4 健康检查流程
-
-```
-HealthCheckService.perform_health_checks()
-├── 1. 并发执行检查
-│   └── asyncio.gather(
-│       _check_api_health(),      # API 运行状态
-│       _check_database_health(), # 数据库连接池
-│       _check_redis_health(),    # Redis 连通性
-│       _check_hardware_health(), # HardwareService 状态
-│       _check_pose_health(),     # PoseService 状态
-│       _check_stream_health()    # StreamService 状态
-│   )
-├── 2. 结果处理
-│   ├── 异常转换为 UNHEALTHY 状态
-│   └── _update_service_health()  # 更新服务健康记录
-└── 3. 状态维护
-    └── 保留最近 10 次检查历史
-```
-
-**代码路径**: `v1/src/services/health_check.py:92-130`
-
-### 3.2 数据结构
-
-#### 3.2.1 服务状态数据结构
+#### 3.1.1 服务状态枚举
 
 ```python
-# HealthCheckService - 健康检查结果
+# health_check.py
+class HealthStatus(Enum):
+    HEALTHY = "healthy"      # 完全健康
+    DEGRADED = "degraded"    # 降级运行（部分功能受限）
+    UNHEALTHY = "unhealthy"  # 不健康（服务不可用）
+    UNKNOWN = "unknown"      # 状态未知（未初始化或检查失败）
+```
+
+#### 3.1.2 健康检查结果
+
+```python
+# health_check.py
 @dataclass
 class HealthCheck:
-    name: str                    # 检查项名称
-    status: HealthStatus         # 状态枚举
-    message: str                 # 状态描述
-    timestamp: datetime          # 检查时间
-    duration_ms: float           # 检查耗时
-    details: Dict[str, Any]      # 扩展信息
-
-@dataclass
-class ServiceHealth:
-    name: str
-    status: HealthStatus
-    last_check: Optional[datetime]
-    checks: List[HealthCheck]    # 历史检查记录
-    uptime: float
-    error_count: int
-    last_error: Optional[str]
+    name: str                # 检查项名称
+    status: HealthStatus     # 健康状态
+    message: str             # 状态描述
+    timestamp: datetime      # 检查时间
+    duration_ms: float       # 检查耗时
+    details: Dict[str, Any]  # 详细数据
 ```
 
-#### 3.2.2 指标数据结构
+#### 3.1.3 指标数据点
 
 ```python
-# MetricsService - 指标点
+# metrics.py
 @dataclass
 class MetricPoint:
     timestamp: datetime
     value: float
-    labels: Dict[str, str]       # 标签用于维度筛选
+    labels: Dict[str, str]   # 支持标签维度（如 zone_id=zone_1）
 
 @dataclass
 class MetricSeries:
     name: str
     description: str
     unit: str
-    points: deque(maxlen=1000)   # 滚动窗口存储
+    points: deque            # 循环缓冲区， maxlen=1000
 ```
 
-#### 3.2.3 CSI 样本数据结构
+#### 3.1.4 CSI 数据样本
 
 ```python
-# HardwareService - CSI 样本
-sample = {
+# hardware_service.py (内部使用)
+Sample = {
     "router_id": str,
-    "timestamp": str (ISO format),
-    "data": np.ndarray,          # CSI 原始数据
-    "metadata": {
-        "router_id": str,
-        "timestamp": str,
-        "sample_rate": float,
-        "data_shape": tuple
-    }
+    "timestamp": str,        # ISO 格式
+    "data": np.ndarray,      # CSI 原始数据
+    "metadata": Dict         # 采样率、数据形状等
 }
 ```
 
-#### 3.2.4 姿态估计结果结构
+### 3.2 关键流程
 
-```python
-# PoseService - 姿态检测结果
-pose = {
-    "person_id": int,
-    "confidence": float,         # 0.0 - 1.0
-    "keypoints": [               # 17 个关键点 (COCO 格式)
-        {"name": str, "x": float, "y": float, "confidence": float}
-    ],
-    "bounding_box": {"x": float, "y": float, "width": float, "height": float},
-    "activity": str,             # walking/standing/sitting/lying/unknown
-    "timestamp": str (ISO format)
-}
+#### 3.2.1 服务启动流程
+
+```
+ServiceOrchestrator.start()
+├── initialize() [若未初始化]
+│   ├── health_service.initialize()
+│   ├── metrics_service.initialize()
+│   └── _initialize_application_services()
+│       ├── hardware_service.initialize()
+│       │   └── _initialize_routers() [SSH 连接路由器]
+│       ├── pose_service.initialize()
+│       │   ├── CSIProcessor 初始化
+│       │   ├── PhaseSanitizer 初始化
+│       │   └── _initialize_models() [PyTorch 模型加载]
+│       └── stream_service.initialize()
+├── start()
+│   ├── health_service.start()
+│   ├── metrics_service.start()
+│   ├── _start_application_services()
+│   └── _start_background_tasks()
+│       ├── _health_check_loop() [每 30s]
+│       ├── _metrics_collection_loop() [每 60s]
+│       └── pose_stream_handler.start_streaming() [若启用]
 ```
 
-### 3.3 协议与接口
+#### 3.2.2 CSI 数据采集流程
 
-#### 3.3.1 服务间依赖协议
-
-| 调用方 | 被调用方 | 依赖方式 | 说明 |
-|--------|----------|----------|------|
-| Orchestrator | HealthCheckService | 直接实例化 | 核心服务，必须存在 |
-| Orchestrator | MetricsService | 直接实例化 | 核心服务，必须存在 |
-| Orchestrator | HardwareService | 依赖注入 (get_hardware_service) | 通过 dependencies.py 获取单例 |
-| Orchestrator | PoseService | 依赖注入 (get_pose_service) | 通过 dependencies.py 获取单例 |
-| Orchestrator | StreamService | 依赖注入 (get_stream_service) | 通过 dependencies.py 获取单例 |
-| HealthCheckService | 各服务 | 运行时查找 | 通过 src.api.dependencies 获取服务实例 |
-| PoseStreamHandler | PoseService/StreamService | 构造函数注入 | 初始化时传入 |
-
-#### 3.3.2 WebSocket 消息协议
-
-```python
-# 客户端 → 服务器
-{
-    "type": "ping" | "update_config" | "get_status",
-    "config": {...}  # update_config 时提供
-}
-
-# 服务器 → 客户端
-{
-    "type": "pose_data" | "csi_update" | "system_status" | "heartbeat" | "pong",
-    "timestamp": "2026-04-05T05:23:18.322978",
-    "zone_id": "zone_1",
-    "data": {...}
-}
+```
+HardwareService._data_collection_loop()
+├── 按 hardware_polling_interval 周期触发
+├── _collect_data_from_routers()
+│   └── 遍历所有 RouterInterface
+│       ├── interface.get_csi_data()
+│       │   ├── Mock 模式: MockCSIGenerator.generate()
+│       │   └── 真实模式: _collect_real_csi_data() [抛出 RuntimeError]
+│       └── _process_collected_data()
+│           ├── 创建样本元数据
+│           ├── 添加到 recent_samples 缓冲区
+│           └── 触发数据可用事件（预留）
+└── 计算并更新 average_sample_rate
 ```
 
-#### 3.3.3 配置协议
+#### 3.2.3 姿态估计处理流程
 
-各服务统一通过 `Settings` 和 `DomainConfig` 获取配置：
-
-```python
-# Settings (Pydantic BaseSettings) - 应用级配置
-settings.mock_hardware           # 是否模拟硬件
-settings.mock_pose_data          # 是否模拟姿态数据
-settings.csi_buffer_size         # CSI 缓冲区大小
-settings.hardware_polling_interval  # 硬件轮询间隔
-settings.pose_confidence_threshold  # 姿态置信度阈值
-settings.stream_fps              # 流帧率
-settings.health_check_interval   # 健康检查间隔
-
-# DomainConfig - 领域配置
-domain_config.get_all_routers()  # 获取所有路由器配置
-domain_config.get_zones_for_router(router_id)  # 路由器关联的区域
 ```
+PoseService.process_csi_data(csi_data, metadata)
+├── _process_csi(csi_data, metadata)
+│   ├── 创建 CSIData 对象
+│   ├── csi_processor.process_csi_data()
+│   │   ├── preprocess_csi_data() [噪声去除、加窗、归一化]
+│   │   ├── extract_features() [幅度/相位/相关/多普勒特征]
+│   │   └── detect_human_presence() [人体检测]
+│   ├── csi_processor.add_to_history()
+│   └── phase_sanitizer.sanitize() [相位解卷/去噪/平滑]
+├── _estimate_poses(processed_csi, metadata)
+│   ├── Mock 模式: generate_mock_poses()
+│   └── 真实模式:
+│       ├── modality_translator(csi_tensor) [CSI → 视觉特征]
+│       ├── densepose_model(visual_features) [姿态估计]
+│       └── _parse_pose_outputs() [解析关键点/边界框/活动]
+└── _update_stats() [更新处理统计]
+```
+
+#### 3.2.4 WebSocket 流推送流程
+
+```
+PoseStreamHandler._stream_loop()
+├── 按 stream_config["fps"] 周期触发 (默认 30 FPS)
+├── pose_service.get_current_pose_data()
+│   └── estimate_poses() [获取当前姿态数据]
+├── _process_and_broadcast_pose_data()
+│   ├── 按 zone_id 分组数据
+│   ├── 过滤低置信度数据
+│   └── _broadcast_pose_data()
+│       └── connection_manager.broadcast()
+│           ├── _get_matching_clients() [按 stream_type/zone 过滤]
+│           └── 遍历发送 send_to_client()
+└── 异常处理：错误后 1s 延迟继续
+```
+
+#### 3.2.5 健康检查执行流程
+
+```
+HealthCheckService.perform_health_checks()
+├── 并发执行 6 项检查 (asyncio.gather)
+│   ├── _check_api_health() [API 运行状态]
+│   ├── _check_database_health() [DB 连接池状态]
+│   ├── _check_redis_health() [Redis 连通性]
+│   ├── _check_hardware_health() [HardwareService 状态]
+│   ├── _check_pose_health() [PoseService 状态]
+│   └── _check_stream_health() [StreamService 状态]
+├── _update_service_health() [更新各服务状态]
+└── 返回 Dict[str, HealthCheck]
+```
+
+### 3.3 关键配置参数
+
+#### 3.3.1 HardwareService 配置
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `mock_hardware` | False | 是否使用模拟硬件 |
+| `hardware_polling_interval` | 0.1s | CSI 数据采集间隔 |
+| `csi_buffer_size` | 1000 | 样本缓冲区大小 |
+| `wifi_interface` | "wlan0" | WiFi 接口名 |
+
+#### 3.3.2 PoseService 配置
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `mock_pose_data` | False | 是否使用模拟姿态数据 |
+| `pose_confidence_threshold` | 0.5 | 最小置信度阈值 |
+| `pose_max_persons` | 10 | 每帧最大检测人数 |
+| `pose_processing_batch_size` | 32 | 批处理大小 |
+| `csi_buffer_size` | 1000 | CSI 缓冲区大小 |
+| `csi_sampling_rate` | 1000 Hz | CSI 采样率 |
+| `csi_window_size` | 512 | 处理窗口大小 |
+| `csi_overlap` | 0.5 | 窗口重叠率 |
+
+#### 3.3.3 StreamService 配置
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `stream_fps` | 30 | 流推送帧率 |
+| `stream_buffer_size` | 100 | 流缓冲区大小 |
+| `websocket_ping_interval` | 60s | WebSocket 心跳间隔 |
+| `websocket_timeout` | 300s | WebSocket 超时时间 |
+| `enable_real_time_processing` | True | 是否启用实时处理 |
+
+#### 3.3.4 健康检查与监控配置
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `health_check_interval` | 30s | 健康检查间隔 |
+| `metrics_enabled` | True | 是否启用指标收集 |
 
 ---
 
@@ -336,50 +319,101 @@ domain_config.get_zones_for_router(router_id)  # 路由器关联的区域
 
 ### 4.1 核心服务文件
 
-| 文件 | 行数 | 核心类 | 关键方法 |
-|------|------|--------|----------|
-| `orchestrator.py` | 395 | `ServiceOrchestrator` | `initialize()`, `start()`, `shutdown()`, `_health_check_loop()`, `_metrics_collection_loop()` |
-| `health_check.py` | 465 | `HealthCheckService` | `perform_health_checks()`, `_check_*_health()`, `get_overall_health()` |
-| `metrics.py` | 431 | `MetricsService` | `collect_metrics()`, `increment_counter()`, `set_gauge()`, `time_function()` |
-| `pose_service.py` | 856 | `PoseService` | `process_csi_data()`, `_estimate_poses()`, `estimate_poses()`, `get_current_pose_data()` |
-| `stream_service.py` | 397 | `StreamService` | `broadcast_pose_data()`, `broadcast_csi_data()`, `_streaming_loop()` |
-| `hardware_service.py` | 482 | `HardwareService` | `_data_collection_loop()`, `_collect_data_from_routers()`, `get_recent_data()` |
-| `__init__.py` | 19 | - | 统一导出服务类 |
+```
+v1/src/services/
+├── __init__.py              # 服务导出
+├── orchestrator.py          # 服务编排器 (395 行)
+├── hardware_service.py      # 硬件服务 (482 行)
+├── pose_service.py          # 姿态估计服务 (856 行)
+├── stream_service.py        # 流服务 (397 行)
+├── health_check.py          # 健康检查服务 (465 行)
+└── metrics.py               # 指标服务 (431 行)
+```
 
-### 4.2 依赖文件
+### 4.2 依赖的核心模块
 
-| 文件 | 作用 |
-|------|------|
-| `v1/src/config/settings.py` | Settings 配置类定义，包含所有服务配置项 |
-| `v1/src/config/domains.py` | DomainConfig 领域配置，管理 Zone/Router/Model 配置 |
-| `v1/src/api/dependencies.py` | 服务单例工厂函数 (`get_*_service`) |
-| `v1/src/core/router_interface.py` | RouterInterface 硬件接口抽象 |
-| `v1/src/core/csi_processor.py` | CSIProcessor CSI 数据处理核心 |
-| `v1/src/core/phase_sanitizer.py` | PhaseSanitizer 相位数据清洗 |
-| `v1/src/api/websocket/connection_manager.py` | ConnectionManager WebSocket 连接管理 |
-| `v1/src/api/websocket/pose_stream.py` | PoseStreamHandler 姿态流处理器 |
+```
+v1/src/core/
+├── router_interface.py      # 路由器接口 (294 行)
+│   └── RouterInterface      # SSH 连接、CSI 采集
+├── csi_processor.py         # CSI 处理器 (467 行)
+│   ├── CSIProcessor         # 主处理器
+│   ├── CSIFeatures          # 特征数据结构
+│   └── HumanDetectionResult # 检测结果结构
+└── phase_sanitizer.py       # 相位处理器 (347 行)
+    └── PhaseSanitizer       # 相位解卷/去噪/平滑
 
-### 4.3 调用方文件
+v1/src/models/
+├── densepose_head.py        # DensePose 模型 (279 行)
+│   └── DensePoseHead        # 人体部位分割 + UV 坐标回归
+└── modality_translation.py  # 模态转换网络 (301 行)
+    └── ModalityTranslationNetwork  # CSI → 视觉特征
 
-| 文件 | 调用服务 | 调用方式 |
-|------|----------|----------|
-| `v1/src/app.py` | ServiceOrchestrator | 构造函数注入，存储于 app.state |
-| `v1/src/api/routers/pose.py` | PoseService, HardwareService | FastAPI Depends 依赖注入 |
-| `v1/src/api/routers/stream.py` | StreamService, PoseService | FastAPI Depends 依赖注入 |
-| `v1/src/api/routers/health.py` | HealthCheckService | FastAPI Depends 依赖注入 |
-| `v1/src/api/websocket/pose_stream.py` | PoseService, StreamService | 构造函数注入 |
+v1/src/api/websocket/
+├── connection_manager.py    # WebSocket 连接管理 (461 行)
+│   ├── WebSocketConnection  # 单个连接封装
+│   └── ConnectionManager    # 全局连接管理
+└── pose_stream.py           # 姿态流处理器 (384 行)
+    └── PoseStreamHandler    # 流式姿态数据推送
 
-### 4.4 测试文件
+v1/src/config/
+├── settings.py              # 应用配置 (437 行)
+│   └── Settings             # Pydantic 配置类
+└── domains.py               # 领域配置 (481 行)
+    ├── ZoneConfig           # 检测区域配置
+    ├── RouterConfig         # 路由器配置
+    └── DomainConfig         # 全局领域配置
 
-| 文件 | 测试范围 |
-|------|----------|
-| `v1/tests/integration/test_full_system_integration.py` | 完整系统启动/关闭流程 |
-| `v1/tests/integration/test_pose_pipeline.py` | 姿态估计管道测试 |
-| `v1/tests/integration/test_streaming_pipeline.py` | 流服务管道测试 |
-| `v1/tests/integration/test_hardware_integration.py` | 硬件服务集成测试 |
-| `v1/tests/unit/test_csi_processor.py` | CSI 处理单元测试 |
-| `v1/tests/unit/test_phase_sanitizer.py` | 相位清洗单元测试 |
-| `v1/tests/unit/test_router_interface.py` | 路由器接口单元测试 |
+v1/src/api/
+└── dependencies.py          # 依赖注入 (467 行)
+    ├── get_pose_service()   # 获取 PoseService 单例
+    ├── get_stream_service() # 获取 StreamService 单例
+    └── get_hardware_service() # 获取 HardwareService 单例
+```
+
+### 4.3 关键调用链
+
+#### 4.3.1 API 请求处理链
+
+```
+API Endpoint (v1/src/api/)
+    ↓
+dependencies.get_pose_service() [LRU 缓存单例]
+    ↓
+PoseService.estimate_poses()
+    ↓
+process_csi_data() → _process_csi() → _estimate_poses()
+    ↓
+返回 API Response
+```
+
+#### 4.3.2 实时流推送链
+
+```
+orchestrator._start_background_tasks()
+    ↓
+pose_stream_handler.start_streaming()
+    ↓
+PoseStreamHandler._stream_loop()
+    ↓
+pose_service.get_current_pose_data()
+    ↓
+connection_manager.broadcast() → WebSocket clients
+```
+
+#### 4.3.3 硬件数据采集链
+
+```
+hardware_service.start()
+    ↓
+_data_collection_loop() [后台任务]
+    ↓
+_collect_data_from_routers()
+    ↓
+router_interface.get_csi_data() [每个路由器]
+    ↓
+_process_collected_data() → recent_samples 缓冲区
+```
 
 ---
 
@@ -387,67 +421,80 @@ domain_config.get_zones_for_router(router_id)  # 路由器关联的区域
 
 ### 5.1 外部依赖包
 
-| 包名 | 用途 | 使用服务 |
+| 包名 | 用途 | 最小版本 |
 |------|------|----------|
-| `numpy` | CSI 数据数组操作 | HardwareService, PoseService |
-| `torch` | 神经网络推理 | PoseService |
-| `scipy` | 信号处理 (滤波、FFT) | CSIProcessor (core), PhaseSanitizer (core) |
-| `psutil` | 系统指标采集 | MetricsService |
-| `fastapi` | WebSocket 类、HTTP 异常 | StreamService, 所有服务 |
-| `pydantic` | 配置验证、数据模型 | 所有服务 |
-| `redis.asyncio` | Redis 健康检查 | HealthCheckService |
+| `fastapi` | WebSocket、HTTP 服务 | 0.100+ |
+| `pydantic` / `pydantic-settings` | 配置验证、数据模型 | 2.0+ |
+| `numpy` | 数值计算、CSI 数据处理 | 1.24+ |
+| `torch` | PyTorch 模型推理 | 2.0+ |
+| `scipy` | 信号处理、FFT、滤波器 | 1.10+ |
+| `psutil` | 系统指标采集 | 5.9+ |
+| `redis.asyncio` | Redis 连接（健康检查） | - |
+| `asyncio` | 异步编程（标准库） | - |
 
 ### 5.2 内部模块依赖图
 
 ```
-services/
-├── orchestrator
-│   ├── depends: health_check, metrics, hardware_service, pose_service, stream_service
-│   ├── depends: src.api.dependencies (get_*_service)
-│   └── depends: src.api.websocket.connection_manager
-│   └── depends: src.api.websocket.pose_stream.PoseStreamHandler
-├── health_check
-│   ├── depends: src.config.settings
-│   └── depends: src.api.dependencies (get_hardware_service, get_pose_service, get_stream_service)
-│   └── depends: src.database.connection (lazy import)
-├── metrics
-│   ├── depends: src.config.settings
-│   └── depends: psutil
-│   └── depends: src.api.websocket.connection_manager (lazy import)
-├── pose_service
-│   ├── depends: src.config.settings, src.config.domains
-│   ├── depends: src.core.csi_processor.CSIProcessor
-│   ├── depends: src.core.phase_sanitizer.PhaseSanitizer
-│   ├── depends: src.models.densepose_head.DensePoseHead
-│   ├── depends: src.models.modality_translation.ModalityTranslationNetwork
-│   └── depends: src.testing.mock_pose_generator (mock 模式)
-├── stream_service
-│   ├── depends: src.config.settings, src.config.domains
-│   └── depends: fastapi.WebSocket
-│   └── depends: numpy (CSI 数据转换)
-└── hardware_service
-    ├── depends: src.config.settings, src.config.domains
-    ├── depends: src.core.router_interface.RouterInterface
-    └── depends: numpy (CSI 数据处理)
+                    ┌─────────────────┐
+                    │  orchestrator   │
+                    └────────┬────────┘
+                             │
+        ┌────────────────────┼────────────────────┐
+        │                    │                    │
+        ▼                    ▼                    ▼
+┌───────────────┐   ┌───────────────┐   ┌───────────────┐
+│ hardware_svc  │   │  pose_svc     │   │  stream_svc   │
+└───────┬───────┘   └───────┬───────┘   └───────┬───────┘
+        │                   │                   │
+        ▼                   ▼                   ▼
+┌───────────────┐   ┌───────────────┐   ┌───────────────┐
+│router_interface│  │csi_processor  │   │connection_mgr │
+└───────────────┘   ├───────────────┤   └───────────────┘
+                    │phase_sanitizer│
+                    ├───────────────┤
+                    │densepose_head │
+                    │modality_trans │
+                    └───────────────┘
 ```
 
-### 5.3 配置依赖
+### 5.3 数据流交互
 
-```yaml
-# 关键配置项及其影响
-mock_hardware:              # HardwareService 行为 (true=模拟数据)
-mock_pose_data:             # PoseService 行为 (true=模拟姿态)
-csi_buffer_size:            # HardwareService 缓冲区大小
-hardware_polling_interval:  # HardwareService 采集频率
-pose_confidence_threshold:  # PoseService 过滤阈值
-pose_max_persons:           # PoseService 最大检测人数
-stream_fps:                 # StreamService/PoseStreamHandler 推送频率
-stream_buffer_size:         # StreamService 缓冲区大小
-websocket_ping_interval:    # StreamService 心跳间隔
-health_check_interval:      # Orchestrator 健康检查频率
-metrics_enabled:            # Orchestrator 是否启动指标收集
-enable_real_time_processing: # Orchestrator 是否启动实时流
 ```
+┌──────────────┐    CSI Data    ┌──────────────┐
+│   Hardware   │ ─────────────→ │     Pose     │
+│   Service    │                │   Service    │
+└──────────────┘                └──────┬───────┘
+       │                               │
+       │                               │ Pose Data
+       │                               ▼
+       │                        ┌──────────────┐
+       │                        │    Stream    │
+       │                        │   Service    │
+       │                        └──────┬───────┘
+       │                               │
+       │                               │ WebSocket
+       │                               ▼
+       │                        ┌──────────────┐
+       └──────────────────────→ │   Clients    │
+            Status/Metrics       └──────────────┘
+```
+
+### 5.4 配置依赖
+
+所有服务都依赖 `Settings` 和 `DomainConfig`：
+
+```python
+# 统一配置注入模式
+class SomeService:
+    def __init__(self, settings: Settings, domain_config: DomainConfig):
+        self.settings = settings
+        self.domain_config = domain_config
+```
+
+配置来源：
+- **环境变量**：`SECRET_KEY`, `DATABASE_URL`, `REDIS_URL` 等
+- **.env 文件**：通过 `SettingsConfigDict(env_file=".env")` 加载
+- **领域配置**：`DomainConfig` 包含 Zone、Router、Model 配置
 
 ---
 
@@ -455,175 +502,146 @@ enable_real_time_processing: # Orchestrator 是否启动实时流
 
 ### 6.1 已知风险
 
-#### 6.1.1 循环依赖风险
+#### 6.1.1 生产环境未实现功能
 
-**风险描述**: HealthCheckService 通过 `src.api.dependencies` 获取其他服务实例，如果依赖注入机制本身出现问题，可能导致循环导入。
+| 风险点 | 位置 | 影响 | 缓解措施 |
+|--------|------|------|----------|
+| 真实 CSI 采集未实现 | `router_interface.py:161` | 生产环境无法获取真实数据 | 必须启用 `mock_hardware=True` |
+| SSH 连接未实现 | `router_interface.py:81` | 无法连接真实路由器 | 当前仅模拟连接延迟 |
+| JWT 认证未配置 | `dependencies.py:83` | 无法验证用户身份 | 开发环境禁用认证 |
+| 历史数据持久化 | `pose_service.py:644` | 无法存储/查询历史数据 | Mock 模式返回模拟数据 |
 
-**代码位置**: `v1/src/services/health_check.py:247-249`
-```python
-from src.api.dependencies import get_hardware_service
-hardware_service = get_hardware_service()
-```
+#### 6.1.2 性能与资源风险
 
-**缓解措施**: 使用延迟导入 (lazy import) 避免模块加载时循环依赖。
+| 风险点 | 位置 | 说明 |
+|--------|------|------|
+| 内存泄漏风险 | `metrics.py:33` | `deque(maxlen=1000)` 限制，但 Histogram 无上限 |
+| 缓冲区溢出 | `hardware_service.py:52` | `max_recent_samples=1000` 固定大小 |
+| 连接数无限制 | `stream_service.py:31` | `Set[WebSocket]` 无最大连接数限制 |
+| 模型内存占用 | `pose_service.py:111` | PyTorch 模型常驻内存，无动态卸载 |
 
-#### 6.1.2 内存泄漏风险
+#### 6.1.3 并发与线程安全
 
-**风险描述**: MetricsService 使用 `deque(maxlen=1000)` 存储指标点，但如果指标名称动态生成且数量巨大，可能导致内存无限增长。
-
-**代码位置**: `v1/src/services/metrics.py:80-83`
-```python
-self._metrics: Dict[str, MetricSeries] = {}
-self._counters: Dict[str, float] = defaultdict(float)
-self._gauges: Dict[str, float] = {}
-self._histograms: Dict[str, List[float]] = defaultdict(list)
-```
-
-**缓解措施**: 限制动态指标名称生成，定期清理不活跃的指标系列。
-
-#### 6.1.3 WebSocket 连接数无上限风险
-
-**风险描述**: StreamService 未对同时连接的 WebSocket 客户端数量设置硬性上限，可能导致资源耗尽。
-
-**代码位置**: `v1/src/services/stream_service.py:31-32`
-```python
-self.connections: Set[WebSocket] = set()
-self.connection_metadata: Dict[WebSocket, Dict[str, Any]] = {}
-```
-
-**缓解措施**: 添加 `max_connections` 配置项，在 `add_connection` 时进行限制。
-
-#### 6.1.4 硬件采集异常未隔离风险
-
-**风险描述**: HardwareService 的数据采集循环中，单个路由器异常可能影响整体采集流程。
-
-**代码位置**: `v1/src/services/hardware_service.py:198-219`
-```python
-async def _collect_data_from_routers(self):
-    for router_id, interface in self.router_interfaces.items():
-        try:
-            csi_data = await interface.get_csi_data()
-            # ...
-        except Exception as e:
-            self.logger.error(f"Error collecting data from router {router_id}: {e}")
-            # 异常被捕获但继续执行，可能导致频繁错误日志
-```
-
-**缓解措施**: 添加指数退避重试机制，对连续失败的路由器临时跳过。
+| 风险点 | 位置 | 说明 |
+|--------|------|------|
+| 统计非原子更新 | `hardware_service.py:209` | `stats["successful_samples"] += 1` 非原子操作 |
+| 缓冲区并发访问 | `hardware_service.py:240` | `recent_samples.append()` 无锁保护 |
+| 连接集合修改 | `stream_service.py:92` | `connections.add()` 在并发场景可能异常 |
 
 ### 6.2 边界条件
 
-| 边界条件 | 当前行为 | 潜在问题 |
-|----------|----------|----------|
-| CSI 数据为空 | 返回空列表 | 调用方需处理空结果 |
-| WebSocket 客户端突然断开 | 异常被捕获，连接移除 | 短暂时间内可能尝试向已关闭连接发送数据 |
-| 模型推理超时 | 未设置超时机制 | 可能导致请求堆积 |
-| 健康检查全部失败 | 返回 UNHEALTHY 状态 | 无自动恢复机制 |
-| 缓冲区满 (deque maxlen) | 自动丢弃最旧数据 | 历史数据丢失 |
-| 路由器全部离线 | HardwareService 状态 unhealthy | PoseService 无法获取实时数据 |
+#### 6.2.1 配置边界
+
+```python
+# settings.py 中的验证器
+pose_confidence_threshold: 0.0 ~ 1.0
+stream_fps: 1 ~ 60
+port: 1 ~ 65535
+workers: >= 1
+```
+
+#### 6.2.2 数据处理边界
+
+```python
+# phase_sanitizer.py
+min_filter_length = 18  # Butterworth 滤波器最小长度
+
+# csi_processor.py
+doppler_window = min(config.get('doppler_window', 64), max_history_size)
+```
+
+#### 6.2.3 网络边界
+
+```python
+# connection_manager.py
+stale_threshold = timedelta(minutes=5)  # 连接超时判定
+
+# stream_service.py
+websocket_ping_interval = 60s  # 心跳间隔
+websocket_timeout = 300s       # 连接超时
+```
 
 ### 6.3 改进建议
 
-#### 6.3.1 架构层面
+#### 6.3.1 高优先级
 
-1. **引入服务注册与发现机制**
-   - 当前 Orchestrator 手动管理服务实例，建议引入依赖注入容器（如 `dependency-injector` 库）
-   - 支持服务动态注册/注销，便于扩展
+1. **实现真实 CSI 采集**
+   - 完成 `RouterInterface._collect_real_csi_data()` 方法
+   - 支持 Atheros CSI Tool、Nexmon CSI 等固件
+   - 添加 SSH 命令执行和结果解析
 
-2. **添加熔断器模式**
-   - 对 HardwareService 的路由器调用添加熔断器，防止故障扩散
-   - 对 PoseService 的模型推理添加熔断器，避免推理服务拖垮整体
+2. **添加并发控制**
+   ```python
+   # 建议：使用 asyncio.Lock 保护共享状态
+   self._stats_lock = asyncio.Lock()
+   self._buffer_lock = asyncio.Lock()
+   ```
 
-3. **引入消息队列解耦**
-   - CSI 数据流: HardwareService → MessageQueue → PoseService
-   - 姿态数据流: PoseService → MessageQueue → StreamService
-   - 提高系统吞吐量和容错能力
+3. **实现 JWT 认证**
+   - 配置 `JWT_SECRET_KEY` 和 `JWT_ALGORITHM`
+   - 实现 `get_current_user()` 中的 token 验证逻辑
 
-#### 6.3.2 性能层面
+#### 6.3.2 中优先级
 
-1. **CSI 数据批量处理**
-   - 当前 HardwareService 逐条采集 CSI 数据，建议支持批量采集和批量处理
-   - 减少 Python GIL 切换开销
+4. **添加连接数限制**
+   ```python
+   # stream_service.py
+   max_connections: int = Field(default=100)
+   ```
 
-2. **模型推理优化**
-   - PoseService 当前未使用 GPU 批处理，建议添加推理队列和批处理机制
-   - 使用 `torch.jit.script` 或 ONNX 加速推理
+5. **实现历史数据持久化**
+   - 集成 TimescaleDB 或 InfluxDB 存储时序数据
+   - 实现 `pose_service.get_historical_data()` 真实查询
 
-3. **WebSocket 连接池优化**
-   - 当前使用 Python Set 存储连接，高并发场景下建议优化为分区存储
-   - 添加连接分片机制，支持水平扩展
+6. **添加资源监控告警**
+   - 内存使用超过阈值告警
+   - 连接数超过阈值告警
+   - 错误率超过阈值告警
 
-#### 6.3.3 可观测性层面
+#### 6.3.3 低优先级
 
-1. **添加分布式追踪**
-   - 引入 OpenTelemetry，追踪 CSI 数据从采集到推送的全链路
-   - 便于定位性能瓶颈
+7. **优化模型加载**
+   - 支持模型动态加载/卸载
+   - 支持多模型版本管理
 
-2. **完善指标维度**
-   - 当前 MetricsService 仅支持基础标签，建议支持多维度标签（zone_id, router_id 等）
-   - 导出 Prometheus 格式指标
+8. **添加分布式支持**
+   - 服务状态共享（Redis）
+   - 多实例负载均衡
 
-3. **健康检查增强**
-   - 添加依赖健康传播机制（如 Redis 故障导致 Cache 服务降级）
-   - 支持健康检查缓存，避免频繁检查造成负载
-
-#### 6.3.4 代码层面
-
-1. **统一异常处理**
-   - 当前各服务异常处理方式不一致，建议定义服务层异常基类
-   - 添加异常转换层，将内部异常转换为 API 友好错误
-
-2. **配置热更新**
-   - 当前配置仅在启动时加载，建议支持运行时配置刷新
-   - 使用 `watchdog` 监听配置文件变化
-
-3. **类型注解完善**
-   - 部分方法缺少返回类型注解（如 `PoseService._generate_mock_poses`）
-   - 添加 `mypy` 静态类型检查到 CI 流程
+9. **完善测试覆盖**
+   - 当前测试文件：`v1/tests/` 目录下 33 个测试文件
+   - 建议添加服务集成测试、性能测试
 
 ---
 
 ## 7. 附录
 
-### 7.1 关键配置示例
+### 7.1 代码统计
 
-```python
-# 生产环境推荐配置
-Settings(
-    mock_hardware=False,
-    mock_pose_data=False,
-    csi_buffer_size=5000,
-    hardware_polling_interval=0.05,  # 20Hz
-    pose_confidence_threshold=0.7,
-    pose_max_persons=5,
-    stream_fps=30,
-    stream_buffer_size=200,
-    health_check_interval=30,
-    metrics_enabled=True,
-    enable_real_time_processing=True,
-)
-```
+| 文件 | 行数 | 类 | 方法 |
+|------|------|-----|------|
+| orchestrator.py | 395 | 1 | 20 |
+| hardware_service.py | 482 | 1 | 22 |
+| pose_service.py | 856 | 1 | 35 |
+| stream_service.py | 397 | 1 | 21 |
+| health_check.py | 465 | 4 | 18 |
+| metrics.py | 431 | 3 | 25 |
+| **总计** | **3026** | **11** | **141** |
 
-### 7.2 服务启动顺序
+### 7.2 测试覆盖
 
-```
-1. HealthCheckService (核心)
-2. MetricsService (核心)
-3. HardwareService (应用 - 依赖配置)
-4. PoseService (应用 - 依赖 HardwareService)
-5. StreamService (应用)
-6. PoseStreamHandler (WebSocket - 依赖 PoseService + StreamService)
-7. ConnectionManager (全局)
-```
+测试文件位置：`v1/tests/`
 
-### 7.3 文件变更历史追踪
+- 单元测试：`test_csi_processor.py`, `test_phase_sanitizer.py`, `test_router_interface.py`
+- 集成测试：`test_pose_pipeline.py`, `test_streaming_pipeline.py`, `test_websocket_streaming.py`
+- 性能测试：`test_inference_speed.py`, `test_api_throughput.py`
 
-| 文件 | 最后修改 | 修改内容 |
-|------|----------|----------|
-| `pose_service.py` | 近期 | 添加 Mock 数据隔离，禁止生产环境随机数据 |
-| `hardware_service.py` | 近期 | 添加 Mock 模式支持 |
-| `orchestrator.py` | 近期 | 添加 PoseStreamHandler 初始化 |
+### 7.3 相关文档
+
+- `CLAUDE.md` - 项目架构文档
+- `example.env` - 环境变量示例
+- `v1/src/config/settings.py` - 配置详细说明
 
 ---
 
-*报告结束*
+*文档结束*
