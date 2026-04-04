@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:36:38 +0800
+Generated at: 2026-04-05 07:36:43 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -936,24 +936,24 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/components/DashboardTab.js
 - [x] [FILE] ui/components/HardwareTab.js
 - [x] [FILE] ui/components/LiveDemoTab.js
-- [ ] [FILE] ui/components/ModelPanel.js
+- [x] [FILE] ui/components/ModelPanel.js
 - [x] [FILE] ui/components/PoseDetectionCanvas.js
 - [x] [FILE] ui/components/SensingTab.js
 - [ ] [FILE] ui/components/SettingsPanel.js
 - [ ] [FILE] ui/components/TabManager.js
 - [x] [FILE] ui/components/TrainingPanel.js
-- [ ] [FILE] ui/components/body-model.js
+- [x] [FILE] ui/components/body-model.js
 - [ ] [FILE] ui/components/dashboard-hud.js
 - [ ] [FILE] ui/components/environment.js
 - [ ] [FILE] ui/components/gaussian-splats.js
 - [ ] [FILE] ui/components/scene.js
 - [x] [FILE] ui/components/signal-viz.js
-- [ ] [FILE] ui/config/api.config.js
+- [x] [FILE] ui/config/api.config.js
 - [ ] [FILE] ui/mobile/.eslintrc.js
 - [x] [FILE] ui/mobile/App.tsx
 - [ ] [FILE] ui/mobile/app.config.ts
 - [x] [FILE] ui/mobile/app.json
-- [ ] [FILE] ui/mobile/babel.config.js
+- [x] [FILE] ui/mobile/babel.config.js
 - [ ] [FILE] ui/mobile/e2e/.maestro/config.yaml
 - [ ] [FILE] ui/mobile/e2e/live_screen.yaml
 - [ ] [FILE] ui/mobile/e2e/mat_screen.yaml
