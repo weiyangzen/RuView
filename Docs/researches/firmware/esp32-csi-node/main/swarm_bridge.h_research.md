@@ -3,110 +3,103 @@
 ## 1. 场景与职责
 
 ### 1.1 功能定位
-`swarm_bridge.h` 是 **ADR-066** Swarm Bridge 模块的公共接口头文件。它定义了 ESP32 CSI 节点与 Cognitum Seed 协调器通信所需的数据结构和 API 函数。
+`swarm_bridge.h` 是 ADR-066 架构的公共接口头文件，定义了 ESP32 与 Cognitum Seed 协调器通信的 API。它是集群感知能力的入口点，使单个 CSI 节点能够融入更大的分布式系统。
 
 ### 1.2 架构角色
-在整体架构中，Swarm Bridge 是连接边缘节点和云端协调器的关键组件：
-
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                      Cognitum Seed                          │
-│                    (云端协调器)                              │
-└──────────────────────────┬──────────────────────────────────┘
-                           │ HTTP/JSON
-┌──────────────────────────▼──────────────────────────────────┐
-│                    Swarm Bridge                             │
-│              (swarm_bridge.c/h)                             │
-│  ┌─────────────────────────────────────────────────────┐   │
-│  │  - 节点注册                                          │   │
-│  │  - 心跳维护                                          │   │
-│  │  - 幸福度向量摄取                                     │   │
-│  └─────────────────────────────────────────────────────┘   │
-└──────────────────────────┬──────────────────────────────────┘
-                           │ 函数调用
-┌──────────────────────────▼──────────────────────────────────┐
-│                   Edge Processing                           │
-│              (edge_processing.c)                            │
-└─────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────┐
+│                    Cognitum Seed 集群                       │
+│                    (协调与聚合层)                           │
+└─────────────────────────┬──────────────────────────────────┘
+                          │ HTTP /api/v1/store/ingest
+┌─────────────────────────▼──────────────────────────────────┐
+│              swarm_bridge.h / swarm_bridge.c                │
+│              ┌────────────────────────────────┐             │
+│              │  - 节点注册                     │             │
+│              │  - 心跳维护                     │             │
+│              │  - 幸福感向量上报               │             │
+│              └────────────────────────────────┘             │
+│                          ▲                                 │
+│              ┌───────────┴───────────┐                     │
+│              ▼                       ▼                     │
+│    edge_processing.c         [其他数据源]                   │
+│    (生命体征/幸福感)                                         │
+└────────────────────────────────────────────────────────────┘
 ```
 
-### 1.3 设计目标
-- **松耦合**: 通过明确的接口与边缘处理模块交互
-- **可配置**: 支持运行时配置（NVS）和编译时默认值
-- **可观测**: 提供统计接口用于监控和调试
+### 1.3 核心职责
+1. **配置定义**: `swarm_config_t` 结构体定义所有可配置参数
+2. **生命周期管理**: 初始化、数据更新、统计查询接口
+3. **数据契约**: 定义 8 维幸福感向量的数据格式
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 核心数据结构
+### 2.1 API 概览
+| 函数 | 用途 | 调用时机 |
+|------|------|---------|
+| `swarm_bridge_init()` | 初始化并启动后台任务 | 系统启动时 |
+| `swarm_bridge_update_vitals()` | 更新生命体征数据 | 每帧处理完成 |
+| `swarm_bridge_update_happiness()` | 更新幸福感向量 | 幸福感计算完成 |
+| `swarm_bridge_get_stats()` | 获取统计信息 | 状态查询/调试 |
 
-#### 2.1.1 幸福度向量维度
-```c
-#define SWARM_VECTOR_DIM  8
-```
-定义了上报给 Seed 的向量维度数。8 维向量通常包含：
-- [0] 存在检测分数
-- [1] 运动能量
-- [2] 呼吸率（归一化）
-- [3] 心率（归一化）
-- [4] 相位方差均值
-- [5] 人员数量（归一化）
-- [6] 跌倒风险
-- [7] RSSI（归一化）
-
-#### 2.1.2 桥接配置结构
+### 2.2 配置结构体
 ```c
 typedef struct {
-    char     seed_url[64];     // Seed 基础 URL
-    char     seed_token[64];   // Bearer Token (WiFi 配对获得)
-    char     zone_name[16];    // 区域名称 (如 "bedroom")
-    uint16_t heartbeat_sec;    // 心跳间隔 (默认 30 秒)
-    uint16_t ingest_sec;       // 摄取间隔 (默认 5 秒)
-    uint8_t  enabled;          // 启用标志
+    char     seed_url[64];      // Seed 服务地址
+    char     seed_token[64];    // 认证令牌
+    char     zone_name[16];     // 区域标识
+    uint16_t heartbeat_sec;     // 心跳间隔
+    uint16_t ingest_sec;        // 数据上报间隔
+    uint8_t  enabled;           // 功能开关
 } swarm_config_t;
 ```
 
-### 2.2 API 功能矩阵
-
-| 函数 | 用途 | 调用者 |
-|------|------|--------|
-| `swarm_bridge_init()` | 初始化桥接，启动后台任务 | `main.c` |
-| `swarm_bridge_update_vitals()` | 推送生命体征数据 | `edge_processing.c` |
-| `swarm_bridge_update_happiness()` | 推送幸福度向量 | `edge_processing.c` |
-| `swarm_bridge_get_stats()` | 获取统计信息 | 调试/监控代码 |
+### 2.3 向量维度
+```c
+#define SWARM_VECTOR_DIM  8
+```
+- 8 维浮点向量用于上报幸福感/状态数据
+- 与 Seed 的 `vectors` 数组格式对应
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 配置结构体设计分析
+### 3.1 接口设计分析
 
+#### 初始化接口
 ```c
-typedef struct {
-    char     seed_url[64];     // 足够容纳 "http://xxx.xxx.xxx.xxx:xxxxx"
-    char     seed_token[64];   // JWT Bearer Token 典型长度
-    char     zone_name[16];    // 简短区域标识
-    uint16_t heartbeat_sec;    // 最大 65535 秒 (~18 小时)
-    uint16_t ingest_sec;       // 最大 65535 秒
-    uint8_t  enabled;          // 布尔标志
-} swarm_config_t;
+esp_err_t swarm_bridge_init(const swarm_config_t *cfg, uint8_t node_id);
 ```
+- **参数验证**: 检查 `cfg` 和 `seed_url` 有效性
+- **默认值**: 0 值的间隔会被替换为默认值
+- **副作用**: 创建 FreeRTOS 任务和互斥锁
 
-**设计考量**:
-- **seed_url[64]**: 支持 IPv4 + 端口 + 协议前缀的完整 URL
-- **seed_token[64]**: JWT Token 通常 100+ 字符，可能不够（潜在风险）
-- **zone_name[16]**: 限制为简短标识，如 "lobby", "bedroom"
-
-### 3.2 向量维度设计
+#### 数据更新接口
 ```c
-#define SWARM_VECTOR_DIM  8
+void swarm_bridge_update_vitals(const edge_vitals_pkt_t *vitals);
+void swarm_bridge_update_happiness(const float *vector, uint8_t dim);
 ```
+- **线程安全**: 内部使用互斥锁保护
+- **非阻塞**: 快速复制数据后返回
+- **容错**: NULL 指针检查
 
-选择 8 的原因：
-- 与 Seed 摄取 API 的 `vectors` 格式匹配
-- 8 是 2 的幂次，利于 SIMD 优化（如 Seed 端使用）
-- 足够表达关键指标，又不至于过于臃肿
+#### 统计接口
+```c
+void swarm_bridge_get_stats(uint32_t *regs, uint32_t *heartbeats,
+                            uint32_t *ingests, uint32_t *errors);
+```
+- **可选输出**: 所有参数可为 NULL
+- **原子读取**: 32 位计数器天然原子（ESP32）
+
+### 3.2 类型依赖
+```c
+#include <stdint.h>
+#include "esp_err.h"           // ESP-IDF 错误码
+#include "edge_processing.h"   // edge_vitals_pkt_t
+```
 
 ---
 
@@ -115,184 +108,154 @@ typedef struct {
 ### 4.1 包含关系
 ```
 swarm_bridge.h
-├── <stdint.h>           // 标准整数类型
-├── "esp_err.h"          // ESP-IDF 错误码
-└── "edge_processing.h"  // edge_vitals_pkt_t 依赖
+├── <stdint.h>
+├── "esp_err.h"
+├── "edge_processing.h"     // 依赖 edge_vitals_pkt_t
+│   └── [定义生命体征数据结构]
+└── [被以下文件包含]
+    ├── swarm_bridge.c      // 实现
+    ├── main.c              // 初始化调用
+    └── edge_processing.c   // 数据更新调用
 ```
 
-### 4.2 被包含关系
+### 4.2 数据流向
 ```
-main.c ───────────────┐
-edge_processing.c ────┼──► #include "swarm_bridge.h"
+edge_processing.c
+├── edge_vitals_pkt_t 生成
+├── swarm_bridge_update_vitals() ─────┐
+│                                     ▼
+│                           swarm_bridge.c (任务)
+│                                     │
+│                           HTTP POST to Seed
+│                                     │
+└─────────────────────────────────────┘
+
+edge_processing.c
+├── happiness vector 计算
+├── swarm_bridge_update_happiness() ──┐
+│                                     ▼
+│                           swarm_bridge.c (任务)
+│                                     │
+│                           HTTP POST to Seed
+│                                     │
+└─────────────────────────────────────┘
 ```
-
-### 4.3 与 edge_processing.h 的耦合
-```c
-#include "edge_processing.h"
-```
-
-这个包含引入了 `edge_vitals_pkt_t` 的依赖，使得 Swarm Bridge 可以直接使用边缘处理模块的生命体征数据结构，避免了数据复制和转换。
-
-**耦合分析**:
-- **优点**: 类型安全，无转换开销
-- **缺点**: 增加了模块间耦合，edge_processing.h 变更会影响本模块
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 直接依赖
-| 依赖项 | 类型 | 用途 |
-|--------|------|------|
-| `<stdint.h>` | 标准 C | 固定宽度整数 |
-| `esp_err.h` | ESP-IDF | 错误码定义 (ESP_OK, ESP_ERR_*) |
-| `edge_processing.h` | 项目内部 | `edge_vitals_pkt_t` 结构体 |
+### 5.1 模块依赖
+| 模块 | 依赖内容 | 用途 |
+|------|---------|------|
+| `edge_processing.h` | `edge_vitals_pkt_t` | 生命体征数据结构 |
+| `esp_err.h` | `esp_err_t` | 错误码类型 |
 
-### 5.2 间接依赖（通过 edge_processing.h）
-- `esp_err.h`（已直接包含）
-- 各种常量定义（如 `EDGE_MAX_PERSONS`）
+### 5.2 外部系统交互
+| 系统 | 协议 | 用途 |
+|------|------|------|
+| Cognitum Seed | HTTP POST | 注册、心跳、数据上报 |
+| FreeRTOS | 内部 API | 任务、互斥锁 |
 
 ### 5.3 配置来源
-```
-Kconfig (sdkconfig)
-└── 默认值定义
-
-NVS (运行时)
-├── seed_url         → swarm_config_t.seed_url
-├── seed_token       → swarm_config_t.seed_token
-├── zone_name        → swarm_config_t.zone_name
-├── swarm_heartbeat_sec → swarm_config_t.heartbeat_sec
-└── swarm_ingest_sec → swarm_config_t.ingest_sec
+```c
+// 从 nvs_config.h 加载
+nvs_config_t.seed_url[64]
+nvs_config_t.seed_token[64]
+nvs_config_t.zone_name[16]
+nvs_config_t.swarm_heartbeat_sec
+nvs_config_t.swarm_ingest_sec
 ```
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 设计风险
+### 6.1 接口设计风险
 
-#### 风险 1: Token 长度限制
-- **问题**: `seed_token[64]` 可能不足以容纳标准 JWT Token
-- **示例**: 一个典型的 JWT: `eyJhbGciOiJIUzI1NiIs...` 通常 150+ 字符
-- **影响**: 长 Token 被截断，认证失败
-- **建议**: 扩展到 256 字节或动态分配
+#### 风险 1: 硬编码向量维度
+```c
+#define SWARM_VECTOR_DIM  8
+```
+- **问题**: 维度固定，无法适应不同场景
+- **影响**: 需要修改头文件才能扩展
+- **建议**: 考虑运行时配置或版本协商
 
-#### 风险 2: URL 长度限制
-- **问题**: `seed_url[64]` 不支持长域名或复杂路径
-- **示例**: `https://seed.cognitum.example.com:8443/api` 可能超过 64 字符
-- **建议**: 扩展到 128 字节
+#### 风险 2: 缺乏错误回调
+- **问题**: 调用者无法感知 Seed 连接状态
+- **影响**: 无法根据连接状态调整行为
+- **建议**: 添加状态回调或事件通知
 
-#### 风险 3: 硬编码向量维度
-- **问题**: `SWARM_VECTOR_DIM` 是编译时常量
-- **影响**: 无法运行时调整维度，不同 Seed 版本可能不兼容
-- **建议**: 考虑在配置中添加维度协商机制
+#### 风险 3: 配置结构体大小
+```c
+// 64 + 64 + 16 + 2 + 2 + 1 = 149 字节
+// 实际对齐后约 152 字节
+```
+- **问题**: 栈上传递较大结构体
+- **建议**: 使用指针传递，或添加 `const` 修饰
 
 ### 6.2 边界条件
 
-| 边界条件 | 当前处理 | 建议 |
-|---------|---------|------|
-| seed_url[0] = '\0' | 初始化失败，桥接禁用 | 明确错误码 |
-| heartbeat_sec = 0 | 应用默认值 30 | 文档化 |
-| ingest_sec = 0 | 应用默认值 5 | 文档化 |
-| vector dim > 8 | 截断 | 添加溢出警告 |
-| zone_name 无终止符 | 未定义行为 | 强制 null 终止 |
+| 场景 | 当前行为 | 评估 |
+|------|---------|------|
+| `cfg = NULL` | 返回 ESP_ERR_INVALID_ARG | 正确 |
+| `seed_url[0] = '\0'` | 返回 ESP_ERR_INVALID_ARG | 正确 |
+| `dim > SWARM_VECTOR_DIM` | 截断到 8 维 | 可接受 |
+| `vector = NULL` | 静默返回 | 应报错 |
+| `vitals = NULL` | 静默返回 | 应报错 |
 
 ### 6.3 改进建议
 
-#### 建议 1: 配置验证接口
+#### 建议 1: 版本化 API
 ```c
-// 添加配置验证函数
-esp_err_t swarm_config_validate(const swarm_config_t *cfg);
+#define SWARM_BRIDGE_API_VERSION 1
 
-// 验证内容:
-// - URL 格式合法
-// - Token 长度在范围内
-// - 间隔时间合理 (> 0)
-// - zone_name 可打印字符
+esp_err_t swarm_bridge_init_v1(const swarm_config_t *cfg, uint8_t node_id);
+// 未来扩展:
+esp_err_t swarm_bridge_init_v2(const swarm_config_v2_t *cfg, uint8_t node_id);
 ```
 
-#### 建议 2: 版本兼容性标记
+#### 建议 2: 状态回调机制
 ```c
-typedef struct {
-    // ... 现有字段
-    uint16_t api_version;  // 新增: API 版本号
-} swarm_config_t;
+typedef enum {
+    SWARM_STATE_DISCONNECTED,
+    SWARM_STATE_CONNECTING,
+    SWARM_STATE_CONNECTED,
+    SWARM_STATE_ERROR
+} swarm_state_t;
 
-#define SWARM_API_VERSION 1
+typedef void (*swarm_state_cb_t)(swarm_state_t state, void *user_data);
+
+esp_err_t swarm_bridge_set_state_callback(swarm_state_cb_t cb, void *user_data);
 ```
 
 #### 建议 3: 动态向量维度
 ```c
-// 运行时协商向量维度
-#define SWARM_VECTOR_DIM_MAX 16
-
-typedef struct {
-    // ... 现有字段
-    uint8_t vector_dim;  // 实际使用的维度 (<= SWARM_VECTOR_DIM_MAX)
-} swarm_config_t;
+// 运行时协商维度
+esp_err_t swarm_bridge_get_vector_dim(uint8_t *dim);
+esp_err_t swarm_bridge_update_happiness_v2(const float *vector, uint8_t dim);
 ```
 
-#### 建议 4: 扩展统计接口
+#### 建议 4: 配置验证
 ```c
-// 更详细的统计信息
-typedef struct {
-    uint32_t regs;
-    uint32_t heartbeats;
-    uint32_t ingests;
-    uint32_t errors;
-    // 新增:
-    uint32_t last_latency_ms;    // 上次请求延迟
-    uint32_t avg_latency_ms;     // 平均延迟
-    uint32_t reconnects;         // 重连次数
-    char last_error[64];         // 上次错误信息
-} swarm_stats_t;
-
-void swarm_bridge_get_stats_ex(swarm_stats_t *stats);
+esp_err_t swarm_bridge_validate_config(const swarm_config_t *cfg);
+// 在 init 前验证配置有效性
 ```
 
-#### 建议 5: 事件回调机制
+#### 建议 5: 批量数据接口
 ```c
-// 允许注册状态变更回调
-typedef enum {
-    SWARM_EVENT_CONNECTED,
-    SWARM_EVENT_DISCONNECTED,
-    SWARM_EVENT_REGISTERED,
-    SWARM_EVENT_ERROR,
-} swarm_event_t;
-
-typedef void (*swarm_event_cb_t)(swarm_event_t event, void *user_data);
-
-esp_err_t swarm_bridge_set_event_callback(swarm_event_cb_t cb, void *user_data);
-```
-
-### 6.4 文档化建议
-```c
-// 为每个字段添加详细注释
+// 支持批量上报历史数据
 typedef struct {
-    /** 
-     * Seed 基础 URL，包含协议、主机和端口。
-     * 格式: "http://host:port" 或 "https://host:port"
-     * 最大长度: 63 字符（会自动添加 null 终止符）
-     * 示例: "http://192.168.1.10:8080"
-     */
-    char seed_url[64];
-    
-    /**
-     * Bearer Token 用于 Seed API 认证。
-     * 从 WiFi 配对流程获得。
-     * 警告: 当前最大 63 字符，长 JWT 可能被截断！
-     */
-    char seed_token[64];
-    
-    // ... 其他字段
-} swarm_config_t;
+    uint32_t timestamp_ms;
+    float vector[SWARM_VECTOR_DIM];
+} swarm_happiness_point_t;
+
+esp_err_t swarm_bridge_upload_history(const swarm_happiness_point_t *points, 
+                                       uint16_t count);
 ```
 
----
-
-## 7. 相关文档与参考
-
-- `swarm_bridge.c`: 实现文件
-- `edge_processing.h`: 依赖的生命体征数据结构
-- `nvs_config.h`: 配置加载（NVS 键定义）
-- **ADR-066**: Swarm Bridge 架构设计文档
+### 6.4 文档改进
+1. **线程安全性**: 明确说明哪些函数是线程安全的
+2. **实时性保证**: 说明数据更新的延迟预期
+3. **资源限制**: 说明任务栈大小、内存占用
+4. **故障恢复**: 说明 Seed 断开后的自动恢复行为

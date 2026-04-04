@@ -1,194 +1,213 @@
-# power_mgmt.h 深度研究文档
+# power_mgmt.h 研究文档
 
 ## 场景与职责
 
-`power_mgmt.h` 是 ESP32-S3 CSI 节点电源管理模块的公共接口头文件，定义了电源管理初始化函数和统计查询接口。该头文件作为电源管理子系统与应用程序其他模块之间的契约，支持电池供电部署的功耗优化。
+`power_mgmt.h` 是电源管理模块的公共接口头文件，定义了：
 
-**核心定位**: 电源管理接口契约 + 统计查询接口
+- **初始化 API**: 配置电源管理参数
+- **统计查询 API**: 获取电源使用统计
+- **占空比参数**: 控制设备活跃时间比例
+
+该头文件是电源管理模块与其他组件之间的契约，支持电池供电部署的功耗优化。
 
 ## 功能点目的
 
-### 1. 初始化接口声明
-提供单一初始化入口：
-- `power_mgmt_init()`: 配置自动轻度休眠和 WiFi 调制解调器休眠
-
-### 2. 统计查询接口
-提供运行时功耗统计查询：
-- `power_mgmt_stats()`: 获取活跃时间、休眠时间、唤醒次数
-
-### 3. 参数规范
-定义占空比参数的有效范围：
-- 10-100: 有效占空比百分比
-- 100: 始终活跃（禁用电源管理）
-
-## 具体技术实现
-
-### API 接口
-
-**初始化函数**:
+### 1. 电源管理初始化
 ```c
 esp_err_t power_mgmt_init(uint8_t duty_cycle_pct);
 ```
-- 参数: `duty_cycle_pct` - 活跃占空比百分比 (10-100)
-  - 100: 始终活跃，禁用电源管理
-  - 50: 50% 时间活跃
-  - 10: 最小占空比（10% 活跃）
-- 返回: `ESP_OK` 成功
-- 行为:
-  - 配置 WiFi 调制解调器休眠
-  - 启用自动轻度休眠（如果 CONFIG_PM_ENABLE）
-  - 小于 10% 的值会被限制为 10%
+- 配置 WiFi 调制解调器睡眠
+- 启用自动轻睡眠（如果编译选项允许）
+- 根据占空比调整功耗策略
 
-**统计查询函数**:
+### 2. 统计查询
 ```c
-void power_mgmt_stats(uint32_t *active_ms, uint32_t *sleep_ms, uint32_t *wake_count);
+void power_mgmt_stats(uint32_t *active_ms, 
+                      uint32_t *sleep_ms, 
+                      uint32_t *wake_count);
 ```
-- 参数:
-  - `active_ms` - 输出: 总活跃时间（毫秒），可为 NULL
-  - `sleep_ms` - 输出: 总休眠时间（毫秒），可为 NULL
-  - `wake_count` - 输出: 唤醒事件次数，可为 NULL
-- 注意: 当前实现中统计值初始化后未更新
+- 获取总活跃时间（毫秒）
+- 获取总睡眠时间（毫秒）
+- 获取唤醒事件次数
 
-### 头文件保护
+### 3. 占空比参数
+- `duty_cycle_pct`: 活跃时间百分比 (10-100)
+  - 100 = 始终活跃（禁用电源管理）
+  - 50 = 活跃 50% 时间
+  - 10 = 最小活跃时间
+
+## 具体技术实现
+
+### API 设计
+
 ```c
-#ifndef POWER_MGMT_H
-#define POWER_MGMT_H
+/**
+ * 初始化电源管理
+ * 
+ * 配置 WiFi 空闲时的自动轻睡眠
+ *
+ * @param duty_cycle_pct  活跃占空比百分比 (10-100)
+ *                        100 = 始终开启（默认行为）
+ *                        50 = 50% 时间活跃
+ * @return ESP_OK 成功
+ */
+esp_err_t power_mgmt_init(uint8_t duty_cycle_pct);
 
-#include <stdint.h>
-#include "esp_err.h"
-
-// API 声明...
-
-#endif /* POWER_MGMT_H */
+/**
+ * 获取当前电源管理统计
+ *
+ * @param active_ms     输出：总活跃时间（毫秒）
+ * @param sleep_ms      输出：总睡眠时间（毫秒）
+ * @param wake_count    输出：唤醒事件次数
+ */
+void power_mgmt_stats(uint32_t *active_ms, 
+                      uint32_t *sleep_ms, 
+                      uint32_t *wake_count);
 ```
+
+### 设计决策
+
+1. **简单接口**
+   - 仅两个 API，降低使用复杂度
+   - 隐藏内部实现细节
+
+2. **可空参数**
+   - `power_mgmt_stats` 所有参数可为 NULL
+   - 调用者只获取感兴趣的统计
+
+3. **百分比参数**
+   - 使用整数百分比而非浮点
+   - 避免浮点精度问题和传输复杂性
 
 ## 关键代码路径与文件引用
 
-### 包含的头文件
-```c
-#include <stdint.h>    // 固定宽度整数
-#include "esp_err.h"   // ESP-IDF 错误码
+### 包含关系
+
+```
+power_mgmt.h
+├── <stdint.h>      // 固定宽度整数
+└── esp_err.h       // ESP-IDF 错误码
 ```
 
 ### 被包含关系
 
-**直接包含此头文件的源文件**:
-- `power_mgmt.c` - 实现文件
-- `main.c` - 调用 `power_mgmt_init()`
-
-### 使用场景
-
-| 函数 | 使用位置 | 用途 |
-|------|----------|------|
-| `power_mgmt_init()` | `main.c:279` | 系统初始化时启用电源管理 |
-| `g_nvs_config.power_duty` | `main.c:279` | 从配置读取占空比参数 |
-
-### 调用流程
-
 ```
 main.c
-├── nvs_config_load(&g_nvs_config)
-│   └── 加载 power_duty 配置（默认 100）
-├── power_mgmt_init(g_nvs_config.power_duty)
-│   ├── duty_cycle = 100
-│   │   └── 禁用电源管理，直接返回
-│   └── duty_cycle < 100
-│       ├── 启用 WiFi 调制解调器休眠
-│       └── 启用自动轻度休眠
-└── // 主循环
+├── power_mgmt.h      // 主程序初始化电源管理
+
+power_mgmt.c
+├── power_mgmt.h      // 实现声明
+
+其他可能使用者:
+└── 监控/诊断模块查询统计
+```
+
+### 使用示例
+
+```c
+// main.c 中的典型用法
+#include "power_mgmt.h"
+
+// 初始化，50% 占空比
+esp_err_t pm_ret = power_mgmt_init(g_nvs_config.power_duty);
+if (pm_ret != ESP_OK) {
+    ESP_LOGW(TAG, "Power management init failed");
+}
+
+// 后续查询统计
+uint32_t active_ms, sleep_ms, wakes;
+power_mgmt_stats(&active_ms, &sleep_ms, &wakes);
+ESP_LOGI(TAG, "Power stats: active=%lu ms, sleep=%lu ms, wakes=%lu",
+         active_ms, sleep_ms, wakes);
 ```
 
 ## 依赖与外部交互
 
 ### 标准库依赖
-- `<stdint.h>` - `uint8_t`, `uint32_t`
+
+| 头文件 | 用途 |
+|--------|------|
+| `<stdint.h>` | `uint8_t`, `uint32_t` |
 
 ### ESP-IDF 依赖
-- `esp_err.h` - `esp_err_t` 错误码
 
-### 无项目内依赖
-作为基础服务头文件，不依赖项目内其他模块。
+| 头文件 | 用途 |
+|--------|------|
+| `esp_err.h` | `esp_err_t` |
+
+### 模块交互
+
+| 模块 | 交互方式 |
+|------|----------|
+| `main.c` | 调用初始化 API |
+| `power_mgmt.c` | 实现声明的 API |
+| `nvs_config.c` | 提供 `power_duty` 配置 |
 
 ## 风险、边界与改进建议
 
 ### 已知风险
 
-1. **API 与实现不匹配**
-   - 风险: `duty_cycle_pct` 参数传入但实现中未实际使用
-   - 现状: 仅用于日志输出和禁用判断
+1. **功能不完整**
+   - 当前实现仅配置 WiFi 省电，未实现真正的占空比控制
+   - 统计追踪未实际更新
+   - 建议：完善实现或更新文档说明限制
 
-2. **统计功能不完整**
-   - 风险: `power_mgmt_stats()` 返回的统计值未实际更新
-   - 现状: 始终返回初始值 0
+2. **缺少运行时调整**
+   - 初始化后无法更改占空比
+   - 建议：添加 `power_mgmt_set_duty_cycle()`
+
+3. **无电源模式枚举**
+   - 仅支持占空比，无预定义模式（如 PERFORMANCE/BALANCED/POWER_SAVER）
+   - 建议：添加模式枚举
 
 ### 边界条件
 
-| 参数值 | 处理 |
-|--------|------|
-| >= 100 | 禁用电源管理 |
-| 10-99 | 启用电源管理（但实际占空比控制未实现）|
-| < 10 | 限制为 10 |
+| 场景 | 处理 |
+|------|------|
+| `duty_cycle_pct > 100` | 实现中视为禁用 PM |
+| `duty_cycle_pct < 10` | 实现中钳制为 10 |
+| 统计参数为 NULL | 安全跳过 |
+| 未初始化调用 stats | 返回零值 |
 
 ### 改进建议
 
-1. **扩展配置选项**
+1. **运行时调整**
    ```c
-   typedef struct {
-       uint8_t duty_cycle_pct;      // 占空比
-       bool enable_light_sleep;     // 启用轻度休眠
-       bool enable_modem_sleep;     // 启用调制解调器休眠
-       uint32_t min_wake_duration_ms;  // 最小唤醒持续时间
-   } power_mgmt_config_t;
-   
-   esp_err_t power_mgmt_init_with_config(const power_mgmt_config_t *config);
+   esp_err_t power_mgmt_set_duty_cycle(uint8_t duty_cycle_pct);
+   uint8_t power_mgmt_get_duty_cycle(void);
    ```
 
-2. **事件回调接口**
-   ```c
-   typedef void (*power_event_cb_t)(power_event_t event, void *user_data);
-   
-   typedef enum {
-       POWER_EVENT_ENTER_SLEEP,
-       POWER_EVENT_EXIT_SLEEP,
-       POWER_EVENT_LOW_BATTERY,
-   } power_event_t;
-   
-   esp_err_t power_mgmt_register_callback(power_event_cb_t cb, void *user_data);
-   ```
-
-3. **电源模式枚举**
+2. **电源模式枚举**
    ```c
    typedef enum {
-       POWER_MODE_MAX_PERFORMANCE,  // 最高性能，无休眠
-       POWER_MODE_BALANCED,         // 平衡模式
-       POWER_MODE_POWER_SAVER,      // 省电模式
-       POWER_MODE_ULTRA_LOW_POWER,  // 超低功耗
+       POWER_MODE_PERFORMANCE = 0,  // 100% 占空比
+       POWER_MODE_BALANCED = 1,     // 50% 占空比
+       POWER_MODE_POWER_SAVER = 2,  // 10% 占空比
    } power_mode_t;
    
    esp_err_t power_mgmt_set_mode(power_mode_t mode);
-   power_mode_t power_mgmt_get_mode(void);
    ```
 
-4. **电池状态接口**
+3. **事件回调**
    ```c
-   typedef struct {
-       float voltage;               // 电池电压
-       uint8_t percentage;          // 电量百分比
-       bool is_charging;            // 是否充电中
-       uint32_t time_to_empty_min;  // 预估剩余时间
-   } battery_status_t;
-   
-   esp_err_t power_mgmt_get_battery_status(battery_status_t *status);
+   typedef void (*power_event_cb_t)(power_event_t event, void* arg);
+   esp_err_t power_mgmt_register_callback(power_event_cb_t cb, void* arg);
    ```
 
-5. **功耗估算接口**
+4. **配置结构体**
    ```c
    typedef struct {
-       float active_current_ma;     // 活跃电流
-       float sleep_current_ma;      // 休眠电流
-       float avg_current_ma;        // 平均电流
-       float power_consumption_mwh; // 累计功耗
-   } power_consumption_t;
+       uint8_t duty_cycle_pct;
+       bool enable_light_sleep;
+       bool enable_deep_sleep;
+       uint32_t deep_sleep_interval_ms;
+   } power_mgmt_config_t;
    
-   esp_err_t power_mgmt_get_consumption(power_consumption_t *consumption);
+   esp_err_t power_mgmt_init_with_config(const power_mgmt_config_t* cfg);
+   ```
+
+5. **电池监控集成**
+   ```c
+   // 自动根据电量调整策略
+   esp_err_t power_mgmt_enable_auto_adjust(bool enable);
    ```
