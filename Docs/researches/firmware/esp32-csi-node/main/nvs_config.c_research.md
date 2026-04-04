@@ -1,345 +1,516 @@
-# nvs_config.c 研究文档
+# nvs_config.c 深度研究文档
 
-## 场景与职责
+## 文件信息
+- **路径**: `firmware/esp32-csi-node/main/nvs_config.c`
+- **大小**: 12,177 bytes
+- **所属模块**: ESP32-S3 CSI Node - 非易失性存储配置
+- **架构标准**: ADR-029, ADR-039, ADR-040, ADR-060, ADR-066
 
-`nvs_config.c` 实现运行时配置管理系统，基于 ESP-IDF 的 NVS (Non-Volatile Storage) 机制。它允许：
+---
 
-- **编译时默认值**: 通过 Kconfig 设置固件默认配置
-- **运行时覆盖**: 通过 NVS 键值对覆盖默认值，实现单固件多设备部署
-- **多 ADR 支持**: 整合 ADR-029 (信道跳频)、ADR-039 (边缘处理)、ADR-040 (WASM)、ADR-060 (MAC 过滤)、ADR-066 (集群桥接) 的配置
-- **安全默认值**: 如 `wasm_verify = 1` 表示默认启用签名验证
+## 1. 场景与职责
 
-## 功能点目的
+### 1.1 核心定位
+`nvs_config.c` 实现了**运行时配置管理系统**，通过 ESP-IDF 的 NVS（Non-Volatile Storage）机制，允许在编译后动态修改设备配置，实现"一次编译，多处部署"的运维模式。
 
-### 1. 配置分层策略
-```
-Kconfig 默认值 → NVS 覆盖值 → 运行时生效值
-```
+### 1.2 运行场景
 
-这种设计允许：
-- 开发阶段：使用 Kconfig 快速迭代
-- 生产部署：通过 NVS 预配置或 OTA 更新配置
-- 现场调整：通过 HTTP API 或串口修改 NVS
+| 场景 | 描述 |
+|------|------|
+| **工厂出货** | 使用 Kconfig 默认值，设备首次启动 |
+| **现场配置** | 通过 provisioning 脚本写入 NVS |
+| **OTA 更新** | 远程修改配置，无需重新刷机 |
+| **批量部署** | 相同固件，不同 NVS 配置 |
+| **配置回滚** | 删除 NVS 键值恢复默认值 |
 
-### 2. 支持的配置项
+### 1.3 关键职责
 
-| 类别 | 配置项 | NVS 键 | 数据类型 |
-|------|--------|--------|----------|
-| **WiFi** | SSID | `ssid` | string |
-| | 密码 | `password` | string |
-| **网络** | 目标 IP | `target_ip` | string |
-| | 目标端口 | `target_port` | u16 |
-| | 节点 ID | `node_id` | u8 |
-| **信道跳频** | 跳频数 | `hop_count` | u8 |
-| (ADR-029) | 信道列表 | `chan_list` | blob |
-| | 驻留时间 | `dwell_ms` | u32 |
-| | TDM 槽位 | `tdm_slot` | u8 |
-| | TDM 节点数 | `tdm_nodes` | u8 |
-| **边缘处理** | 处理层级 | `edge_tier` | u8 |
-| (ADR-039) | 存在阈值 | `pres_thresh` | u16 (×1000) |
-| | 跌倒阈值 | `fall_thresh` | u16 (×1000) |
-| | 生命体征窗口 | `vital_win` | u16 |
-| | 生命体征间隔 | `vital_int` | u16 |
-| | Top-K 计数 | `subk_count` | u8 |
-| | 电源占空比 | `power_duty` | u8 |
-| **WASM** | 最大模块数 | `wasm_max` | u8 |
-| (ADR-040) | 签名验证 | `wasm_verify` | u8 |
-| | 公钥 | `wasm_pubkey` | blob (32B) |
-| **CSI** | 信道覆盖 | `csi_channel` | u8 |
-| (ADR-060) | MAC 过滤 | `filter_mac` | blob (6B) |
-| **集群** | Seed URL | `seed_url` | string |
-| (ADR-066) | Seed Token | `seed_token` | string |
-| | 区域名称 | `zone_name` | string |
-| | 心跳间隔 | `swarm_hb` | u16 |
-| | 摄取间隔 | `swarm_ingest` | u16 |
+1. **配置分层**: Kconfig 默认值 → NVS 覆盖值
+2. **类型安全**: 支持字符串、整数、blob 等多种数据类型
+3. **范围校验**: 验证 NVS 值在有效范围内
+4. **向后兼容**: 新增配置项有合理默认值
+5. **安全敏感**: WiFi 密码、OTA PSK 安全存储
 
-### 3. 数值缩放策略
-浮点值存储为定点数以节省空间：
-- `presence_thresh`: u16 值 / 1000.0
-- `fall_thresh`: u16 值 / 1000.0
+---
 
-### 4. 验证与钳制
-- `hop_count`: 范围 [1, NVS_CFG_HOP_MAX]
-- `dwell_ms`: 最小 10ms
-- `tdm_nodes`: 最小 1
-- `edge_tier`: 范围 [0, 2]
-- `vital_win`: 范围 [32, 256]
-- `vital_int`: 最小 100ms
-- `power_duty`: 范围 [10, 100]
-- `wasm_max`: 范围 [1, 8]
-- `csi_channel`: 1-14 或 36-177
+## 2. 功能点目的
 
-## 具体技术实现
+### 2.1 配置命名空间
 
-### 关键流程
-
-```
-nvs_config_load(cfg)
-├── 参数检查 (cfg != NULL)
-├── 设置 Kconfig 默认值
-│   ├── WiFi SSID/Password
-│   ├── 目标 IP/Port
-│   ├── 节点 ID
-│   ├── ADR-029: 跳频默认 (hop_count=1)
-│   ├── ADR-039: 边缘处理默认
-│   ├── ADR-040: WASM 默认 (verify=1)
-│   ├── ADR-060: CSI 信道/MAC 过滤默认
-│   └── ADR-066: 集群桥接默认
-├── 打开 NVS 命名空间 "csi_cfg"
-│   └── 失败 → 使用默认值，记录日志
-└── 逐个读取 NVS 键值
-    ├── 成功 → 覆盖默认值，记录日志
-    ├── 范围错误 → 记录警告，保持默认
-    └── 失败 → 保持默认
-
-└── 最终验证
-    └── tdm_slot_index < tdm_node_count
-        └── 失败 → 钳制为 0
+```c
+#define NVS_NAMESPACE "csi_cfg"
 ```
 
-### 关键代码片段
+**设计考量**:
+- 专用命名空间避免与其他应用冲突
+- 便于批量导出/导入配置
+
+### 2.2 配置项分类
+
+| 类别 | 配置项 | ADR | 说明 |
+|------|--------|-----|------|
+| **网络** | ssid, password, target_ip, target_port | - | WiFi 和聚合器配置 |
+| **节点** | node_id | - | 设备唯一标识 |
+| **信道** | hop_count, chan_list, dwell_ms | ADR-029 | 多频信道跳变 |
+| **TDM** | tdm_slot, tdm_nodes | ADR-029/031 | 时分多址 |
+| **边缘** | edge_tier, pres_thresh, fall_thresh, vital_window, vital_int, subk_count, power_duty | ADR-039 | 边缘智能 |
+| **WASM** | wasm_max, wasm_verify, wasm_pubkey | ADR-040 | 可编程感知 |
+| **CSI** | csi_channel, filter_mac | ADR-060 | CSI 覆盖和过滤 |
+| **Swarm** | seed_url, seed_token, zone_name, swarm_hb, swarm_ingest | ADR-066 | 集群协调 |
+
+### 2.3 配置加载策略
+
+```
+加载流程:
+1. 设置 Kconfig 默认值
+2. 尝试打开 NVS 命名空间 "csi_cfg"
+3. 如果失败: 使用默认值，记录日志
+4. 如果成功: 逐个读取 NVS 键值
+5. 对每个键值:
+   - 读取成功: 覆盖默认值，记录日志
+   - 范围无效: 记录警告，保留默认值
+6. 关闭 NVS 句柄
+7. 验证交叉约束 (如 tdm_slot < tdm_nodes)
+```
+
+### 2.4 类型映射
+
+| 配置类型 | C 类型 | NVS 函数 | 存储方式 |
+|----------|--------|----------|----------|
+| 字符串 | char[] | `nvs_get_str` | 可变长度 |
+| 8位整数 | uint8_t | `nvs_get_u8` | 1 byte |
+| 16位整数 | uint16_t | `nvs_get_u16` | 2 bytes |
+| 32位整数 | uint32_t | `nvs_get_u32` | 4 bytes |
+| 浮点数 | float | `nvs_get_u16` + 缩放 | 2 bytes (×1000) |
+| 二进制 | uint8_t[] | `nvs_get_blob` | 固定长度 |
+
+**浮点数存储**:
+```c
+// 存储: uint16_t (value * 1000)
+// 读取: float = u16_value / 1000.0f
+
+// 示例: fall_thresh = 15.0
+// NVS 存储: 15000 (0x3A98)
+// 精度: 0.001
+```
+
+---
+
+## 3. 具体技术实现
+
+### 3.1 核心函数 (`nvs_config_load`)
 
 ```c
 void nvs_config_load(nvs_config_t *cfg)
 {
-    if (cfg == NULL) { ... }
-
-    /* 从 Kconfig 设置默认值 */
+    // 1. 参数校验
+    if (cfg == NULL) { ESP_LOGE(...); return; }
+    
+    // 2. 加载 Kconfig 默认值
     strncpy(cfg->wifi_ssid, CONFIG_CSI_WIFI_SSID, NVS_CFG_SSID_MAX - 1);
     cfg->target_port = (uint16_t)CONFIG_CSI_TARGET_PORT;
-    cfg->node_id = (uint8_t)CONFIG_CSI_NODE_ID;
+    // ... 更多默认值
     
-    /* ADR-029 默认值 */
+    // 3. ADR-029: 信道跳变默认值
     cfg->channel_hop_count = 1;
+    cfg->channel_list[0] = (uint8_t)CONFIG_CSI_WIFI_CHANNEL;
     cfg->dwell_ms = 50;
     
-    /* ADR-039 默认值 */
+    // 4. ADR-039: 边缘智能默认值
     cfg->edge_tier = 2;
     cfg->fall_thresh = 15.0f;
+    // ...
     
-    /* ADR-040 安全默认 */
-    cfg->wasm_verify = 1;
-
-    /* 尝试从 NVS 覆盖 */
+    // 5. 尝试打开 NVS
     nvs_handle_t handle;
-    if (nvs_open("csi_cfg", NVS_READONLY, &handle) != ESP_OK) {
+    esp_err_t err = nvs_open("csi_cfg", NVS_READONLY, &handle);
+    if (err != ESP_OK) {
         ESP_LOGI(TAG, "No NVS config found, using compiled defaults");
         return;
     }
-
-    /* WiFi SSID 覆盖示例 */
-    size_t len = sizeof(buf);
+    
+    // 6. 逐个读取 NVS 覆盖值
+    // WiFi SSID
+    len = sizeof(buf);
     if (nvs_get_str(handle, "ssid", buf, &len) == ESP_OK && len > 1) {
         strncpy(cfg->wifi_ssid, buf, NVS_CFG_SSID_MAX - 1);
         ESP_LOGI(TAG, "NVS override: ssid=%s", cfg->wifi_ssid);
     }
-
-    /* 浮点值缩放示例 */
-    uint16_t fall_thresh_val;
-    if (nvs_get_u16(handle, "fall_thresh", &fall_thresh_val) == ESP_OK) {
-        cfg->fall_thresh = (float)fall_thresh_val / 1000.0f;
-        ESP_LOGI(TAG, "NVS override: fall_thresh=%.3f", cfg->fall_thresh);
+    
+    // ... 更多配置项
+    
+    // 7. 验证交叉约束
+    if (cfg->tdm_slot_index >= cfg->tdm_node_count) {
+        ESP_LOGW(TAG, "tdm_slot_index >= tdm_node_count, clamping to 0");
+        cfg->tdm_slot_index = 0;
     }
-
-    /* 范围验证示例 */
-    uint8_t hop_count_val;
-    if (nvs_get_u8(handle, "hop_count", &hop_count_val) == ESP_OK) {
-        if (hop_count_val >= 1 && hop_count_val <= NVS_CFG_HOP_MAX) {
-            cfg->channel_hop_count = hop_count_val;
-        } else {
-            ESP_LOGW(TAG, "NVS hop_count=%u out of range", hop_count_val);
-        }
-    }
-
+    
     nvs_close(handle);
 }
 ```
 
-### 关键数据结构
+### 3.2 范围校验示例
 
 ```c
-/* 最大长度常量 */
-#define NVS_CFG_SSID_MAX     33   // SSID (32 + null)
-#define NVS_CFG_PASS_MAX     65   // 密码 (64 + null)
-#define NVS_CFG_IP_MAX       16   // IP 地址 (xxx.xxx.xxx.xxx + null)
-#define NVS_CFG_HOP_MAX      6    // 最大跳频信道数
+// 信道跳变数量: 1-6
+uint8_t hop_count_val;
+if (nvs_get_u8(handle, "hop_count", &hop_count_val) == ESP_OK) {
+    if (hop_count_val >= 1 && hop_count_val <= NVS_CFG_HOP_MAX) {
+        cfg->channel_hop_count = hop_count_val;
+    } else {
+        ESP_LOGW(TAG, "NVS hop_count=%u out of range [1..%u], ignored", ...);
+    }
+}
 
-/* 运行时配置结构 */
-typedef struct {
-    /* 基础网络 */
-    char     wifi_ssid[NVS_CFG_SSID_MAX];
-    char     wifi_password[NVS_CFG_PASS_MAX];
-    char     target_ip[NVS_CFG_IP_MAX];
-    uint16_t target_port;
-    uint8_t  node_id;
+// 驻留时间: >= 10ms
+uint32_t dwell_val;
+if (nvs_get_u32(handle, "dwell_ms", &dwell_val) == ESP_OK) {
+    if (dwell_val >= 10) {
+        cfg->dwell_ms = dwell_val;
+    } else {
+        ESP_LOGW(TAG, "NVS dwell_ms=%lu too small, ignored", ...);
+    }
+}
 
-    /* ADR-029: 信道跳频 */
-    uint8_t  channel_hop_count;
-    uint8_t  channel_list[NVS_CFG_HOP_MAX];
-    uint32_t dwell_ms;
-    uint8_t  tdm_slot_index;
-    uint8_t  tdm_node_count;
-
-    /* ADR-039: 边缘处理 */
-    uint8_t  edge_tier;
-    float    presence_thresh;
-    float    fall_thresh;
-    uint16_t vital_window;
-    uint16_t vital_interval_ms;
-    uint8_t  top_k_count;
-    uint8_t  power_duty;
-
-    /* ADR-040: WASM */
-    uint8_t  wasm_max_modules;
-    uint8_t  wasm_verify;
-    uint8_t  wasm_pubkey[32];
-    uint8_t  wasm_pubkey_valid;
-
-    /* ADR-060: CSI 过滤 */
-    uint8_t  csi_channel;
-    uint8_t  filter_mac[6];
-    uint8_t  filter_mac_set;
-
-    /* ADR-066: 集群桥接 */
-    char     seed_url[64];
-    char     seed_token[64];
-    char     zone_name[16];
-    uint16_t swarm_heartbeat_sec;
-    uint16_t swarm_ingest_sec;
-} nvs_config_t;
+// 边缘层级: 0-2
+uint8_t edge_tier_val;
+if (nvs_get_u8(handle, "edge_tier", &edge_tier_val) == ESP_OK) {
+    if (edge_tier_val <= 2) {
+        cfg->edge_tier = edge_tier_val;
+    }
+}
 ```
 
-## 关键代码路径与文件引用
+### 3.3 特殊配置处理
 
-### 核心调用链
-
+#### WASM 公钥加载 (ADR-040)
+```c
+cfg->wasm_pubkey_valid = 0;
+memset(cfg->wasm_pubkey, 0, 32);
+size_t pubkey_len = 32;
+if (nvs_get_blob(handle, "wasm_pubkey", cfg->wasm_pubkey, &pubkey_len) == ESP_OK
+    && pubkey_len == 32)
+{
+    cfg->wasm_pubkey_valid = 1;
+    ESP_LOGI(TAG, "NVS: wasm_pubkey loaded (%02x%02x...%02x%02x)",
+             cfg->wasm_pubkey[0], cfg->wasm_pubkey[1],
+             cfg->wasm_pubkey[30], cfg->wasm_pubkey[31]);
+} else if (cfg->wasm_verify) {
+    ESP_LOGW(TAG, "wasm_verify=1 but no wasm_pubkey in NVS — uploads will be rejected");
+}
 ```
-main.c:138
-└── nvs_config_load(&g_nvs_config)
-    ├── nvs_config.c:27-98 设置 Kconfig 默认值
-    ├── nvs_config.c:100-105 打开 NVS 命名空间
-    ├── nvs_config.c:107-303 读取并应用 NVS 覆盖
-    │   ├── nvs_get_str()  [ssid, password, target_ip]
-    │   ├── nvs_get_u16()  [target_port]
-    │   ├── nvs_get_u8()   [node_id, hop_count, ...]
-    │   ├── nvs_get_blob() [chan_list, wasm_pubkey, filter_mac]
-    │   └── nvs_get_u32()  [dwell_ms]
-    └── nvs_config.c:325-330 最终验证
+
+#### MAC 地址过滤 (ADR-060)
+```c
+size_t mac_len = 6;
+if (nvs_get_blob(handle, "filter_mac", cfg->filter_mac, &mac_len) == ESP_OK 
+    && mac_len == 6) 
+{
+    cfg->filter_mac_set = 1;
+    ESP_LOGI(TAG, "NVS override: filter_mac=%02x:%02x:%02x:%02x:%02x:%02x", ...);
+}
 ```
 
-### 文件依赖关系
+#### Swarm 桥接 (ADR-066)
+```c
+// URL: 空表示禁用
+len = sizeof(cfg->seed_url);
+if (nvs_get_str(handle, "seed_url", cfg->seed_url, &len) != ESP_OK) {
+    cfg->seed_url[0] = '\0';  // 禁用
+}
+
+// Token: 空字符串
+len = sizeof(cfg->seed_token);
+if (nvs_get_str(handle, "seed_token", cfg->seed_token, &len) != ESP_OK) {
+    cfg->seed_token[0] = '\0';
+}
+
+// 区域名: 默认值 "default"
+len = sizeof(cfg->zone_name);
+if (nvs_get_str(handle, "zone_name", cfg->zone_name, &len) != ESP_OK) {
+    strncpy(cfg->zone_name, "default", sizeof(cfg->zone_name) - 1);
+}
+
+// 心跳间隔: 默认 30 秒
+if (nvs_get_u16(handle, "swarm_hb", &cfg->swarm_heartbeat_sec) != ESP_OK) {
+    cfg->swarm_heartbeat_sec = 30;
+}
+```
+
+---
+
+## 4. 关键代码路径与文件引用
+
+### 4.1 文件结构
 
 ```
 nvs_config.c
-├── nvs_config.h       # 自身头文件
-├── esp_log.h          # 日志
-├── nvs_flash.h        # NVS 初始化
-├── nvs.h              # NVS 读写 API
-└── sdkconfig.h        # Kconfig 默认值
+├── 头文件包含 (L9-15)
+├── 日志标签定义 (L17)
+├── nvs_config_load() 函数 (L19-333)
+│   ├── 参数校验 (L21-24)
+│   ├── Kconfig 默认值 (L26-81)
+│   │   ├── 网络配置 (L27-41)
+│   │   ├── ADR-029 信道/TDM (L43-52)
+│   │   ├── ADR-039 边缘智能 (L54-81)
+│   │   ├── ADR-040 WASM (L83-92)
+│   │   └── ADR-060 CSI (L94-97)
+│   ├── NVS 读取 (L99-323)
+│   │   ├── 打开命名空间 (L101-105)
+│   │   ├── WiFi 配置 (L110-124)
+│   │   ├── 目标地址 (L126-139)
+│   │   ├── 节点 ID (L141-146)
+│   │   ├── 信道跳变 (L148-169)
+│   │   ├── TDM (L182-198)
+│   │   ├── 边缘智能 (L200-253)
+│   │   ├── WASM (L255-283)
+│   │   ├── CSI 覆盖 (L285-303)
+│   │   └── Swarm (L305-323)
+│   └── 交叉验证 (L325-330)
 ```
 
-### 被调用方
+### 4.2 NVS 键值表
+
+| 键名 | 类型 | 范围 | 默认值来源 | ADR |
+|------|------|------|------------|-----|
+| ssid | string | 1-32 字节 | CONFIG_CSI_WIFI_SSID | - |
+| password | string | 0-64 字节 | CONFIG_CSI_WIFI_PASSWORD | - |
+| target_ip | string | 1-15 字节 | CONFIG_CSI_TARGET_IP | - |
+| target_port | u16 | 1-65535 | CONFIG_CSI_TARGET_PORT | - |
+| node_id | u8 | 0-255 | CONFIG_CSI_NODE_ID | - |
+| hop_count | u8 | 1-6 | 1 | ADR-029 |
+| chan_list | blob | 1-6 字节 | [CONFIG_CSI_WIFI_CHANNEL] | ADR-029 |
+| dwell_ms | u32 | >= 10 | 50 | ADR-029 |
+| tdm_slot | u8 | 0-255 | 0 | ADR-031 |
+| tdm_nodes | u8 | >= 1 | 1 | ADR-031 |
+| edge_tier | u8 | 0-2 | 2 | ADR-039 |
+| pres_thresh | u16 | ×1000 | 0 | ADR-039 |
+| fall_thresh | u16 | ×1000 | 15000 | ADR-039 |
+| vital_win | u16 | 32-256 | 256 | ADR-039 |
+| vital_int | u16 | >= 100 | 1000 | ADR-039 |
+| subk_count | u8 | 1-32 | 8 | ADR-039 |
+| power_duty | u8 | 10-100 | 100 | ADR-039 |
+| wasm_max | u8 | 1-8 | 4 | ADR-040 |
+| wasm_verify | u8 | 0-1 | 1 | ADR-040 |
+| wasm_pubkey | blob | 32 字节 | 空 | ADR-040 |
+| csi_channel | u8 | 1-14, 36-177 | 0 | ADR-060 |
+| filter_mac | blob | 6 字节 | 空 | ADR-060 |
+| seed_url | string | 0-63 字节 | 空 | ADR-066 |
+| seed_token | string | 0-63 字节 | 空 | ADR-066 |
+| zone_name | string | 0-15 字节 | "default" | ADR-066 |
+| swarm_hb | u16 | >= 1 | 30 | ADR-066 |
+| swarm_ingest | u16 | >= 1 | 5 | ADR-066 |
+
+### 4.3 依赖关系
 
 ```
-main.c
-├── nvs_config_load(&g_nvs_config)  # 加载配置
-└── 访问 g_nvs_config 各字段       # 使用配置
-
-ota_update.c (可能)
-└── 访问 g_nvs_config.wasm_pubkey   # WASM 签名验证
+nvs_config.c
+├── 依赖的头文件
+│   ├── "nvs_config.h"      (结构定义)
+│   ├── <string.h>          (strncpy, memset)
+│   ├── "esp_log.h"         (日志)
+│   ├── "nvs_flash.h"       (NVS 初始化)
+│   ├── "nvs.h"             (NVS 操作)
+│   └── "sdkconfig.h"       (Kconfig 宏)
+├── 被依赖的模块
+│   ├── main.c              (全局 g_nvs_config)
+│   ├── wasm_upload.c       (访问 wasm_pubkey)
+│   └── 所有需要配置的模块
 ```
 
-## 依赖与外部交互
+---
 
-### ESP-IDF 依赖
+## 5. 依赖与外部交互
 
-| 组件 | 用途 |
-|------|------|
-| `nvs_flash.h` | NVS 初始化 |
-| `nvs.h` | NVS 读写 API |
-| `esp_log.h` | 日志输出 |
-| `sdkconfig.h` | Kconfig 默认值 |
+### 5.1 外部全局变量
 
-### 内部模块交互
+```c
+// main.c 中定义
+extern nvs_config_t g_nvs_config;
 
-| 模块 | 交互方式 |
-|------|----------|
-| `main.c` | 调用 `nvs_config_load()`，访问 `g_nvs_config` |
-| `ota_update.c` | 可能访问 `g_nvs_config.wasm_pubkey` |
+// wasm_upload.c 中访问
+// - g_nvs_config.wasm_pubkey[32]
+// - g_nvs_config.wasm_pubkey_valid
+// - g_nvs_config.wasm_verify
+```
 
-### NVS 命名空间
+### 5.2 配置使用矩阵
 
-| 命名空间 | 键前缀 | 用途 |
-|----------|--------|------|
-| `csi_cfg` | 见上表 | 主配置存储 |
+| 配置项 | 使用模块 | 用途 |
+|--------|----------|------|
+| wifi_ssid/password | main.c | WiFi 连接 |
+| target_ip/port | stream_sender.c | UDP 目标 |
+| node_id | 所有模块 | 设备标识 |
+| channel_hop_count/list/dwell_ms | csi_collector.c | 信道跳变 |
+| edge_tier | edge_processing.c | 处理层级 |
+| wasm_max/verify/pubkey | wasm_runtime.c, wasm_upload.c | WASM 安全 |
+| seed_url/token | swarm_bridge.c | 集群协调 |
 
-## 风险、边界与改进建议
+---
 
-### 已知风险
+## 6. 风险、边界与改进建议
 
-1. **全局配置可变性**
-   - `g_nvs_config` 可被任何模块修改
-   - 可能导致运行时配置不一致
-   - 建议：添加 `const` 访问器或复制语义
+### 6.1 已知风险
 
-2. **NVS 写入磨损**
-   - 当前仅实现读取，但其他模块可能频繁写入
-   - 建议：添加写入缓存和批处理机制
+| 风险 | 等级 | 描述 | 缓解 |
+|------|------|------|------|
+| NVS 损坏 | 中 | 断电导致 NVS 损坏 | ESP-IDF 自动恢复 |
+| 配置冲突 | 中 | 交叉约束未满足 | 启动时验证并修正 |
+| 敏感信息泄露 | 高 | WiFi 密码明文存储 | 生产环境使用加密 NVS |
+| 配置漂移 | 低 | 多设备配置不一致 | 配置管理工具 |
 
-3. **字符串截断风险**
-   - `strncpy` 不保证 null 终止
-   - 代码中手动添加 `\0`，但容易遗漏
-   - 建议：封装安全的字符串复制函数
+### 6.2 边界条件
 
-4. **浮点精度损失**
-   - 缩放因子 1000 可能不足以表示小数值
-   - 建议：使用 10000 或更高精度
+1. **字符串截断**
+   ```c
+   strncpy(dst, src, MAX_LEN - 1);
+   dst[MAX_LEN - 1] = '\0';  // 确保终止
+   ```
 
-5. **配置一致性**
-   - 某些配置组合可能无效（如 `hop_count > channel_list` 长度）
-   - 建议：添加交叉验证逻辑
+2. **浮点精度损失**
+   ```c
+   // 存储: 15.0 -> 15000 (u16)
+   // 读取: 15000 / 1000.0f = 15.0
+   // 精度: 0.001，足够用于阈值
+   ```
 
-### 边界条件
+3. **Blob 长度验证**
+   ```c
+   size_t len = expected_len;
+   if (nvs_get_blob(handle, key, buf, &len) == ESP_OK && len == expected_len)
+   ```
 
-| 场景 | 处理 |
-|------|------|
-| NVS 未初始化 | 使用 Kconfig 默认值 |
-| NVS 键不存在 | 保持默认值 |
-| 字符串值过长 | `strncpy` 截断，手动 null 终止 |
-| 数值越界 | 记录警告，忽略该值 |
-| `tdm_slot >= tdm_nodes` | 钳制为 0 |
-| `wasm_verify=1` 但无公钥 | 记录警告，上传将被拒绝 |
+### 6.3 改进建议
 
-### 改进建议
+#### 高优先级
 
 1. **配置版本控制**
    ```c
-   #define NVS_CONFIG_VERSION 1
-   // 存储版本号，支持迁移逻辑
+   typedef struct {
+       uint16_t config_version;  // 新增
+       // ... 现有字段
+   } nvs_config_t;
+   
+   // 加载时检查版本，必要时迁移
+   if (cfg->config_version < CURRENT_CONFIG_VERSION) {
+       migrate_config(cfg);
+   }
    ```
 
-2. **结构化配置存储**
-   - 将整个 `nvs_config_t` 作为 blob 存储
-   - 减少 NVS 键数量，提高原子性
-
-3. **配置变更回调**
+2. **配置校验和**
    ```c
-   typedef void (*config_change_cb_t)(const char* key);
+   // 添加 CRC32 校验，检测 NVS 损坏
+   uint32_t config_crc;
+   if (nvs_get_u32(handle, "config_crc", &config_crc) == ESP_OK) {
+       if (calculate_crc(cfg) != config_crc) {
+           ESP_LOGE(TAG, "Config CRC mismatch, using defaults");
+           load_defaults(cfg);
+       }
+   }
+   ```
+
+#### 中优先级
+
+3. **配置保存 API**
+   ```c
+   // 当前: 只读加载
+   // 建议: 支持运行时保存
+   esp_err_t nvs_config_save(const nvs_config_t *cfg);
+   esp_err_t nvs_config_set_string(const char *key, const char *value);
+   ```
+
+4. **配置导入导出**
+   ```c
+   // JSON 格式配置
+   esp_err_t nvs_config_export_json(char *buf, size_t buf_len);
+   esp_err_t nvs_config_import_json(const char *json);
+   ```
+
+#### 低优先级
+
+5. **配置热重载**
+   ```c
+   // 无需重启应用新配置
+   void nvs_config_reload(void);
+   
+   // 注册变更回调
+   typedef void (*config_change_cb_t)(const char *key);
    void nvs_config_register_callback(config_change_cb_t cb);
    ```
 
-4. **配置导出/导入**
+6. **配置加密**
    ```c
-   esp_err_t nvs_config_export_json(char* buf, size_t len);
-   esp_err_t nvs_config_import_json(const char* json);
+   // 敏感字段加密存储
+   #ifdef CONFIG_NVS_ENCRYPTION
+   esp_err_t nvs_config_load_secure(nvs_config_t *cfg);
+   #endif
    ```
 
-5. **配置加密**
-   - 敏感字段（WiFi 密码、Token）加密存储
-   - 使用 ESP32 的 flash 加密或应用层加密
+### 6.4 测试覆盖建议
 
-6. **配置校验和**
-   ```c
-   uint32_t nvs_config_checksum(const nvs_config_t* cfg);
-   // 验证配置完整性
-   ```
+| 测试场景 | 验证点 |
+|----------|--------|
+| 首次启动 | 使用 Kconfig 默认值 |
+| NVS 覆盖 | 每个配置项正确覆盖 |
+| 范围超限 | 警告日志，保留默认值 |
+| 交叉约束 | tdm_slot >= tdm_nodes 时自动修正 |
+| NVS 损坏 | 优雅降级到默认值 |
+| 字符串截断 | 超长 SSID 正确截断 |
+
+---
+
+## 7. 与架构决策的关联
+
+### 7.1 ADR-029 信道跳变
+
+```c
+// 配置项
+uint8_t  channel_hop_count;
+uint8_t  channel_list[NVS_CFG_HOP_MAX];  // 最多 6 信道
+uint32_t dwell_ms;
+uint8_t  tdm_slot_index;
+uint8_t  tdm_node_count;
+```
+
+### 7.2 ADR-039 边缘智能
+
+```c
+// 配置项
+uint8_t  edge_tier;           // 0=raw, 1=basic, 2=full
+float    presence_thresh;     // 0 = auto-calibrate
+float    fall_thresh;         // rad/s²
+uint16_t vital_window;        // 相位历史窗口
+uint16_t vital_interval_ms;   // 生命体征上报间隔
+uint8_t  top_k_count;         // 追踪的子载波数
+uint8_t  power_duty;          // 功耗占空比
+```
+
+### 7.3 ADR-040 WASM 可编程感知
+
+```c
+// 配置项
+uint8_t  wasm_max_modules;    // 1-8
+uint8_t  wasm_verify;         // 0/1
+uint8_t  wasm_pubkey[32];     // Ed25519 公钥
+uint8_t  wasm_pubkey_valid;   // 加载标志
+```
+
+### 7.4 ADR-060 CSI 覆盖和过滤
+
+```c
+// 配置项
+uint8_t  csi_channel;         // 0 = auto-detect
+uint8_t  filter_mac[6];       // 过滤的 MAC
+uint8_t  filter_mac_set;      // 启用标志
+```
+
+### 7.5 ADR-066 Swarm 桥接
+
+```c
+// 配置项
+char     seed_url[64];        // Seed 服务地址
+char     seed_token[64];      // Bearer Token
+char     zone_name[16];       // 区域名称
+uint16_t swarm_heartbeat_sec; // 心跳间隔
+uint16_t swarm_ingest_sec;    // 向量上报间隔
+```

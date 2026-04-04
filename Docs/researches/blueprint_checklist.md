@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:35:20 +0800
+Generated at: 2026-04-05 06:35:25 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -539,7 +539,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/provision.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/server.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/settings.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/wasm.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/wasm.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/domain/config.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/domain/firmware.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/domain/mod.rs
@@ -586,10 +586,10 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/vite.config.ts
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/benches/transport_bench.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/aggregator/mod.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/aggregator/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/bin/aggregator.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/bridge.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/csi_frame.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/csi_frame.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/error.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/esp32/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/esp32/quic_transport.rs
