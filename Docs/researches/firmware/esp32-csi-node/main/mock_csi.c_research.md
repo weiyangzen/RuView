@@ -1,341 +1,349 @@
 # mock_csi.c 深度研究文档
 
-## 1. 场景与职责
+## 场景与职责
 
-`mock_csi.c` 实现 **ADR-061** 规范，是 ESP32-S3 CSI Node 的模拟 CSI 生成器。核心目标是在 **QEMU 仿真环境** 或 **离线测试** 中提供可重复的 CSI 数据流，无需真实 WiFi 硬件。
+`mock_csi.c` 实现了 ADR-061 规范的模拟 CSI 生成器，专为 ESP32-S3 QEMU 测试环境设计。该模块通过 `esp_timer` 周期性生成合成 CSI 帧，直接注入边缘处理流水线，使得在没有 WiFi 硬件的情况下仍能进行全栈信号处理、生命体征提取和存在检测算法的测试验证。
 
-### 核心场景
-1. **CI/CD 自动化测试**：在 QEMU 中运行完整固件进行回归测试
-2. **算法验证**：可重复的信号模式验证 DSP 算法正确性
-3. **场景仿真**：模拟人员走动、跌倒、多人等复杂场景
-4. **压力测试**：突发数据测试环形缓冲区溢出处理
+**核心定位**: 测试基础设施 + 信号模型仿真器 + 场景生成器
 
-### 架构定位
+## 功能点目的
+
+### 1. 合成信号生成
+基于物理模型生成 I/Q 数据：
+- **幅度模型**: 基础幅度 + 高斯分布的人员影响 + 噪声
+- **相位模型**: 基础相位 + 距离相位 + 呼吸调制 + 噪声
+- **LFSR 噪声**: 使用 32 位伽罗瓦 LFSR 生成确定性伪随机噪声
+
+### 2. 多场景测试支持
+提供 10 个预定义测试场景：
+- **场景 0 (EMPTY)**: 空房间基线测试
+- **场景 1 (STATIC_PERSON)**: 静态人员呼吸检测
+- **场景 2 (WALKING)**: 行走人员移动检测
+- **场景 3 (FALL)**: 跌倒事件检测（相位突变）
+- **场景 4 (MULTI_PERSON)**: 多人同时检测
+- **场景 5 (CHANNEL_SWEEP)**: 信道切换测试
+- **场景 6 (MAC_FILTER)**: MAC 地址过滤测试
+- **场景 7 (RING_OVERFLOW)**: 环形缓冲区溢出测试
+- **场景 8 (BOUNDARY_RSSI)**: RSSI 边界值测试
+- **场景 9 (ZERO_LENGTH)**: 错误处理测试（零长度数据）
+- **场景 255 (ALL)**: 顺序运行所有场景
+
+### 3. 物理信号建模
 ```
-真实模式：WiFi CSI Callback → edge_enqueue_csi()
-模拟模式：mock_timer_cb() → edge_enqueue_csi()
-                              ↑
-                    合成 I/Q 数据生成
-```
-
-## 2. 功能点目的
-
-### 2.1 10 种测试场景
-
-| 场景 ID | 名称 | 描述 | 测试目标 |
-|---------|------|------|----------|
-| 0 | EMPTY | 空房间，低噪声基线 | 背景噪声处理 |
-| 1 | STATIC_PERSON | 静态人员，呼吸调制 | 呼吸率提取 |
-| 2 | WALKING | 人员走动，位置变化 | 运动检测、距离估计 |
-| 3 | FALL | 正常行走后跌倒 | 跌倒检测算法 |
-| 4 | MULTI_PERSON | 两人不同位置 | 多人分离算法 |
-| 5 | CHANNEL_SWEEP | 信道 1/6/11/36 扫描 | 多频感知 |
-| 6 | MAC_FILTER | 交替正确/错误 MAC | 过滤逻辑验证 |
-| 7 | RING_OVERFLOW | 突发 1000 帧 | 缓冲区溢出处理 |
-| 8 | BOUNDARY_RSSI | RSSI -90 到 -10 扫描 | 信号强度边界 |
-| 9 | ZERO_LENGTH | 零长度 I/Q | 错误处理路径 |
-| 255 | ALL | 顺序运行所有场景 | 完整回归测试 |
-
-### 2.2 物理信号模型
-
-**幅度模型**（高斯空间分布 + 噪声）：
-```
-A_k(t) = A_base + A_person * exp(-d_k² / 2σ²) + noise
+A_k(t) = A_base + A_person * exp(-d_k^2 / sigma^2) + noise
+phi_k(t) = phi_base + (2*pi*d / lambda) + breathing_mod(t) + noise
 ```
 
-**相位模型**（距离 + 呼吸调制 + 噪声）：
+### 4. 边界条件测试
+- 信道频率计算（2.4GHz/5GHz）
+- RSSI 范围扫描（-90 到 -10 dBm）
+- 突发数据测试（1000 帧连续注入）
+
+## 具体技术实现
+
+### 关键流程
+
+**初始化流程**:
 ```
-φ_k(t) = φ_base + (2πd/λ) + A_breath * sin(2πf_breath*t) + noise
+mock_csi_init(scenario)
+├── 验证未重复初始化
+├── 重置状态结构
+├── 设置初始位置和速度
+├── 记录场景开始时间
+├── 重置 LFSR 到确定性种子 (0xDEADBEEF)
+├── 处理 SCENARIO_ALL 模式
+└── 创建并启动 esp_timer (50ms 周期)
 ```
 
-**参数定义**：
+**定时器回调流程**:
+```
+mock_timer_cb()
+├── 检查场景完成标志
+├── 检查场景超时（SCENARIO_ALL 模式）
+├── 调用场景生成函数
+│   ├── gen_empty()
+│   ├── gen_static_person()
+│   ├── gen_walking()
+│   ├── gen_fall()
+│   ├── gen_multi_person()
+│   ├── gen_channel_sweep()
+│   ├── gen_mac_filter()
+│   ├── gen_ring_overflow()
+│   ├── gen_boundary_rssi()
+│   └── gen_zero_length()
+├── 注入数据到 edge_enqueue_csi()
+└── 周期性日志输出
+```
+
+### 数据结构
+
+**模块状态** (`mock_state_t`):
 ```c
-#define SPEED_OF_LIGHT_MHZ  300.0f      // c (m·MHz)
-#define FREQ_CH6_MHZ        2437.0f     // 信道 6 中心频率
-#define LAMBDA_CH6          0.123f      // 波长 ~12.3cm
-#define BREATHING_FREQ_HZ   0.25f       // 15 次/分钟 = 0.25Hz
-#define BREATHING_AMP_RAD   0.3f        // 呼吸相位调制幅度
-#define PERSON_SIGMA        8.0f        // 空间高斯分布 σ
+typedef struct {
+    uint8_t  scenario;           // 当前场景
+    uint32_t frame_count;        // 总帧数
+    float    person_x;           // 人员 X 位置 (米)
+    float    person_speed;       // 移动速度 (m/s)
+    float    breathing_phase;    // 呼吸相位 (弧度)
+    float    person2_x;          // 第二人员位置
+    float    person2_speed;      // 第二人员速度
+    uint8_t  channel_idx;        // 信道索引
+    int8_t   rssi_sweep;         // RSSI 扫描值
+    int64_t  scenario_start_ms;  // 场景开始时间
+    uint8_t  all_idx;            // SCENARIO_ALL 索引
+} mock_state_t;
 ```
 
-### 2.3 LFSR 伪随机生成器
-
-**设计目标**：确定性噪声，避免 `rand()` 的不可移植性
-
+**LFSR 状态**:
 ```c
-// 32 位 Galois LFSR，多项式：x³² + x³¹ + x²⁹ + x¹
 static uint32_t s_lfsr = 0xDEADBEEF;
+// 多项式: x^32 + x^31 + x^29 + x^1 (0xD0000001)
+```
 
+### 物理常数
+
+```c
+#define SPEED_OF_LIGHT_MHZ  300.0f      // c (m * MHz)
+#define FREQ_CH6_MHZ        2437.0f     // 信道 6 中心频率
+#define LAMBDA_CH6          (SPEED_OF_LIGHT_MHZ / FREQ_CH6_MHZ)  // ~0.123m
+#define BREATHING_FREQ_HZ   0.25f       // 15 次/分钟
+#define BREATHING_AMP_RAD   0.3f        // 呼吸调制幅度
+#define WALK_SPEED_MS       1.0f        // 行走速度
+#define ROOM_WIDTH_M        6.0f        // 房间宽度
+#define PERSON_SIGMA        8.0f        // 高斯影响范围
+#define A_BASE              80.0f       // 基础幅度
+#define A_PERSON            40.0f       // 人员影响幅度
+#define NOISE_AMP           3.0f        // 噪声幅度
+#define PHASE_NOISE_AMP     0.05f       // 相位噪声
+```
+
+### 核心信号生成算法
+
+**I/Q 生成函数**:
+```c
+static void generate_person_iq(uint8_t *iq_buf, float person_x,
+                                float breathing, bool has_person,
+                                float lambda)
+{
+    for (int k = 0; k < MOCK_N_SUBCARRIERS; k++) {
+        // 子载波 k 到人员的距离
+        float d_k = (float)k - person_x * (MOCK_N_SUBCARRIERS / ROOM_WIDTH_M);
+
+        // 幅度模型: 基础 + 高斯影响 + 噪声
+        float amp = A_BASE;
+        if (has_person) {
+            float gauss = expf(-(d_k * d_k) / (2.0f * PERSON_SIGMA * PERSON_SIGMA));
+            amp += A_PERSON * gauss;
+        }
+        amp += NOISE_AMP * lfsr_float();
+
+        // 相位模型: 基础 + 距离 + 呼吸 + 噪声
+        float phase = (float)k * 0.1f;
+        if (has_person) {
+            float d_meters = fabsf(d_k) * (ROOM_WIDTH_M / MOCK_N_SUBCARRIERS);
+            phase += (2.0f * M_PI * d_meters) / lambda;
+            phase += BREATHING_AMP_RAD * sinf(breathing);
+        }
+        phase += PHASE_NOISE_AMP * lfsr_float();
+
+        // 转换为 I/Q (int8)
+        iq_buf[k * 2]     = (uint8_t)clamp_i8((int32_t)(amp * cosf(phase)));
+        iq_buf[k * 2 + 1] = (uint8_t)clamp_i8((int32_t)(amp * sinf(phase)));
+    }
+}
+```
+
+**LFSR 随机数生成**:
+```c
 static uint32_t lfsr_next(void) {
     uint32_t lsb = s_lfsr & 1u;
     s_lfsr >>= 1;
     if (lsb) {
-        s_lfsr ^= 0xD0000001u;
+        s_lfsr ^= 0xD0000001u;  // 多项式
     }
     return s_lfsr;
 }
+
+static float lfsr_float(void) {
+    uint32_t r = lfsr_next();
+    return ((float)(r & 0xFFFF) / 32768.0f) - 1.0f;  // [-1.0, +1.0]
+}
 ```
 
-**周期**：2³² - 1 ≈ 42 亿，足够测试使用
+### 场景实现细节
 
-## 3. 具体技术实现
-
-### 3.1 I/Q 数据生成流程
-
-```c
-generate_person_iq(iq_buf, person_x, breathing, has_person, lambda)
-├── 遍历 52 个子载波 (k = 0..51)
-│   ├── 计算距离：d_k = k - person_x * (52/6)
-│   ├── 幅度：amp = 80 + 40*exp(-d_k²/128) + noise
-│   ├── 相位：phase = k*0.1 + (2π*d_meters/λ) + 0.3*sin(breathing) + noise
-│   ├── I = amp * cos(phase)
-│   ├── Q = amp * sin(phase)
-│   └── 量化到 int8：iq_buf[k*2] = I, iq_buf[k*2+1] = Q
-└── 返回 104 字节 I/Q 数据
-```
-
-### 3.2 场景实现详解
-
-**跌倒场景 (Scenario 3)**：
+**跌倒场景 (FALL)**:
 ```c
 static void gen_fall(uint8_t *iq_buf, uint8_t *channel, int8_t *rssi) {
-    int64_t elapsed = scenario_elapsed_ms();
-    uint32_t fall_start = (duration * 70) / 100;  // 70% 时间点
-    uint32_t fall_end = fall_start + (5 * 50);    // 5 帧跌倒
+    // 跌倒发生在场景 70% 时间点
+    uint32_t fall_start = (duration * 70) / 100;
+    uint32_t fall_end   = fall_start + (FALL_FRAME_COUNT * MOCK_CSI_INTERVAL_MS);
     
-    float extra_phase = 0.0f;
     if (elapsed >= fall_start && elapsed < fall_end) {
-        extra_phase = 3.14f;  // π 弧度相位突变
+        extra_phase = FALL_PHASE_JUMP;  // 3.14 弧度相位跳变
     }
-    // 叠加到正常行走信号上
+    // ...
 }
 ```
 
-**多人场景 (Scenario 4)**：
+**MAC 过滤场景**:
 ```c
-static void gen_multi_person(uint8_t *iq_buf, ...) {
-    // 人员 1：位置 person_x，速度 WALK_SPEED_MS
-    // 人员 2：位置 person2_x，速度 0.6 * WALK_SPEED_MS
-    // 呼吸相位：breathing2 = breathing * 1.3（稍快）
-    
-    for (每个子载波 k) {
-        // 叠加两人的高斯影响
-        float g1 = exp(-(d1*d1) / (2*σ²));  // 人员 1 影响
-        float g2 = exp(-(d2*d2) / (2*σ²));  // 人员 2 影响
-        
-        amp = 80 + 40*g1 + 28*g2 + noise;   // 第二人幅度稍弱
-        phase = base + (2π*dm1/λ)*g1 + (2π*dm2/λ)*g2 + ...;
-    }
-}
-```
-
-**MAC 过滤场景 (Scenario 6)**：
-```c
-static void gen_mac_filter(...) {
+static void gen_mac_filter(uint8_t *iq_buf, uint8_t *channel, int8_t *rssi,
+                           bool *skip_inject) {
+    // 首次调用时设置过滤 MAC
     if (!s_mac_filter_initialized) {
-        // 首次调用：设置 NVS filter_mac
         memcpy(g_nvs_config.filter_mac, s_good_mac, 6);
         g_nvs_config.filter_mac_set = 1;
     }
-    
-    // 奇数帧：跳过注入（模拟错误 MAC 被过滤）
+    // 奇数帧跳过注入（模拟错误 MAC）
     if ((s_state.frame_count & 1) != 0) {
         *skip_inject = true;
     }
 }
 ```
 
-### 3.3 定时器回调流程
-
+**环形缓冲区溢出场景**:
 ```c
-static void mock_timer_cb(void *arg) {
-    if (s_all_done) return;  // 全部完成，停止生成
-    
-    // 检查场景超时（SCENARIO_ALL 模式）
-    if (elapsed >= CONFIG_CSI_MOCK_SCENARIO_DURATION_MS) {
-        advance_scenario();  // 切换到下一个场景
-    }
-    
-    // 根据当前场景生成数据
-    switch (active_scenario) {
-        case MOCK_SCENARIO_EMPTY: gen_empty(...); break;
-        case MOCK_SCENARIO_STATIC_PERSON: gen_static_person(...); break;
-        // ... 其他场景
-    }
-    
-    // 注入到边缘处理管道
-    if (!skip) {
-        for (i = 0; i < burst; i++) {
-            edge_enqueue_csi(iq_buf, iq_len, rssi, channel);
-        }
-    }
-    
-    // 每 20 帧记录日志（1 秒）
-    if ((frame_count % 20) == 0) {
-        ESP_LOGI(TAG, "scenario=%u frames=%lu ...", ...);
+static void gen_ring_overflow(uint8_t *iq_buf, uint8_t *channel, int8_t *rssi,
+                              uint16_t *burst_count) {
+    if (!s_overflow_burst_done) {
+        *burst_count = OVERFLOW_BURST_COUNT;  // 1000 帧突发
+        s_overflow_burst_done = true;
     }
 }
 ```
 
-## 4. 关键代码路径与文件引用
+## 关键代码路径与文件引用
 
-### 4.1 核心调用链
-
-| 函数 | 行号 | 功能 |
-|------|------|------|
-| `mock_csi_init()` | 616 | 公共 API：初始化状态、创建定时器 |
-| `mock_timer_cb()` | 518 | 定时器回调：场景调度、数据生成 |
-| `advance_scenario()` | 491 | 场景切换逻辑 |
-| `generate_person_iq()` | 194 | 核心 I/Q 生成算法 |
-| `gen_*()` 系列 | 234-475 | 各场景具体实现 |
-| `edge_enqueue_csi()` | 598 | 数据注入到边缘处理 |
-
-### 4.2 文件依赖
-
-```
-mock_csi.c
-├── mock_csi.h           # 场景枚举、状态结构
-├── edge_processing.h    # edge_enqueue_csi() 声明
-├── nvs_config.h         # g_nvs_config 外部声明
-├── sdkconfig.h          # CONFIG_CSI_MOCK_ENABLED 条件编译
-├── esp_log.h            # 日志输出
-├── esp_timer.h          # 高精度定时器
-└── math.h               # sinf, cosf, expf
+### 头文件依赖
+```c
+#include "sdkconfig.h"          // 条件编译
+#include "mock_csi.h"           // 自身头文件
+#include "edge_processing.h"    // 数据注入
+#include "nvs_config.h"         // MAC 过滤场景使用
+#include "esp_log.h"            // 日志
+#include "esp_timer.h"          // 定时器
 ```
 
-### 4.3 配置参数
+### 调用关系
+
+**被调用方** (导出 API):
+- `mock_csi_init()` - `main.c:162` 初始化调用
+- `mock_csi_stop()` - 测试结束清理
+- `mock_csi_get_frame_count()` - 测试验证
+
+**调用方** (依赖模块):
+- `edge_enqueue_csi()` - `edge_processing.c` 数据注入
+- `g_nvs_config` - 全局配置（MAC 过滤场景）
+
+### 条件编译
 
 ```c
-// 时序
-#define MOCK_CSI_INTERVAL_MS    50      // 20 Hz 采样率
-#define CONFIG_CSI_MOCK_SCENARIO_DURATION_MS 5000  // 每场景 5 秒
-
-// 几何
-#define MOCK_N_SUBCARRIERS      52      // HT20 子载波数
-#define MOCK_IQ_LEN             104     // 52 * 2 字节
-#define ROOM_WIDTH_M            6.0f    // 房间宽度（米）
-
-// 物理
-#define A_BASE                  80.0f   // 基础幅度
-#define A_PERSON                40.0f   // 人员引起的幅度变化
-#define NOISE_AMP               3.0f    // 噪声幅度
-#define PHASE_NOISE_AMP         0.05f   // 相位噪声
-```
-
-## 5. 依赖与外部交互
-
-### 5.1 与边缘处理层集成
-
-```c
-// mock_csi.c 调用 edge_processing.c
-edge_enqueue_csi(iq_buf, iq_len, rssi, channel);
-
-// 数据流向：
-Mock CSI → SPSC Ring Buffer → DSP Task (Core 1) → UDP Stream
-```
-
-### 5.2 与 NVS 配置交互
-
-```c
-// 外部声明，用于 MAC 过滤场景
-extern nvs_config_t g_nvs_config;
-
-// MAC 过滤场景修改全局配置：
-memcpy(g_nvs_config.filter_mac, s_good_mac, 6);
-g_nvs_config.filter_mac_set = 1;
-```
-
-### 5.3 主程序集成
-
-```c
-// main.c:160-167
 #ifdef CONFIG_CSI_MOCK_ENABLED
-    esp_err_t mock_ret = mock_csi_init(CONFIG_CSI_MOCK_SCENARIO);
-    if (mock_ret != ESP_OK) {
-        ESP_LOGE(TAG, "Mock CSI init failed: %s", esp_err_to_name(mock_ret));
-    } else {
-        ESP_LOGI(TAG, "Mock CSI active (scenario=%d)", CONFIG_CSI_MOCK_SCENARIO);
-    }
-#else
-    csi_collector_init();  // 真实 CSI
-#endif
+// ... 完整实现 ...
+#endif /* CONFIG_CSI_MOCK_ENABLED */
 ```
 
-## 6. 风险、边界与改进建议
+整个文件被包裹在条件编译中，生产构建时完全排除。
 
-### 6.1 已知风险
+## 依赖与外部交互
 
-| 风险 | 等级 | 描述 |
-|------|------|------|
-| 浮点精度 | 低 | `sinf/cosf` 累积误差长期可能漂移 |
-| 定时器抖动 | 中 | esp_timer 非硬实时，实际间隔可能有抖动 |
-| 内存溢出 | 低 | 栈上分配 104 字节 I/Q 缓冲区，安全 |
-| 场景竞争 | 低 | `s_state` 无锁，但定时器回调单线程 |
+### ESP-IDF 依赖
+- `esp_timer.h` - 高精度定时器 API
+- `esp_log.h` - 日志系统
+- `freertos/FreeRTOS.h` - 任务延迟
 
-### 6.2 边界条件
+### 项目模块依赖
+- `edge_processing.h` - `edge_enqueue_csi()` 数据注入
+- `nvs_config.h` - `g_nvs_config` 全局配置
+- `mock_csi.h` - 常量定义
 
-- **最大突发**：1000 帧（`OVERFLOW_BURST_COUNT`）
-- **心率范围**：模拟 72±2 BPM（正弦调制）
-- **呼吸范围**：模拟 16±1 次/分钟
-- **距离范围**：0-6 米（房间宽度）
-- **RSSI 范围**：-90 到 -10 dBm（场景 8）
+### 数学库依赖
+- `<math.h>` - `sinf()`, `cosf()`, `expf()`, `fabsf()`, `atan2f()`
 
-### 6.3 改进建议
+### 配置依赖
+- `CONFIG_CSI_MOCK_ENABLED` - 启用模拟
+- `CONFIG_CSI_MOCK_SCENARIO` - 默认场景
+- `CONFIG_CSI_MOCK_SCENARIO_DURATION_MS` - 场景持续时间
 
-1. **更真实的信道模型**：
+## 风险、边界与改进建议
+
+### 已知风险
+
+1. **浮点精度累积误差**
+   - 风险: 长时间运行的 `breathing_phase` 累积可能溢出
+   - 缓解: 已添加 2π 归一化
    ```c
-   // 当前：简单高斯分布
-   // 建议：添加多径效应、衰落模型
-   float multipath = A_PATH2 * sinf(2*M_PI*d_meters/lambda * PATH2_FACTOR);
+   if (s_state.breathing_phase > 2.0f * M_PI) {
+       s_state.breathing_phase -= 2.0f * M_PI;
+   }
    ```
 
-2. **可配置场景参数**：
+2. **定时器精度**
+   - 风险: FreeRTOS 软件定时器精度约 1 个 tick，可能抖动
+   - 影响: 20Hz 采样率可能不完全精确
+
+3. **内存使用**
+   - 风险: I/Q 缓冲区 `iq_buf[MOCK_IQ_LEN]` 在栈上分配（104 字节）
+   - 状态: 安全，未超过典型任务栈限制
+
+4. **场景转换竞态**
+   - 风险: `advance_scenario()` 修改状态时定时器可能中断
+   - 缓解: ESP-IDF 定时器回调在任务上下文执行，非 ISR
+
+### 边界条件
+
+| 场景 | 边界条件 | 处理 |
+|------|----------|------|
+| 信道计算 | 无效信道号 | 默认返回信道 6 (2437 MHz) |
+| I/Q 裁剪 | 幅度超出 int8 范围 | `clamp_i8()` 限制到 [-128, 127] |
+| RSSI 扫描 | 线性插值边界 | `frac` 限制到 [0.0, 1.0] |
+| 突发注入 | 1000 帧连续 | 循环调用 `edge_enqueue_csi()` |
+
+### 改进建议
+
+1. **更真实的信道模型**
+   - 添加多径效应模拟
+   - 实现瑞利/莱斯衰落模型
+   - 添加动态障碍物影响
+
+2. **扩展场景库**
    ```c
-   // 建议：通过 NVS 或命令行参数配置
+   MOCK_SCENARIO_PET_DETECTION = 10,    // 宠物检测
+   MOCK_SCENARIO_GESTURE_RECOGNITION,    // 手势识别
+   MOCK_SCENARIO_VITALS_ANOMALY,         // 异常生命体征
+   MOCK_SCENARIO_INTERFERENCE,           // 干扰测试
+   ```
+
+3. **可配置参数**
+   ```c
    typedef struct {
-       float breathing_rate;      // 默认 0.25 Hz
-       float walking_speed;       // 默认 1.0 m/s
-       float room_width;          // 默认 6.0 m
-       uint32_t scenario_duration_ms;
-   } mock_scenario_config_t;
+       float breathing_freq_hz;
+       float breathing_amp_rad;
+       float walk_speed_ms;
+       float noise_level;
+       uint8_t n_subcarriers;
+   } mock_signal_params_t;
    ```
 
-3. **动态场景切换**：
-   ```c
-   // 建议：运行时切换场景（用于交互式测试）
-   esp_err_t mock_csi_switch_scenario(uint8_t new_scenario);
-   ```
+4. **记录回放功能**
+   - 支持记录真实 CSI 数据到文件
+   - 回放记录数据进行回归测试
 
-4. **记录与回放**：
+5. **统计验证**
    ```c
-   // 建议：记录真实 CSI 数据并回放
-   esp_err_t mock_csi_load_recording(const char *filename);
-   ```
-
-5. **多人扩展**：
-   ```c
-   // 建议：支持 3+ 人场景
-   #define MOCK_MAX_PERSONS 4
-   typedef struct {
-       float x, y;           // 2D 位置
-       float breathing_phase;
-       float breathing_rate;
-   } mock_person_t;
-   ```
-
-6. **统计验证**：
-   ```c
-   // 建议：添加生成数据的统计验证
    typedef struct {
        float mean_amplitude;
-       float std_phase;
-       uint32_t zero_crossings;  // 用于验证呼吸率
+       float variance_phase;
+       uint32_t drop_count;
+       uint32_t inject_count;
    } mock_stats_t;
    ```
 
-### 6.4 测试覆盖建议
+6. **与硬件测试对比**
+   - 添加模式切换：模拟数据 vs 真实数据直通
+   - 支持 A/B 测试验证算法正确性
 
-- **单元测试**：验证每个场景的 I/Q 数据格式正确性
-- **集成测试**：验证场景切换时序准确性
-- **压力测试**：验证 1000 帧突发不导致内存溢出
-- **长时间测试**：验证 24 小时运行无定时器漂移
+7. **性能分析**
+   - 测量 `generate_person_iq()` 执行时间
+   - 验证 20Hz 生成速率是否满足实时要求
