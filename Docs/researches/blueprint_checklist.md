@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:59:56 +0800
+Generated at: 2026-04-05 07:00:01 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -713,7 +713,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/ruvsense/gesture.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/ruvsense/intention.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/ruvsense/longitudinal.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/ruvsense/mod.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/ruvsense/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/ruvsense/multiband.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/ruvsense/multistatic.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/ruvsense/phase_align.rs
