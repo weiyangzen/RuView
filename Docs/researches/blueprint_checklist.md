@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:09:17 +0800
+Generated at: 2026-04-05 07:09:22 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -739,29 +739,29 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/model.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/proof.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/rapid_adapt.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/ruview_metrics.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/ruview_metrics.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/subcarrier.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/trainer.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/virtual_aug.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/tests/test_config.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/tests/test_dataset.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/tests/test_losses.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/tests/test_metrics.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/tests/test_metrics.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/tests/test_proof.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/tests/test_subcarrier.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/anomaly.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/breathing.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/heartrate.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/breathing.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/heartrate.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/lib.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/preprocessor.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/store.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/types.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/.cargo/config.toml
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/.claude-flow/.trend-cache.json
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/.claude-flow/.trend-cache.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/Cargo.lock
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/Cargo.toml
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/adversarial.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/Cargo.toml
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/adversarial.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ais_behavioral_profiler.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ais_prompt_shield.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/aut_psycho_symbolic.rs
@@ -769,8 +769,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/bin/ghost_hunter.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/bld_elevator_count.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/bld_energy_audit.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/bld_hvac_presence.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/bld_lighting_zones.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/bld_hvac_presence.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/bld_lighting_zones.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/bld_meeting_room.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/coherence.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_breathing_sync.rs
