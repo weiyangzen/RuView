@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:45:58 +0800
+Generated at: 2026-04-05 05:46:03 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -247,8 +247,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude-flow/config.yaml
 - [x] [FILE] .claude-flow/daemon-state.json
 - [x] [FILE] .claude-flow/metrics/codebase-map.json
-- [ ] [FILE] .claude-flow/metrics/consolidation.json
-- [ ] [FILE] .claude-flow/metrics/learning.json
+- [x] [FILE] .claude-flow/metrics/consolidation.json
+- [x] [FILE] .claude-flow/metrics/learning.json
 - [ ] [FILE] .claude-flow/metrics/security-audit.json
 - [ ] [FILE] .claude-flow/metrics/swarm-activity.json
 - [ ] [FILE] .claude-flow/metrics/v3-progress.json
@@ -256,8 +256,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/agents/browser/browser-agent.yaml
 - [x] [FILE] .claude/helpers/adr-compliance.sh
 - [x] [FILE] .claude/helpers/auto-commit.sh
-- [ ] [FILE] .claude/helpers/auto-memory-hook.mjs
-- [ ] [FILE] .claude/helpers/checkpoint-manager.sh
+- [x] [FILE] .claude/helpers/auto-memory-hook.mjs
+- [x] [FILE] .claude/helpers/checkpoint-manager.sh
 - [ ] [FILE] .claude/helpers/daemon-manager.sh
 - [ ] [FILE] .claude/helpers/ddd-tracker.sh
 - [ ] [FILE] .claude/helpers/github-safe.js
@@ -269,8 +269,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] .claude/helpers/intelligence.cjs
 - [ ] [FILE] .claude/helpers/learning-hooks.sh
 - [x] [FILE] .claude/helpers/learning-optimizer.sh
-- [ ] [FILE] .claude/helpers/learning-service.mjs
-- [ ] [FILE] .claude/helpers/memory.js
+- [x] [FILE] .claude/helpers/learning-service.mjs
+- [x] [FILE] .claude/helpers/memory.js
 - [ ] [FILE] .claude/helpers/metrics-db.mjs
 - [ ] [FILE] .claude/helpers/pattern-consolidator.sh
 - [ ] [FILE] .claude/helpers/perf-worker.sh
@@ -281,8 +281,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] .claude/helpers/setup-mcp.sh
 - [ ] [FILE] .claude/helpers/standard-checkpoint-hooks.sh
 - [ ] [FILE] .claude/helpers/statusline-hook.sh
-- [ ] [FILE] .claude/helpers/statusline.cjs
-- [ ] [FILE] .claude/helpers/statusline.js
+- [x] [FILE] .claude/helpers/statusline.cjs
+- [x] [FILE] .claude/helpers/statusline.js
 - [ ] [FILE] .claude/helpers/swarm-comms.sh
 - [ ] [FILE] .claude/helpers/swarm-hooks.sh
 - [ ] [FILE] .claude/helpers/swarm-monitor.sh
