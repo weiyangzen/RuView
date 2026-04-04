@@ -1,246 +1,286 @@
 # ESP32 WASM On-Device Test Suite 研究文档
 
-## 场景与职责
-
-`esp32_wasm_test.py` 是 ADR-040 (WASM Programmable Sensing Runtime) 的端到端测试工具，用于验证 ESP32-S3 设备上 WASM3 运行时的功能完整性。该脚本通过 HTTP 接口与 ESP32 设备通信，上传合成 WASM 模块并验证其执行结果。
-
-**核心职责：**
-1. 自动发现局域网内的 ESP32 WASM 运行时设备
-2. 生成符合 MVP 规范的合成 WASM 测试模块
-3. 批量测试 12 个不同类别的感知算法模块
-4. 捕获执行证明（帧数、事件数、延迟统计）
-5. 生成 JSON 格式的测试报告
-
-**适用场景：**
-- 固件发布前的 WASM 运行时回归测试
-- 边缘模块部署前的兼容性验证
-- CI/CD 流水线中的硬件在环测试
-- 多类别模块并发加载压力测试
+## 文件信息
+- **路径**: `scripts/esp32_wasm_test.py`
+- **大小**: 19,164 bytes
+- **类型**: Python 测试脚本
+- **关联 ADR**: ADR-040 (WASM Edge Runtime)
 
 ---
 
-## 功能点目的
+## 1. 场景与职责
 
-### 1. WASM 模块生成器
+### 1.1 使用场景
 
-脚本内置完整的 WASM MVP 二进制生成器，无需外部工具链即可生成有效模块：
+`esp32_wasm_test.py` 是一个端到端的硬件在环测试工具，用于验证 ESP32-S3 设备上的 WebAssembly (WASM) 边缘计算运行时。主要应用场景包括：
 
-| 组件 | 实现 | 目的 |
-|------|------|------|
-| LEB128 编码 | `leb128_u()`, `leb128_s()` | WASM 变长整数编码 |
-| Section 封装 | `section()` | WASM 段结构组装 |
-| Type Section | `func_type()` | 函数签名定义 |
-| Import Section | `import_entry()` | CSI Host API 导入 |
-| Export Section | `export_entry()` | `on_frame` 导出 |
-| Code Section | 字节码生成 | `csi_emit_event` 调用 |
+1. **固件验证**: 在真实硬件上测试 WASM 模块加载和执行
+2. **持续集成**: 自动化测试 12 个不同类别的边缘计算模块
+3. **性能基准**: 测量 WASM 运行时延迟、帧处理速率和内存使用
+4. **设备发现**: 自动扫描局域网发现 ESP32 设备
 
-### 2. 类别覆盖测试
+### 1.2 核心职责
 
-脚本测试 12 个预定义类别的 WASM 模块，覆盖项目全部边缘感知领域：
+- 生成符合 MVP (Minimum Viable Product) 规范的 WASM 二进制模块
+- 通过 HTTP API 与 ESP32 WASM 运行时通信
+- 上传测试模块到 4 个 WASM 槽位并验证执行
+- 收集执行证明（帧数、事件数、延迟统计）
+- 生成 JSON 格式的测试报告
+
+---
+
+## 2. 功能点目的
+
+### 2.1 WASM 模块生成器
+
+脚本内置了一个完整的 WASM 汇编器，能够生成有效的 MVP WASM 二进制文件：
+
+| 组件 | 目的 |
+|------|------|
+| `leb128_u/s` | 编码无符号/有符号 LEB128 变长整数 |
+| `section()` | 封装 WASM 段（Type/Import/Function/Memory/Export/Code）|
+| `build_module()` | 构建调用 CSI (Channel State Information) 主机 API 的模块 |
+
+生成的模块特征：
+- 导入 "csi" 命名空间的 `csi_emit_event(event_id, value)` 函数
+- 导出 `on_frame() -> i32` 入口点（必需）
+- 使用 ≤2 内存页（128 KB）
+- 无批量内存操作（MVP 兼容）
+- 大小 200-800 字节
+
+### 2.2 12 类别测试模块
+
+| 模块名 | 类别 | Event ID | 用途 |
+|--------|------|----------|------|
+| `core_gesture` | Core | 1 | 手势检测 (coherence=0.85) |
+| `med_fall_detect` | Medical & Health | 100 | 跌倒检测 (confidence=0.92) |
+| `sec_intrusion` | Security & Safety | 200 | 入侵检测 (score=0.78) |
+| `bld_zone_occupied` | Smart Building | 300 | 区域占用 (3人检测) |
+| `ret_queue_len` | Retail & Hospitality | 400 | 队列长度估计 |
+| `ind_proximity` | Industrial | 500 | 接近警告 (1.5m) |
+| `exo_sleep_stage` | Exotic & Research | 600 | 睡眠阶段检测 |
+| `sig_coherence` | Signal Intelligence | 700 | 相干性门控分数 |
+| `lrn_gesture_learned` | Adaptive Learning | 730 | 手势学习 (DTW) |
+| `spt_influence` | Spatial & Temporal | 760 | PageRank 影响分数 |
+| `ais_replay_attack` | AI Security | 820 | 重放攻击检测 |
+| `qnt_entanglement` | Quantum & Autonomous | 850 | 量子纠缠相干性 |
+
+### 2.3 ESP32 通信协议
+
+脚本通过 HTTP REST API 与 ESP32 交互：
+
+```
+GET  /wasm/status          # 获取运行时状态
+POST /wasm/upload?slot=N   # 上传模块到槽位 N
+DELETE /wasm/{slot}        # 重置/卸载槽位
+```
+
+---
+
+## 3. 具体技术实现
+
+### 3.1 WASM 二进制格式构造
 
 ```python
-CATEGORY_MODULES = [
-    {"name": "core_gesture", "category": "Core", "event_id": 1},
-    {"name": "med_fall_detect", "category": "Medical & Health", "event_id": 100},
-    {"name": "sec_intrusion", "category": "Security & Safety", "event_id": 200},
-    {"name": "bld_zone_occupied", "category": "Smart Building", "event_id": 300},
-    {"name": "ret_queue_len", "category": "Retail & Hospitality", "event_id": 400},
-    {"name": "ind_proximity", "category": "Industrial", "event_id": 500},
-    {"name": "exo_sleep_stage", "category": "Exotic & Research", "event_id": 600},
-    {"name": "sig_coherence", "category": "Signal Intelligence", "event_id": 700},
-    {"name": "lrn_gesture_learned", "category": "Adaptive Learning", "event_id": 730},
-    {"name": "spt_influence", "category": "Spatial & Temporal", "event_id": 760},
-    {"name": "ais_replay_attack", "category": "AI Security", "event_id": 820},
-    {"name": "qnt_entanglement", "category": "Quantum & Autonomous", "event_id": 850},
-]
+# WASM 头部
+wasm = b"\x00asm" + struct.pack("<I", 1)  # magic + version
+
+# 类型段 (Section 1)
+# Type 0: (i32, f32) -> void  [csi_emit_event]
+# Type 1: () -> i32  [on_frame]
+
+# 导入段 (Section 2)
+# Import 0: csi.csi_emit_event (type 0)
+
+# 函数段 (Section 3)
+# 1 个本地函数，类型索引 1
+
+# 内存段 (Section 5)
+# 1 页 (64KB)，最大 2 页
+
+# 导出段 (Section 7)
+# export "on_frame" (func)
+# export "memory" (memory)
+
+# 代码段 (Section 10)
+# on_frame 函数体:
+#   i32.const event_id
+#   f32.const event_value
+#   call 0  # csi_emit_event
+#   i32.const 1  # return success
+#   end
 ```
 
-### 3. 执行证明捕获
+### 3.2 测试执行流程
 
-每个模块上传后，脚本收集以下指标作为执行证明：
-- `frames`: 处理的 CSI 帧数
-- `events`: 发出的感知事件数
-- `errors`: 运行时错误计数
-- `mean_us`: 平均帧处理延迟
-- `max_us`: 最大帧处理延迟
+```
+Phase 1: 完整 Rust WASM 库上传（可选）
+  └── 上传 edge_library_full 到 slot 0
+      └── 等待 2 秒，收集 slot 状态
+
+Phase 2: 分类别模块测试
+  └── 12 个模块分 3 批执行（每批 4 个）
+      ├── 上传模块到 slots 0-3
+      ├── 等待 3 秒执行
+      └── 收集执行证明
+          ├── frames: 处理的帧数
+          ├── events: 触发的事件数
+          ├── errors: 错误计数
+          ├── mean_us: 平均处理延迟
+          └── max_us: 最大处理延迟
+```
+
+### 3.3 通过判定逻辑
+
+```python
+passed = frames > 0 and events > 0 and errors == 0
+```
 
 ---
 
-## 具体技术实现
+## 4. 关键代码路径与文件引用
 
-### WASM 二进制生成流程
+### 4.1 脚本内部结构
 
 ```
-build_module(name, event_id, event_value)
-├── Type Section (2 types)
-│   ├── Type 0: (i32, f32) -> void  [csi_emit_event]
-│   └── Type 1: () -> i32           [on_frame]
-├── Import Section
-│   └── csi.csi_emit_event -> Type 0
-├── Function Section
-│   └── Function 0 -> Type 1 (on_frame)
-├── Memory Section
-│   └── 1 page (64KB), max 2 pages
-├── Export Section
-│   ├── "on_frame" -> Function 0
-│   └── "memory" -> Memory 0
-└── Code Section
-    ├── local_count = 0
-    ├── i32.const event_id
-    ├── f32.const event_value
-    ├── call 0 (csi_emit_event)
-    ├── i32.const 1 (return success)
-    └── end
+esp32_wasm_test.py
+├── WASM Module Generators (lines 35-196)
+│   ├── leb128 encoding
+│   ├── section construction
+│   └── build_module()
+├── Category Module Definitions (lines 199-286)
+│   └── CATEGORY_MODULES list
+├── ESP32 Communication (lines 289-359)
+│   ├── discover_esp32()
+│   ├── get_status()
+│   ├── upload_module()
+│   └── reset_slot()
+├── Test Runner (lines 362-543)
+│   └── run_test_suite()
+└── Main Entry (lines 546-569)
 ```
 
-**生成的 WASM 模块约束：**
-- 大小：200-800 字节
-- 内存：≤2 页 (128 KB)
-- 无 bulk-memory 操作 (MVP 规范)
-- 仅使用 `csi` 命名空间导入
+### 4.2 依赖的外部文件
 
-### ESP32 通信协议
+| 文件 | 用途 |
+|------|------|
+| `rust-port/wifi-densepose-rs/Cargo.toml` | Rust 训练 crate 配置 |
+| `firmware/esp32-csi-node/main/wasm_runtime.c` | ESP32 WASM 运行时固件 |
+| `firmware/esp32-csi-node/main/wasm_upload.c` | WASM 上传处理 |
 
-| 端点 | 方法 | 功能 |
+### 4.3 输出文件
+
+```
+docs/edge-modules/esp32_test_proof_{timestamp}.json
+```
+
+包含：
+- 测试时间戳
+- ESP32 主机地址
+- 每个模块的详细结果
+- 执行证明（frames, events, latency）
+- 通过/失败摘要
+
+---
+
+## 5. 依赖与外部交互
+
+### 5.1 Python 标准库依赖
+
+```python
+import argparse  # CLI 参数解析
+import json      # HTTP API 通信
+import struct    # WASM 二进制编码
+import socket    # 设备发现扫描
+import urllib.request  # HTTP 客户端
+import datetime  # 时间戳生成
+```
+
+### 5.2 外部系统依赖
+
+| 系统 | 接口 | 用途 |
 |------|------|------|
-| `/wasm/status` | GET | 获取运行时状态和槽位信息 |
-| `/wasm/upload?slot={n}` | POST | 上传 WASM 到指定槽位 |
-| `/wasm/{slot}` | DELETE | 重置/卸载指定槽位 |
+| ESP32-S3 | HTTP (port 8032) | WASM 运行时控制 |
+| 局域网 | TCP socket scan | 设备发现 |
 
-**状态响应格式：**
+### 5.3 ESP32 HTTP API 规范
+
+**Status Response Format:**
 ```json
 {
   "slots": [
-    {"state": "running", "frames": 100, "events": 50, "mean_us": 500}
+    {
+      "occupied": true,
+      "frames": 150,
+      "events": 12,
+      "errors": 0,
+      "mean_us": 245,
+      "max_us": 512
+    }
   ]
 }
 ```
 
-### 测试执行流程
-
-```
-run_test_suite(host, port, wasm_binary_path)
-├── Phase 1: 完整 Rust WASM 库测试 (可选)
-│   ├── 读取 wasm_binary_path
-│   ├── 上传到 slot 0
-│   └── 验证运行状态
-└── Phase 2: 类别模块批量测试
-    ├── 每批次 4 个模块 (max slots)
-    ├── 上传每个模块到对应槽位
-    ├── 等待 3 秒执行
-    ├── 收集 slot_proof
-    └── 验证: frames>0 && events>0 && errors==0
+**Upload Response Format:**
+```json
+{
+  "started": true,
+  "slot": 0,
+  "module_size": 456
+}
 ```
 
 ---
 
-## 关键代码路径与文件引用
+## 6. 风险、边界与改进建议
 
-### 核心函数
-
-| 函数 | 行号 | 职责 |
-|------|------|------|
-| `leb128_u()` | 35-46 | 无符号 LEB128 编码 |
-| `leb128_s()` | 49-60 | 有符号 LEB128 编码 |
-| `build_module()` | 107-196 | 构建完整 WASM 二进制 |
-| `discover_esp32()` | 291-314 | 子网扫描发现设备 |
-| `upload_module()` | 324-340 | HTTP 上传 WASM |
-| `run_test_suite()` | 364-543 | 主测试流程 |
-
-### 依赖文件
-
-| 文件 | 路径 | 关系 |
-|------|------|------|
-| `wasm_runtime.h` | `firmware/esp32-csi-node/main/wasm_runtime.h` | Host API 定义 |
-| `wasm_runtime.c` | `firmware/esp32-csi-node/main/wasm_runtime.c` | 运行时实现 |
-| `wasm_upload.c` | `firmware/esp32-csi-node/main/wasm_upload.c` | HTTP 端点实现 |
-| `rvf_parser.h` | `firmware/esp32-csi-node/main/rvf_parser.h` | RVF 容器格式 |
-
-### 输出文件
-
-```
-docs/edge-modules/esp32_test_proof_{timestamp}.json
-├── timestamp: ISO 格式时间戳
-├── host: ESP32 地址
-├── results: 每个模块的详细结果
-└── summary: 通过/失败统计
-```
-
----
-
-## 依赖与外部交互
-
-### Python 依赖
-
-| 模块 | 用途 |
-|------|------|
-| `urllib.request` | HTTP 通信 |
-| `socket` | 子网扫描 |
-| `struct` | WASM 字节序处理 |
-| `json` | 报告序列化 |
-| `datetime` | 时间戳生成 |
-
-### 外部系统交互
-
-```
-┌─────────────────┐     HTTP      ┌─────────────────┐
-│   Test Script   │ ────────────> │   ESP32-S3      │
-│  (This File)    │   Port 8032   │  WASM Runtime   │
-└─────────────────┘               └─────────────────┘
-        │                                 │
-        │ 1. Upload WASM                  │ 2. Execute
-        │ 3. Query Status <───────────────┘ 4. Return metrics
-```
-
-### ESP32 固件依赖
-
-脚本要求 ESP32 运行支持以下功能的固件：
-- `CONFIG_WASM_ENABLE=y` (WASM3 运行时启用)
-- HTTP 服务器在端口 8032
-- 至少 4 个 WASM 槽位 (`WASM_MAX_MODULES`)
-
----
-
-## 风险、边界与改进建议
-
-### 已知风险
+### 6.1 已知风险
 
 | 风险 | 影响 | 缓解措施 |
 |------|------|----------|
-| 网络超时 | 测试失败 | 默认 10s 上传超时，可配置 |
-| 槽位竞争 | 模块覆盖 | 测试前重置槽位 |
-| 内存不足 | 上传失败 | 检查 WASM 大小 ≤128KB |
-| 固件版本不匹配 | API 不兼容 | 检查 `/wasm/status` 响应格式 |
+| 网络超时 | 测试失败 | 可配置 timeout 参数 |
+| 槽位竞争 | 模块冲突 | 顺序执行，每批后重置 |
+| 内存限制 | 大模块加载失败 | 限制 2 页内存 |
+| 固件版本不匹配 | API 不兼容 | 检查 status 响应格式 |
 
-### 边界条件
+### 6.2 边界条件
 
-1. **模块大小限制**：合成模块 ≤800 字节，但实际 Rust 编译模块可达 128KB
-2. **槽位数量**：假设 4 槽位，实际取决于 `CONFIG_WASM_MAX_MODULES`
-3. **事件验证**：仅验证事件数量，不验证事件内容正确性
-4. **时间精度**：3 秒等待时间可能不足以捕获慢速模块的执行
+1. **设备发现**: 扫描 192.168.1.1-80，超时 0.3s 每主机
+2. **模块大小**: 生成的 WASM 模块 200-800 字节
+3. **执行时间**: 每批等待 3 秒收集执行数据
+4. **槽位数量**: 假设 4 个 WASM 槽位
 
-### 改进建议
+### 6.3 改进建议
 
-1. **增强验证**
-   - 添加事件值范围验证
-   - 验证事件 ID 与模块声明一致
-   - 检查内存使用是否超标
+1. **并发测试**: 当前顺序执行，可并行化不同 ESP32 设备的测试
+2. **更详细的指标**: 添加 P50/P99 延迟百分位统计
+3. **模块签名验证**: 集成 Ed25519 签名验证测试
+4. **CI/CD 集成**: 添加 JUnit XML 输出格式
+5. **配置化**: 将 CATEGORY_MODULES 移至外部 JSON 配置
+6. **重试机制**: 添加失败模块的自动重试逻辑
+7. **内存分析**: 添加 WASM 内存使用监控
 
-2. **并发优化**
-   - 支持并行上传多个模块
-   - 异步轮询槽位状态
+### 6.4 测试覆盖率缺口
 
-3. **覆盖率扩展**
-   - 添加 `on_init` 和 `on_timer` 导出测试
-   - 测试错误处理路径（无效 WASM）
-   - 测试预算超支行为
+- 未测试 WASM 模块的 Ed25519 签名验证路径
+- 未测试边界内存条件（接近 128KB 限制）
+- 未测试异常输入处理（损坏的 WASM）
+- 未测试长时间运行稳定性
 
-4. **CI 集成**
-   - 添加 `--ci-mode` 标志，输出 JUnit XML
-   - 支持测试固件自动刷写
-   - 集成 QEMU 测试模式
+---
 
-5. **安全加固**
-   - 添加固件签名验证
-   - 支持 TLS 通信
-   - 测试签名验证绕过防护
+## 附录: 命令行用法
+
+```bash
+# 基本测试
+python scripts/esp32_wasm_test.py --host 192.168.1.71 --port 8032
+
+# 自动发现设备
+python scripts/esp32_wasm_test.py --discover
+
+# 测试完整 Rust WASM 库
+python scripts/esp32_wasm_test.py --wasm rust-port/wifi-densepose-rs/target/wasm32-unknown-unknown/release/edge_library.wasm
+
+# 指定子网扫描
+python scripts/esp32_wasm_test.py --discover --subnet 10.0.0
+```

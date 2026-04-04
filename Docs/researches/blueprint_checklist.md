@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:31:51 +0800
+Generated at: 2026-04-05 07:31:56 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -871,7 +871,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_iii.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_iv.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_v.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_vi.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_vi.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/types.rs
 - [x] [FILE] scripts/apnea-detector.js
 - [x] [FILE] scripts/benchmark-model.py
@@ -895,13 +895,13 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] scripts/material-classifier.js
 - [x] [FILE] scripts/material-detector.js
 - [x] [FILE] scripts/mesh-graph-transformer.js
-- [ ] [FILE] scripts/mincut-person-counter.js
+- [x] [FILE] scripts/mincut-person-counter.js
 - [ ] [FILE] scripts/mmwave_fusion_bridge.py
 - [x] [FILE] scripts/passive-radar.js
 - [x] [FILE] scripts/provision.py
 - [x] [FILE] scripts/publish-huggingface.py
 - [x] [FILE] scripts/publish-huggingface.sh
-- [ ] [FILE] scripts/qemu-chaos-test.sh
+- [x] [FILE] scripts/qemu-chaos-test.sh
 - [ ] [FILE] scripts/qemu-cli.sh
 - [ ] [FILE] scripts/qemu-esp32s3-test.sh
 - [ ] [FILE] scripts/qemu-mesh-test.sh
@@ -921,15 +921,15 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] scripts/swarm_presets/heterogeneous.yaml
 - [x] [FILE] scripts/swarm_presets/large_mesh.yaml
 - [x] [FILE] scripts/swarm_presets/line_relay.yaml
-- [ ] [FILE] scripts/swarm_presets/ring_fault.yaml
+- [x] [FILE] scripts/swarm_presets/ring_fault.yaml
 - [ ] [FILE] scripts/swarm_presets/smoke.yaml
 - [ ] [FILE] scripts/swarm_presets/standard.yaml
 - [x] [FILE] scripts/through-wall-detector.js
 - [x] [FILE] scripts/train-camera-free.js
 - [ ] [FILE] scripts/train-ruvllm.js
 - [ ] [FILE] scripts/train-wiflow.js
-- [ ] [FILE] scripts/training-config-sweep.json
-- [ ] [FILE] scripts/validate_mesh_test.py
+- [x] [FILE] scripts/training-config-sweep.json
+- [x] [FILE] scripts/validate_mesh_test.py
 - [ ] [FILE] scripts/validate_qemu_output.py
 - [ ] [FILE] scripts/wiflow-model.js
 - [ ] [FILE] ui/app.js
