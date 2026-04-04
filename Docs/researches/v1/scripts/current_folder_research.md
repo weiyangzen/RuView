@@ -1,8 +1,9 @@
-# v1/scripts 目录深度研究文档
+# WiFi-DensePose v1/scripts 目录深度研究文档
 
-**研究范围**: `v1/scripts/` 目录下的所有脚本文件  
-**研究日期**: 2026-04-05  
+**研究范围**: `/home/sansha/Github/RuView/v1/scripts`  
 **执行器**: kimi (k2p5)  
+**研究日期**: 2026-04-05  
+**文档版本**: 1.0
 
 ---
 
@@ -10,198 +11,181 @@
 
 ### 1.1 目录定位
 
-`v1/scripts/` 是 WiFi-DensePose 项目的**测试与验证脚本目录**，位于项目 v1 版本的根目录下。该目录包含用于 API 端点测试、监控验证、WebSocket 流测试以及部署/集成验证的独立可执行脚本。
+`v1/scripts` 目录是 WiFi-DensePose 项目的**测试与验证脚本集合**，位于项目 v1 版本的核心代码之外，专门用于：
 
-### 1.2 核心职责
+- **API 端点功能测试**: 验证 REST API 和 WebSocket 端点的正确性
+- **系统集成验证**: 检查整个系统的组件集成状态
+- **部署前验证**: 在 Kubernetes 环境中验证部署状态
+- **监控功能测试**: 验证系统健康检查和指标收集功能
 
-| 职责类别 | 说明 |
-|---------|------|
-| **API 功能测试** | 验证 REST API 端点的可用性、响应格式和性能 |
-| **监控指标验证** | 检查系统健康状态、资源使用情况和性能指标 |
-| **WebSocket 流测试** | 测试实时数据流的连接、消息传输和错误处理 |
-| **部署验证** | Kubernetes 部署状态检查和资源验证 |
-| **集成验证** | 端到端系统集成测试，包括包结构、依赖、配置和数据库 |
+### 1.2 使用场景
 
-### 1.3 使用场景
+| 场景 | 触发条件 | 执行脚本 |
+|------|----------|----------|
+| 开发阶段 API 测试 | 代码修改后手动执行 | `test_api_endpoints.py`, `test_websocket_streaming.py` |
+| 持续集成验证 | CI/CD 流程自动触发 | `validate-integration.sh` |
+| 生产部署验证 | 部署完成后手动执行 | `validate-deployment.sh` |
+| 监控功能验证 | 系统维护期间 | `test_monitoring.py` |
 
-1. **开发阶段**: 开发者在本地启动服务后运行 `test_api_endpoints.py` 快速验证功能
-2. **CI/CD 流水线**: 在部署前运行 `validate-deployment.sh` 和 `validate-integration.sh`
-3. **运维监控**: 使用 `test_monitoring.py` 定期检查系统健康状态
-4. **实时流调试**: 使用 `test_websocket_streaming.py` 验证 WebSocket 连接和数据流
+### 1.3 目录结构
+
+```
+v1/scripts/
+├── test_api_endpoints.py          # API 端点测试脚本 (376 行)
+├── test_websocket_streaming.py    # WebSocket 流测试脚本 (157 行)
+├── test_monitoring.py             # 监控功能测试脚本 (366 行)
+├── validate-integration.sh        # 集成验证脚本 (458 行)
+├── validate-deployment.sh         # 部署验证脚本 (398 行)
+└── api_test_results_*.json        # 测试结果输出文件 (运行时生成)
+```
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 文件清单与功能概述
+### 2.1 test_api_endpoints.py
 
-```
-v1/scripts/
-├── test_api_endpoints.py          # API 端点综合测试脚本
-├── test_monitoring.py             # 监控端点测试脚本
-├── test_websocket_streaming.py    # WebSocket 流测试脚本
-├── validate-deployment.sh         # Kubernetes 部署验证脚本
-├── validate-integration.sh        # 系统集成验证脚本
-└── api_test_results_*.json        # 历史测试结果文件（5个）
-```
-
-### 2.2 各脚本详细功能
-
-#### 2.2.1 `test_api_endpoints.py` (376行)
-
-**目的**: 全面测试 WiFi-DensePose REST API 的所有端点
+**核心目的**: 全面测试 WiFi-DensePose REST API 的所有端点
 
 **测试覆盖范围**:
 
-| 端点类别 | 测试端点 | 说明 |
-|---------|---------|------|
-| **Health** | `GET /health/health`, `GET /health/ready` | 系统健康和就绪检查 |
-| **Pose Estimation** | `GET /api/v1/pose/current`, `POST /api/v1/pose/analyze` | 姿态估计获取和分析 |
-| **Zone Management** | `GET /api/v1/pose/zones/{id}/occupancy`, `GET /api/v1/pose/zones/summary` | 区域占用统计 |
-| **Historical Data** | `POST /api/v1/pose/historical`, `GET /api/v1/pose/activities` | 历史数据查询 |
-| **Calibration** | `GET /api/v1/pose/calibration/status`, `POST /api/v1/pose/calibrate` | 系统校准 |
-| **Statistics** | `GET /api/v1/pose/stats` | 统计分析 |
-| **Streaming** | `GET /api/v1/stream/status`, `POST /api/v1/stream/start/stop` | 流控制 |
-| **WebSocket** | `WS /api/v1/stream/pose`, `WS /api/v1/stream/events` | WebSocket 连接测试 |
-| **Documentation** | `GET /docs`, `GET /openapi.json` | API 文档 |
-| **Error Cases** | `GET /nonexistent`, `POST /api/v1/pose/analyze` (无认证) | 错误处理 |
+| 端点类别 | 具体端点 | 测试目的 |
+|----------|----------|----------|
+| 健康检查 | `/health/health`, `/health/ready` | 验证服务健康状态 |
+| 姿态估计 | `/api/v1/pose/current`, `/api/v1/pose/analyze` | 验证 CSI 到姿态的转换 |
+| 区域管理 | `/api/v1/pose/zones/{id}/occupancy`, `/api/v1/pose/zones/summary` | 验证多区域支持 |
+| 历史数据 | `/api/v1/pose/historical`, `/api/v1/pose/activities` | 验证数据持久化 |
+| 校准功能 | `/api/v1/pose/calibrate`, `/api/v1/pose/calibration/status` | 验证系统校准流程 |
+| 统计信息 | `/api/v1/pose/stats` | 验证数据分析功能 |
+| 流控制 | `/api/v1/stream/status`, `/api/v1/stream/start`, `/api/v1/stream/stop` | 验证实时流控制 |
+| WebSocket | `/api/v1/stream/pose`, `/api/v1/stream/events` | 验证实时数据流 |
+| 文档 | `/docs`, `/openapi.json` | 验证 API 文档可用性 |
 
-**核心特性**:
-- 使用 `aiohttp` 进行异步 HTTP 请求
-- 使用 `websockets` 库测试 WebSocket 连接
-- 使用 `colorama` 提供彩色终端输出
-- 自动生成带时间戳的 JSON 测试报告 (`api_test_results_{timestamp}.json`)
-- 支持响应时间测量和成功率统计
+**关键特性**:
+- 异步 HTTP 客户端 (aiohttp)
+- WebSocket 连接测试 (websockets)
+- 彩色控制台输出 (colorama)
+- JSON 测试结果持久化
+- 响应时间测量
 
-#### 2.2.2 `test_monitoring.py` (366行)
+### 2.2 test_websocket_streaming.py
 
-**目的**: 验证系统监控和可观测性功能
+**核心目的**: 专门测试 WebSocket 实时数据流功能
+
+**测试场景**:
+
+1. **姿态数据流测试** (`test_pose_streaming`)
+   - 连接 `ws://localhost:8000/api/v1/stream/pose`
+   - 参数: `zone_ids`, `min_confidence`, `max_fps`
+   - 验证消息类型: `pose_update`, `pong`
+   - 10 秒持续监听测试
+
+2. **事件流测试** (`test_event_streaming`)
+   - 连接 `ws://localhost:8000/api/v1/stream/events`
+   - 参数: `event_types`, `zone_ids`
+   - 验证事件类型过滤
+
+3. **错误处理测试** (`test_websocket_errors`)
+   - 无效端点测试
+   - 无效 JSON 处理
+
+### 2.3 test_monitoring.py
+
+**核心目的**: 验证系统监控和可观测性功能
 
 **测试内容**:
 
 | 测试方法 | 端点 | 验证内容 |
-|---------|------|---------|
-| `test_health_endpoint()` | `GET /health` | 响应结构包含 status、timestamp、components、system_metrics |
-| `test_ready_endpoint()` | `GET /ready` | 响应结构包含 ready、timestamp、checks、message |
-| `test_liveness_endpoint()` | `GET /live` | 响应结构包含 status、timestamp |
-| `test_metrics_endpoint()` | `GET /metrics` | 响应包含 cpu、memory、disk、network 指标 |
-| `test_version_endpoint()` | `GET /version` | 响应包含 name、version、environment、timestamp |
-| `test_metrics_collection()` | 多次调用 `/metrics` | 验证指标随时间变化 |
-| `test_system_load()` | 并发 20 个请求 | 验证系统在负载下的表现 |
+|----------|------|----------|
+| `test_health_endpoint` | `/health` | 状态、时间戳、组件、系统指标 |
+| `test_ready_endpoint` | `/ready` | 就绪状态、检查项、消息 |
+| `test_liveness_endpoint` | `/live` | 存活状态 |
+| `test_metrics_endpoint` | `/metrics` | CPU、内存、磁盘、网络指标 |
+| `test_version_endpoint` | `/version` | 应用名称、版本、环境 |
+| `test_metrics_collection` | `/metrics` (多次) | 指标变化趋势 |
+| `test_system_load` | `/health` (并发) | 系统负载下的稳定性 |
 
-**输出**: `monitoring_test_results.json` 包含详细测试结果和摘要
+### 2.4 validate-integration.sh
 
-#### 2.2.3 `test_websocket_streaming.py` (157行)
+**核心目的**: 在本地/CI 环境中验证完整系统集成
 
-**目的**: 测试 WebSocket 实时数据流功能
+**验证步骤** (按执行顺序):
 
-**测试场景**:
+1. **前置条件检查** (`check_prerequisites`)
+   - Python 3.9+ 版本检查
+   - 虚拟环境创建/验证
+   - 依赖包安装验证
 
-1. **`test_pose_streaming()`**: 姿态数据流测试
-   - 连接 `ws://localhost:8000/api/v1/stream/pose`
-   - 参数: `zone_ids=zone_1,zone_2`, `min_confidence=0.3`, `max_fps=10`
-   - 发送 ping 消息并等待 pong 响应
-   - 监听 10 秒，统计接收消息数
-   - 处理 `pose_update`, `pong` 消息类型
+2. **包结构验证** (`validate_package_structure`)
+   - 必需文件检查 (9 个核心文件)
+   - 目录结构检查 (12 个必需目录)
 
-2. **`test_event_streaming()`**: 事件流测试
-   - 连接 `ws://localhost:8000/api/v1/stream/events`
-   - 参数: `event_types=motion,presence`, `zone_ids=zone_1`
-   - 发送 `get_status` 请求
-   - 接收最多 5 条事件消息
+3. **导入验证** (`validate_imports`)
+   - 主包导入测试
+   - 16 个核心模块导入测试
 
-3. **`test_websocket_errors()`**: 错误处理测试
-   - 测试无效端点连接
-   - 测试发送无效 JSON 数据
+4. **配置验证** (`validate_configuration`)
+   - 配置加载测试
+   - 环境变量解析
 
-#### 2.2.4 `validate-deployment.sh` (398行)
+5. **数据库验证** (`validate_database`)
+   - 数据库连接测试
+   - 模型初始化验证
 
-**目的**: Kubernetes 部署状态验证
+6. **API 端点验证** (`validate_api_endpoints`)
+   - 启动 Uvicorn 服务器 (端口 8888)
+   - 测试 4 个关键端点
 
-**验证流程**:
+7. **CLI 验证** (`validate_cli`)
+   - help 命令
+   - version 命令
+   - config validate 命令
 
-```bash
-检查 kubectl 配置 → 验证命名空间 → 验证 Deployments → 验证 Services
-    → 验证 Ingress → 验证 ConfigMaps/Secrets → 验证 HPA
-    → 测试健康端点 → 验证监控栈 → 验证日志栈 → 检查资源使用
-```
+8. **后台任务验证** (`validate_background_tasks`)
+   - cleanup 管理器
+   - monitoring 管理器
+   - backup 管理器
 
-**检查项详情**:
+9. **集成测试执行** (`run_integration_tests`)
+   - pytest 执行 tests/integration/
 
-| 检查函数 | 功能 | 命令/方法 |
-|---------|------|----------|
-| `check_kubectl()` | 验证 kubectl 可用性和集群连接 | `kubectl cluster-info` |
-| `validate_namespace()` | 检查命名空间存在 | `kubectl get namespace` |
-| `validate_deployments()` | 验证 Deployment 就绪状态 | `kubectl wait --for=condition=available` |
-| `validate_services()` | 验证 Service 端点 | `kubectl get endpoints` |
-| `validate_ingress()` | 验证 Ingress 配置和地址 | `kubectl get ingress` |
-| `validate_config()` | 验证 ConfigMaps 和 Secrets | `kubectl get configmaps/secrets` |
-| `validate_hpa()` | 验证 HPA 状态 | `kubectl get hpa` |
-| `test_health_endpoints()` | 测试 Pod 健康端点 | `kubectl port-forward` + `curl` |
-| `validate_monitoring()` | 验证 Prometheus/Grafana | `kubectl get deployment` |
-| `validate_logging()` | 验证 Fluentd DaemonSet | `kubectl get daemonset` |
-| `check_resource_usage()` | 检查节点和 Pod 资源使用 | `kubectl top nodes/pods` |
+10. **包构建验证** (`validate_package_build`)
+    - python -m build
+    - twine check
 
-**配置变量**:
-- `NAMESPACE="wifi-densepose"`
-- `MONITORING_NAMESPACE="monitoring"`
-- `TIMEOUT=300` (秒)
+### 2.5 validate-deployment.sh
 
-#### 2.2.5 `validate-integration.sh` (458行)
+**核心目的**: 在 Kubernetes 环境中验证生产部署
 
-**目的**: 端到端系统集成验证
+**验证范围**:
 
-**验证阶段**:
-
-```bash
-检查前置条件 → 验证包结构 → 验证导入 → 验证配置
-    → 验证数据库 → 验证 API 端点 → 验证 CLI
-    → 验证后台任务 → 运行集成测试 → 验证包构建
-    → 生成报告
-```
-
-**详细验证内容**:
-
-| 阶段 | 验证项 | 实现方式 |
-|------|--------|---------|
-| **Prerequisites** | Python 3.9+, 虚拟环境, 依赖安装 | `python3 --version`, `pip list` |
-| **Package Structure** | 必需文件和目录存在性检查 | `test -f/-d` |
-| **Imports** | 核心模块可导入性 | `python -c "import module"` |
-| **Configuration** | 配置加载和验证 | `python -c "from src.config.settings import get_settings"` |
-| **Database** | 数据库连接和模型 | `asyncio.run(test_db())` |
-| **API Endpoints** | 端点可用性 | `curl` 测试 |
-| **CLI** | 命令行接口 | `python -m src.cli --help` |
-| **Background Tasks** | 清理/监控/备份管理器 | `asyncio.run(test_tasks())` |
-| **Integration Tests** | pytest 集成测试 | `python -m pytest tests/integration/` |
-| **Package Build** | 包构建和检查 | `python -m build`, `twine check` |
-
-**环境变量**:
-- `WIFI_DENSEPOSE_ENVIRONMENT=test`
-- `WIFI_DENSEPOSE_DATABASE_URL=sqlite+aiosqlite:///test_integration.db`
+| 验证项 | kubectl 资源 | 验证内容 |
+|--------|--------------|----------|
+| kubectl 配置 | - | 可用性和集群连接 |
+| Namespace | `wifi-densepose`, `monitoring` | 存在性 |
+| Deployments | 所有 deployment | 就绪副本数检查 |
+| Services | 所有 service | Endpoint 存在性 |
+| Ingress | 所有 ingress | 主机配置和地址分配 |
+| ConfigMaps/Secrets | 所有 configmap/secret | 配置存在性 |
+| HPA | 所有 hpa | 副本数状态 |
+| 健康端点 | Pod 端口转发 | HTTP 200 响应 |
+| 监控栈 | prometheus, grafana | 运行状态 |
+| 日志栈 | fluentd DaemonSet | 节点覆盖状态 |
+| 资源使用 | nodes, pods | CPU/内存使用率 |
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 关键技术栈
+### 3.1 关键流程
 
-| 技术 | 用途 | 版本要求 |
-|------|------|---------|
-| Python 3.9+ | 脚本执行环境 | >= 3.9 |
-| aiohttp | 异步 HTTP 客户端 | - |
-| websockets | WebSocket 客户端 | - |
-| colorama | 终端彩色输出 | - |
-| pytest | 测试框架 | - |
-| kubectl | Kubernetes 控制 | - |
-| curl | HTTP 请求工具 | - |
-
-### 3.2 关键流程
-
-#### 3.2.1 API 测试流程 (`test_api_endpoints.py`)
+#### 3.1.1 API 测试流程 (test_api_endpoints.py)
 
 ```python
+# 核心测试类: APITester
 class APITester:
-    def __init__(self, base_url="http://localhost:8000"):
+    def __init__(self, base_url: str = "http://localhost:8000"):
+        self.session = None  # aiohttp.ClientSession
         self.results = {
             "total_tests": 0,
             "passed": 0,
@@ -211,393 +195,645 @@ class APITester:
         }
     
     async def test_endpoint(self, method, endpoint, expected_status=200, ...):
-        # 1. 构建请求 URL
-        # 2. 发送异步请求并计时
-        # 3. 解析 JSON 响应
-        # 4. 验证状态码
-        # 5. 记录结果到 self.results
+        # 1. 构造请求 URL
+        # 2. 发送异步 HTTP 请求
+        # 3. 测量响应时间
+        # 4. 解析 JSON 响应
+        # 5. 验证状态码
+        # 6. 记录测试结果
         
     async def test_websocket_endpoint(self, endpoint, ...):
-        # 1. 构建 ws:// URL
+        # 1. 构造 ws:// URL
         # 2. 建立 WebSocket 连接
         # 3. 发送订阅消息
-        # 4. 等待响应并验证
-        # 5. 记录结果
+        # 4. 等待响应
+        # 5. 验证连接成功
 ```
 
-#### 3.2.2 WebSocket 流处理流程
+**测试结果数据结构**:
+```json
+{
+  "test_name": "GET /health/health",
+  "description": "System health check",
+  "url": "http://localhost:8000/health/health",
+  "method": "GET",
+  "expected_status": 200,
+  "actual_status": 200,
+  "response_time_ms": 12.34,
+  "response_data": {...},
+  "success": true,
+  "timestamp": "2026-04-05T05:14:15.973137"
+}
+```
+
+#### 3.1.2 WebSocket 测试流程 (test_websocket_streaming.py)
 
 ```python
-# 连接建立
-async with websockets.connect(uri) as websocket:
-    # 1. 等待连接确认消息
-    response = await websocket.recv()
+async def test_pose_streaming():
+    # URI 构造: ws://localhost:8000/api/v1/stream/pose
+    # 查询参数: zone_ids=zone_1,zone_2&min_confidence=0.3&max_fps=10
     
-    # 2. 发送 ping/订阅消息
-    await websocket.send(json.dumps({"type": "ping"}))
-    
-    # 3. 消息接收循环
-    while time_elapsed < timeout:
-        try:
+    async with websockets.connect(uri) as websocket:
+        # 1. 接收连接确认
+        response = await websocket.recv()
+        
+        # 2. 发送 ping 消息
+        await websocket.send(json.dumps({"type": "ping"}))
+        
+        # 3. 持续监听 10 秒
+        while elapsed_time < 10:
             message = await asyncio.wait_for(websocket.recv(), timeout=1.0)
-            data = json.loads(message)
-            # 处理不同消息类型
-        except asyncio.TimeoutError:
-            continue
+            # 处理 pose_update, pong 消息类型
 ```
 
-#### 3.2.3 Kubernetes 验证流程
+#### 3.1.3 集成验证流程 (validate-integration.sh)
 
 ```bash
-# 部署验证核心逻辑
-for deployment in $(kubectl get deployments -n $NAMESPACE); do
-    # 等待就绪条件
-    kubectl wait --for=condition=available --timeout=${TIMEOUT}s deployment/$deployment
-    
-    # 检查副本数匹配
-    ready=$(kubectl get deployment $deployment -o jsonpath='{.status.readyReplicas}')
-    desired=$(kubectl get deployment $deployment -o jsonpath='{.spec.replicas}')
-    [ "$ready" = "$desired" ] || failed=1
-done
+# 执行流程 (main 函数)
+trap cleanup EXIT  # 设置退出清理
+
+check_prerequisites           # Python 3.9+, venv, 依赖
+validate_package_structure    # 文件/目录结构
+validate_imports             # Python 导入测试
+validate_configuration       # 配置加载
+validate_database            # 数据库连接
+validate_api_endpoints       # 启动服务器 + 端点测试
+validate_cli                 # CLI 命令测试
+validate_background_tasks    # 后台任务管理器
+run_integration_tests        # pytest 集成测试
+validate_package_build       # 构建 + 检查
+generate_report              # 生成 Markdown 报告
 ```
 
-### 3.3 数据结构
+#### 3.1.4 部署验证流程 (validate-deployment.sh)
 
-#### 3.3.1 API 测试结果结构
+```bash
+# 核心验证逻辑
+checks=(
+    "check_kubectl"                    # kubectl 可用性
+    "validate_namespace $NAMESPACE"    # 命名空间存在
+    "validate_deployments"             # Deployment 就绪状态
+    "validate_services"                # Service Endpoint 检查
+    "validate_ingress"                 # Ingress 配置检查
+    "validate_config"                  # ConfigMap/Secret 检查
+    "validate_hpa"                     # HPA 状态检查
+    "test_health_endpoints"            # Pod 健康端点测试
+    "validate_monitoring"              # Prometheus/Grafana
+    "validate_logging"                 # Fluentd DaemonSet
+    "check_resource_usage"             # 资源使用率
+)
 
-```json
-{
-  "total_tests": 26,
-  "passed": 18,
-  "failed": 8,
-  "errors": [],
-  "test_details": [
-    {
-      "test_name": "GET /health/health",
-      "description": "System health check",
-      "url": "http://localhost:8000/health/health",
-      "method": "GET",
-      "expected_status": 200,
-      "actual_status": 200,
-      "response_time_ms": 1006.53,
-      "response_data": { ... },
-      "success": true,
-      "timestamp": "2025-06-09T16:29:28.469277"
-    }
-  ]
-}
+# 每个检查返回 0 (成功) 或 1 (失败)
+# 最终生成通过/失败统计报告
 ```
 
-#### 3.3.2 健康检查响应结构
+### 3.2 数据结构
 
-```json
-{
-  "status": "healthy|degraded|unhealthy",
-  "timestamp": "2025-06-09T16:29:27.466249",
-  "uptime_seconds": 0.0,
-  "components": {
-    "hardware": { "name": "...", "status": "...", "message": "..." },
-    "pose": { "name": "...", "status": "...", "message": "..." },
-    "stream": { "name": "...", "status": "...", "message": "..." }
-  },
-  "system_metrics": {
-    "cpu": { "percent": 21.0, "count": 2 },
-    "memory": { "total_gb": 7.75, "available_gb": 3.97, "percent": 48.8 },
-    "disk": { "total_gb": 31.33, "free_gb": 7.09, "percent": 72.21 },
-    "network": { "bytes_sent": 165276815, "bytes_recv": 38388366888 }
-  }
-}
+#### 3.2.1 API 请求/响应模型
+
+**姿态估计请求** (Pydantic BaseModel):
+```python
+class PoseEstimationRequest(BaseModel):
+    zone_ids: Optional[List[str]]          # 特定区域分析
+    confidence_threshold: Optional[float]  # 0.0-1.0 置信度阈值
+    max_persons: Optional[int]             # 1-50 最大检测人数
+    include_keypoints: bool = True         # 包含关键点数据
+    include_segmentation: bool = False     # 包含 DensePose 分割掩码
 ```
 
-### 3.4 协议与命令
+**姿态估计响应**:
+```python
+class PoseEstimationResponse(BaseModel):
+    timestamp: datetime
+    frame_id: str
+    persons: List[PersonPose]              # 检测到的人员列表
+    zone_summary: Dict[str, int]           # 每区域人数统计
+    processing_time_ms: float
+    metadata: Dict[str, Any]
 
-#### 3.4.1 WebSocket 消息协议
+class PersonPose(BaseModel):
+    person_id: str
+    confidence: float
+    bounding_box: Dict[str, float]         # {x, y, width, height}
+    keypoints: Optional[List[Dict]]        # [{name, x, y, confidence}, ...]
+    segmentation: Optional[Dict[str, Any]] # DensePose 分割数据
+    zone_id: Optional[str]
+    activity: Optional[str]
+    timestamp: datetime
+```
+
+#### 3.2.2 WebSocket 消息协议
 
 **客户端 → 服务器**:
 ```json
 {"type": "ping"}
-{"type": "update_config", "config": {...}}
+{"type": "update_config", "config": {"min_confidence": 0.8}}
 {"type": "get_status"}
 {"type": "disconnect"}
 ```
 
 **服务器 → 客户端**:
 ```json
-{"type": "connection_established", "client_id": "...", "timestamp": "...", "config": {...}}
-{"type": "pong", "timestamp": "..."}
+{"type": "connection_established", "client_id": "...", "config": {...}}
 {"type": "pose_update", "frame_id": "...", "persons": [...], "zone_summary": {...}}
+{"type": "pong", "timestamp": "..."}
 {"type": "error", "message": "..."}
 ```
 
-#### 3.4.2 关键 Shell 命令
+#### 3.2.3 健康检查响应
 
+```python
+class SystemHealth(BaseModel):
+    status: str                            # healthy/degraded/unhealthy
+    timestamp: datetime
+    uptime_seconds: float
+    components: Dict[str, ComponentHealth] # hardware, pose, stream
+    system_metrics: Dict[str, Any]         # cpu, memory, disk, network
+
+class ComponentHealth(BaseModel):
+    name: str
+    status: str                            # healthy/degraded/unhealthy/unavailable
+    message: Optional[str]
+    last_check: datetime
+    uptime_seconds: Optional[float]
+    metrics: Optional[Dict[str, Any]]
+```
+
+### 3.3 协议与命令
+
+#### 3.3.1 HTTP API 协议
+
+| 方法 | 端点 | 认证 | 描述 |
+|------|------|------|------|
+| GET | `/health/health` | 可选 | 系统健康检查 |
+| GET | `/health/ready` | 可选 | 就绪探针 |
+| GET | `/health/live` | 无 | 存活探针 |
+| GET | `/health/metrics` | 可选 | 系统指标 |
+| GET | `/api/v1/pose/current` | 可选 | 当前姿态估计 |
+| POST | `/api/v1/pose/analyze` | 必需 | 自定义参数分析 |
+| GET | `/api/v1/pose/zones/{id}/occupancy` | 可选 | 区域占用率 |
+| POST | `/api/v1/pose/historical` | 必需 | 历史数据查询 |
+| POST | `/api/v1/stream/start` | 必需 | 启动流服务 |
+| POST | `/api/v1/stream/stop` | 必需 | 停止流服务 |
+
+#### 3.3.2 WebSocket 协议
+
+**连接 URL 格式**:
+```
+ws://{host}:{port}/api/v1/stream/pose?zone_ids={zones}&min_confidence={threshold}&max_fps={fps}&token={auth_token}
+ws://{host}:{port}/api/v1/stream/events?event_types={types}&zone_ids={zones}&token={auth_token}
+```
+
+**连接管理**:
+- 连接时发送 `connection_established` 确认
+- 支持 `ping`/`pong` 心跳机制
+- 支持运行时配置更新 (`update_config`)
+- 正常断开发送 `disconnect` 消息
+
+#### 3.3.3 Shell 命令
+
+**集成验证命令**:
 ```bash
-# 端口转发测试
-kubectl port-forward pod/$pod 8080:8080 -n $NAMESPACE &
-curl -f http://localhost:8080/health
+# 执行完整集成验证
+./v1/scripts/validate-integration.sh
 
-# 资源使用检查
-kubectl top nodes 2>/dev/null || echo "Metrics server not available"
-kubectl top pods -n $NAMESPACE 2>/dev/null || echo "Metrics server not available"
+# 环境变量
+export WIFI_DENSEPOSE_ENVIRONMENT=test
+export WIFI_DENSEPOSE_DATABASE_URL="sqlite+aiosqlite:///test_integration.db"
 
-# 虚拟环境激活和依赖安装
-source "$VENV_PATH/bin/activate"
-pip install -e ".[dev]"
+# 后台启动服务器
+python -m uvicorn src.app:app --host 127.0.0.1 --port 8888 --log-level error &
+```
+
+**部署验证命令**:
+```bash
+# Kubernetes 部署验证
+./v1/scripts/validate-deployment.sh
+
+# 依赖
+kubectl cluster-info                    # 集群连接检查
+kubectl get namespace wifi-densepose    # 命名空间检查
+kubectl wait --for=condition=available --timeout=300s deployment/{name}  # 就绪等待
+kubectl port-forward pod/{name} 8080:8080  # 端口转发测试
+```
+
+**Python 测试命令**:
+```bash
+# API 端点测试
+cd v1 && python scripts/test_api_endpoints.py
+
+# WebSocket 测试
+cd v1 && python scripts/test_websocket_streaming.py
+
+# 监控测试
+cd v1 && python scripts/test_monitoring.py http://localhost:8000
+
+# 依赖安装
+pip install aiohttp websockets colorama
 ```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 被测试的核心文件
-
-| 脚本 | 测试目标文件 | 路径 |
-|------|-------------|------|
-| `test_api_endpoints.py` | API 主应用 | `v1/src/api/main.py` |
-| | 健康检查路由 | `v1/src/api/routers/health.py` |
-| | 姿态估计路由 | `v1/src/api/routers/pose.py` |
-| | 流路由 | `v1/src/api/routers/stream.py` |
-| | WebSocket 处理器 | `v1/src/api/websocket/pose_stream.py` |
-| | 连接管理器 | `v1/src/api/websocket/connection_manager.py` |
-| `test_monitoring.py` | 健康检查路由 | `v1/src/api/routers/health.py` |
-| `test_websocket_streaming.py` | WebSocket 流路由 | `v1/src/api/routers/stream.py` |
-| | 连接管理器 | `v1/src/api/websocket/connection_manager.py` |
-
-### 4.2 依赖注入和服务层
+### 4.1 脚本文件引用关系
 
 ```
-v1/src/api/dependencies.py
-├── get_pose_service() → PoseService
-├── get_stream_service() → StreamService
-├── get_hardware_service() → HardwareService
-├── get_current_user() → Optional[Dict]
-└── require_auth() → Dict
+test_api_endpoints.py
+├── 被调用方 (API 端点实现)
+│   ├── src/api/routers/health.py      # /health/* 端点
+│   ├── src/api/routers/pose.py        # /api/v1/pose/* 端点
+│   ├── src/api/routers/stream.py      # /api/v1/stream/* 端点
+│   └── src/api/websocket/pose_stream.py  # WebSocket 处理
+├── 依赖注入
+│   └── src/api/dependencies.py        # get_pose_service, get_stream_service
+└── 服务层
+    ├── src/services/pose_service.py   # 姿态估计服务
+    └── src/services/stream_service.py # 流服务
+
+test_websocket_streaming.py
+├── 被调用方
+│   └── src/api/routers/stream.py      # WebSocket 端点定义
+├── 连接管理
+│   └── src/api/websocket/connection_manager.py  # ConnectionManager
+└── 流处理
+    └── src/api/websocket/pose_stream.py  # PoseStreamHandler
+
+test_monitoring.py
+├── 被调用方
+│   └── src/api/routers/health.py      # /health, /metrics, /version
+└── 系统指标
+    └── psutil (外部库)                # CPU/内存/磁盘/网络指标
+
+validate-integration.sh
+├── 被调用方 (Python 模块)
+│   ├── src/config/settings.py         # 配置加载
+│   ├── src/database/connection.py     # 数据库连接
+│   ├── src/tasks/cleanup.py           # 清理任务管理器
+│   ├── src/tasks/monitoring.py        # 监控任务管理器
+│   └── src/tasks/backup.py            # 备份任务管理器
+├── CLI 入口
+│   └── src/cli.py                     # 命令行接口
+└── 测试套件
+    └── tests/integration/             # pytest 集成测试
+
+validate-deployment.sh
+├── Kubernetes 资源
+│   ├── Namespace: wifi-densepose, monitoring
+│   ├── Deployments: wifi-densepose, prometheus-server, grafana
+│   ├── Services: 所有服务
+│   ├── Ingress: 所有入口
+│   ├── ConfigMaps/Secrets: 配置和密钥
+│   └── HPA: 水平自动伸缩
+└── 应用健康端点
+    └── Pod:8080/health                # 端口转发测试
 ```
 
-### 4.3 服务层实现
+### 4.2 核心代码路径
 
-```
-v1/src/services/
-├── pose_service.py      # 姿态估计服务 (856行)
-├── stream_service.py    # 流服务 (397行)
-└── hardware_service.py  # 硬件服务
+**API 路由注册** (`src/api/main.py` 或 `src/app.py`):
+```python
+from src.api.routers import health, pose, stream
+
+app.include_router(health.router, prefix="/health", tags=["health"])
+app.include_router(pose.router, prefix="/api/v1/pose", tags=["pose"])
+app.include_router(stream.router, prefix="/api/v1/stream", tags=["stream"])
 ```
 
-### 4.4 配置层
+**WebSocket 路由** (`src/api/routers/stream.py`):
+```python
+@router.websocket("/pose")
+async def websocket_pose_stream(websocket: WebSocket, ...):
+    # 使用 connection_manager 管理连接
+    client_id = await connection_manager.connect(...)
+    
+@router.websocket("/events")
+async def websocket_events_stream(websocket: WebSocket, ...):
+    # 事件流处理
+```
 
+**服务依赖注入** (`src/api/dependencies.py`):
+```python
+@lru_cache()
+def get_pose_service() -> PoseService:
+    settings = get_settings()
+    domain_config = get_domain_config()
+    return PoseService(settings=settings, domain_config=domain_config)
 ```
-v1/src/config/
-├── settings.py          # Pydantic 设置 (437行)
-└── domains.py           # 域配置
+
+**配置加载** (`src/config/settings.py`):
+```python
+class Settings(BaseSettings):
+    app_name: str = "WiFi-DensePose API"
+    version: str = "1.0.0"
+    environment: str = "development"
+    # ... 150+ 配置项
+
+@lru_cache()
+def get_settings() -> Settings:
+    settings = Settings()
+    settings.create_directories()
+    return settings
 ```
+
+### 4.3 测试结果输出路径
+
+| 脚本 | 输出文件 | 格式 |
+|------|----------|------|
+| test_api_endpoints.py | `scripts/api_test_results_{timestamp}.json` | JSON |
+| test_monitoring.py | `monitoring_test_results.json` | JSON |
+| validate-integration.sh | `integration_report.md` | Markdown |
+| validate-deployment.sh | 控制台输出 | 文本 |
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 内部依赖关系
+### 5.1 Python 依赖
 
+**测试脚本依赖**:
 ```
-scripts/
-├── test_api_endpoints.py
-│   └── 依赖: src.api.main, src.api.routers.*, src.api.websocket.*
-├── test_monitoring.py
-│   └── 依赖: src.api.routers.health
-├── test_websocket_streaming.py
-│   └── 依赖: src.api.websocket.connection_manager, src.api.routers.stream
-├── validate-deployment.sh
-│   └── 依赖: kubectl, curl, Kubernetes 集群
-└── validate-integration.sh
-    └── 依赖: python3, pip, venv, pytest, build, twine
+aiohttp>=3.9.0          # 异步 HTTP 客户端
+websockets>=12.0        # WebSocket 客户端
+colorama>=0.4.6         # 彩色终端输出
+pytest>=7.4.0           # 测试框架 (集成测试)
+pytest-asyncio>=0.21.0  # 异步测试支持
 ```
 
-### 5.2 外部系统交互
+**被测系统依赖** (关键):
+```
+fastapi>=0.104.0        # Web 框架
+uvicorn[standard]>=0.24.0  # ASGI 服务器
+pydantic>=2.5.0         # 数据验证
+pydantic-settings>=2.1.0  # 配置管理
+psutil>=5.9.0           # 系统指标收集
+torch>=2.1.0            # 深度学习框架
+numpy>=1.24.0           # 数值计算
+sqlalchemy>=2.0.0       # ORM
+asyncpg>=0.29.0         # PostgreSQL 驱动
+redis>=5.0.0            # Redis 客户端
+```
 
-| 外部系统 | 交互方式 | 用途 |
-|---------|---------|------|
-| **WiFi-DensePose API** | HTTP/WebSocket | 功能测试 |
-| **Kubernetes API** | kubectl | 部署验证 |
-| **Prometheus** | kubectl port-forward | 监控验证 |
-| **Grafana** | kubectl port-forward | 监控验证 |
-| **Fluentd** | kubectl get daemonset | 日志验证 |
-| **SQLite/PostgreSQL** | SQLAlchemy | 数据库验证 |
-| **Redis** | redis-py | 缓存验证 |
+### 5.2 外部服务依赖
 
-### 5.3 Python 依赖包
+| 服务 | 用途 | 配置项 |
+|------|------|--------|
+| PostgreSQL | 主数据库 | `database_url` 或 `db_host/db_name/db_user` |
+| SQLite | 开发/测试/降级 | `sqlite_fallback_path` |
+| Redis | 缓存/限流 | `redis_url` 或 `redis_host/redis_port` |
+| Kubernetes API | 部署验证 | `kubectl` 命令行工具 |
+| Uvicorn | ASGI 服务器 | 集成验证时临时启动 |
 
-```python
-# test_api_endpoints.py
-import aiohttp          # 异步 HTTP 客户端
-import websockets       # WebSocket 客户端
-import colorama         # 终端彩色输出
+### 5.3 网络依赖
 
-# test_monitoring.py
-import aiohttp          # 异步 HTTP 客户端
+**脚本运行时网络要求**:
 
-# test_websocket_streaming.py
-import websockets       # WebSocket 客户端
+| 脚本 | 目标地址 | 协议 | 用途 |
+|------|----------|------|------|
+| test_api_endpoints.py | localhost:8000 | HTTP/REST | API 端点测试 |
+| test_api_endpoints.py | localhost:8000 | WebSocket | 实时流测试 |
+| test_websocket_streaming.py | localhost:8000 | WebSocket | WebSocket 专项测试 |
+| test_monitoring.py | localhost:8000 | HTTP/REST | 监控端点测试 |
+| validate-integration.sh | localhost:8888 | HTTP/REST | 临时服务器测试 |
+| validate-deployment.sh | K8s Pod IP:8080 | HTTP/REST (端口转发) | Pod 健康检查 |
+
+### 5.4 文件系统依赖
+
+**集成验证脚本依赖**:
+```
+v1/
+├── src/__init__.py              # 包版本
+├── src/app.py                   # FastAPI 应用
+├── src/config/settings.py       # 配置
+├── src/database/connection.py   # 数据库
+├── src/tasks/*.py               # 后台任务
+├── src/cli.py                   # CLI 入口
+├── tests/integration/           # 集成测试
+├── pyproject.toml               # 项目配置
+└── setup.py                     # 安装脚本
 ```
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 已知问题与风险
+### 6.1 已知风险
 
-#### 6.1.1 从测试结果中发现的问题
+#### 6.1.1 测试脚本风险
 
-根据 `api_test_results_20250609_162928.json`:
+| 风险 | 影响 | 缓解措施 |
+|------|------|----------|
+| 硬编码端口号 (8000, 8888) | 端口冲突导致测试失败 | 检查端口占用，支持自定义端口 |
+| 硬编码 localhost | 无法测试远程部署 | 支持通过参数指定目标地址 |
+| 无超时重试机制 | 服务启动慢时测试失败 | 增加指数退避重试 |
+| 测试结果文件累积 | 磁盘空间占用 | 添加自动清理机制 |
+| 并发执行冲突 | 多实例同时运行相互干扰 | 使用随机端口或文件锁 |
 
-| 问题 | 影响 | 位置 |
-|------|------|------|
-| `CSIData.__init__() got an unexpected keyword argument 'raw_data'` | 姿态估计端点 500 错误 | `pose_service.py` |
-| Pose Service 状态 unhealthy | 整体系统状态降级 | 健康检查端点 |
-| Stream Service 状态 unhealthy | 流功能不可用 | 健康检查端点 |
-| `/api/v1/pose/analyze` 返回 401 | 需要认证但未提供 | 认证中间件 |
+#### 6.1.2 集成验证风险
 
-#### 6.1.2 代码级风险
+| 风险 | 影响 | 缓解措施 |
+|------|------|----------|
+| `set -e` 严格模式 | 单个失败导致整体退出 | 使用 `|| true` 或更细粒度的错误处理 |
+| 后台服务器进程残留 | 僵尸进程 | 强化 cleanup 函数，使用 trap EXIT |
+| 虚拟环境激活失败 | 依赖检查误报 | 检查激活状态后再执行命令 |
+| 测试数据库残留 | 文件污染 | 确保 cleanup 删除 test_integration.db |
 
-| 风险点 | 严重程度 | 说明 |
-|--------|---------|------|
-| 硬编码 URL | 中 | `http://localhost:8000` 写死在多个脚本中 |
-| 缺乏配置化 | 中 | 测试参数（如并发数、超时时间）不可配置 |
-| 错误处理不完善 | 低 | 部分异常只打印未记录到结构化日志 |
-| 资源清理 | 中 | `validate-deployment.sh` 的 port-forward 进程可能残留 |
-| 测试数据残留 | 中 | `validate-integration.sh` 的测试数据库和日志清理依赖 trap |
+#### 6.1.3 部署验证风险
+
+| 风险 | 影响 | 缓解措施 |
+|------|------|----------|
+| kubectl 上下文错误 | 验证错误集群 | 添加当前上下文确认提示 |
+| 端口转发冲突 | 健康检查失败 | 使用随机本地端口 |
+| 无 Metrics Server | `kubectl top` 失败 | 优雅降级，仅警告 |
+| Ingress 未分配地址 | 地址检查失败 | 区分未分配和配置错误 |
 
 ### 6.2 边界条件
 
-| 边界条件 | 当前处理 | 潜在问题 |
-|---------|---------|---------|
-| API 服务未启动 | 抛出异常，记录错误 | 缺乏优雅的重试机制 |
-| WebSocket 连接超时 | 1-3 秒超时 | 在网络延迟高时可能误报失败 |
-| Kubernetes 集群不可达 | kubectl 命令失败 | 脚本会退出但错误信息不够清晰 |
-| 大量并发连接 | 20 并发测试 | 未测试更高并发场景 |
-| 大数据量历史查询 | 限制 7 天范围 | 后端可能仍有性能问题 |
+#### 6.2.1 API 测试边界
+
+```python
+# test_api_endpoints.py 边界条件
+- 响应时间测量: 依赖系统时间，可能受 NTP 同步影响
+- JSON 解析: 非 JSON 响应会记录为原始文本
+- WebSocket 超时: 3 秒硬编码，可能不适用于慢网络
+- 并发测试: 无并发控制，大量测试同时执行可能压垮服务
+```
+
+#### 6.2.2 WebSocket 测试边界
+
+```python
+# test_websocket_streaming.py 边界条件
+- 监听时长: 10 秒硬编码
+- 消息超时: 1-2 秒，可能丢失慢速消息
+- 无重连机制: 连接断开即测试失败
+- 无消息顺序验证: 仅验证消息类型，不验证序列
+```
+
+#### 6.2.3 监控测试边界
+
+```python
+# test_monitoring.py 边界条件
+- 负载测试: 20 并发请求，可能不足以触发性能问题
+- 指标变化检测: 依赖系统负载波动，可能误报
+- 内存/磁盘检查: 阈值硬编码 (90% 内存, 1GB 磁盘)
+```
 
 ### 6.3 改进建议
 
-#### 6.3.1 配置化改进
+#### 6.3.1 功能增强
 
-```python
-# 建议: 添加配置文件支持
-import os
-from dataclasses import dataclass
+1. **参数化配置**
+   ```python
+   # 建议: 支持命令行参数
+   python test_api_endpoints.py --host 192.168.1.100 --port 8080 --timeout 30
+   ```
 
-@dataclass
-class TestConfig:
-    base_url: str = os.getenv("WIFI_DP_TEST_URL", "http://localhost:8000")
-    ws_url: str = os.getenv("WIFI_DP_TEST_WS_URL", "ws://localhost:8000")
-    timeout: int = int(os.getenv("WIFI_DP_TEST_TIMEOUT", "30"))
-    concurrent_requests: int = int(os.getenv("WIFI_DP_TEST_CONCURRENT", "20"))
-    output_dir: str = os.getenv("WIFI_DP_TEST_OUTPUT", "./test_results")
-```
+2. **并发测试支持**
+   ```python
+   # 建议: 添加并发测试模式
+   async def test_concurrent_requests(self, concurrency=10):
+       # 验证服务在高并发下的稳定性
+   ```
 
-#### 6.3.2 重试机制
+3. **测试覆盖率报告**
+   ```bash
+   # 建议: 集成 coverage 工具
+   pytest tests/integration/ --cov=src --cov-report=html
+   ```
 
-```python
-# 建议: 添加指数退避重试
-from tenacity import retry, stop_after_attempt, wait_exponential
+4. **持续集成集成**
+   ```yaml
+   # 建议: GitHub Actions 工作流
+   - name: Run Integration Validation
+     run: ./v1/scripts/validate-integration.sh
+   - name: Upload Results
+     uses: actions/upload-artifact@v4
+     with:
+       path: v1/integration_report.md
+   ```
 
-@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=4, max=10))
-async def test_endpoint_with_retry(self, method, endpoint, ...):
-    # 测试逻辑
-```
+#### 6.3.2 代码质量改进
 
-#### 6.3.3 测试覆盖率扩展
+1. **类型注解完善**
+   ```python
+   # 当前: 部分函数缺少返回类型
+   async def test_endpoint(self, ...) -> Dict[str, Any]:  # 已添加
+   ```
 
-| 建议添加的测试 | 优先级 | 说明 |
-|---------------|--------|------|
-| 压力测试 | 高 | 100+ 并发连接测试 |
-| 长时间稳定性测试 | 中 | 24 小时持续运行测试 |
-| 故障恢复测试 | 中 | 模拟服务重启后的恢复 |
-| 安全测试 | 中 | SQL 注入、XSS、认证绕过 |
-| 性能基准测试 | 低 | 响应时间 P50/P95/P99 |
+2. **日志记录增强**
+   ```python
+   # 建议: 使用 structlog 替代 print
+   import structlog
+   logger = structlog.get_logger()
+   logger.info("test_completed", test_name=name, duration_ms=time)
+   ```
 
-#### 6.3.4 CI/CD 集成改进
+3. **异常处理细化**
+   ```python
+   # 建议: 区分可恢复和不可恢复错误
+   except aiohttp.ClientError as e:
+       # 网络错误，可重试
+   except json.JSONDecodeError as e:
+       # 协议错误，记录详细响应
+   ```
 
-```yaml
-# 建议: GitHub Actions 工作流示例
-name: Validation
-on: [push, pull_request]
-jobs:
-  api-test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - name: Start services
-        run: docker-compose up -d
-      - name: Wait for healthy
-        run: ./scripts/wait-for-healthy.sh
-      - name: Run API tests
-        run: python v1/scripts/test_api_endpoints.py
-      - name: Upload results
-        uses: actions/upload-artifact@v3
-        with:
-          name: api-test-results
-          path: v1/scripts/api_test_results_*.json
-```
+#### 6.3.3 架构改进
 
-#### 6.3.5 监控和告警
+1. **测试基类抽象**
+   ```python
+   # 建议: 创建统一测试基类
+   class WiFiDensePoseTester(ABC):
+       def __init__(self, base_url: str, timeout: int = 30):
+           ...
+       
+       @abstractmethod
+       async def run_tests(self) -> TestReport:
+           ...
+   ```
 
-```python
-# 建议: 集成 Prometheus 客户端
-from prometheus_client import Counter, Histogram
+2. **插件化测试扩展**
+   ```python
+   # 建议: 支持自定义测试插件
+   class TestPlugin(ABC):
+       @abstractmethod
+       async def execute(self, context: TestContext) -> TestResult:
+           ...
+   ```
 
-api_test_total = Counter('wifi_dp_api_test_total', 'Total API tests', ['endpoint', 'method'])
-api_test_duration = Histogram('wifi_dp_api_test_duration_seconds', 'Test duration')
-```
+3. **结果持久化标准化**
+   ```python
+   # 建议: 统一结果格式
+   class TestReport(BaseModel):
+       version: str = "1.0"
+       timestamp: datetime
+       environment: Dict[str, str]
+       results: List[TestCaseResult]
+       summary: TestSummary
+   ```
 
-### 6.4 文档改进建议
+#### 6.3.4 安全改进
 
-1. **添加 README.md**: 在 `v1/scripts/` 目录下添加使用说明
-2. **参数说明文档**: 为每个脚本添加 `--help` 支持
-3. **测试结果解读**: 添加如何分析 `api_test_results_*.json` 的指南
-4. **故障排查手册**: 常见错误和解决方案
+1. **敏感信息过滤**
+   ```python
+   # 建议: 测试结果中过滤敏感信息
+   def sanitize_response(data: Dict) -> Dict:
+       # 移除 token, password 等字段
+   ```
+
+2. **认证测试强化**
+   ```python
+   # 建议: 添加认证绕过测试
+   async def test_auth_bypass_protection(self):
+       # 验证未认证请求被拒绝
+   ```
+
+### 6.4 维护建议
+
+1. **定期更新测试用例**
+   - 当 API 版本升级时同步更新测试脚本
+   - 建立测试用例与 API 端点的映射文档
+
+2. **性能基准建立**
+   - 记录正常情况下的响应时间基准
+   - 设置性能退化告警阈值
+
+3. **环境隔离**
+   - 使用 Docker Compose 创建隔离测试环境
+   - 避免测试数据污染生产数据库
+
+4. **文档同步**
+   - 保持测试脚本与 API 文档同步
+   - 在 OpenAPI 变更时自动触发测试更新
 
 ---
 
-## 7. 附录
+## 附录 A: 文件清单
 
-### 7.1 文件引用索引
+| 文件 | 行数 | 类型 | 主要功能 |
+|------|------|------|----------|
+| test_api_endpoints.py | 376 | Python | 综合 API 端点测试 |
+| test_websocket_streaming.py | 157 | Python | WebSocket 流专项测试 |
+| test_monitoring.py | 366 | Python | 监控功能测试 |
+| validate-integration.sh | 458 | Bash | 本地/CI 集成验证 |
+| validate-deployment.sh | 398 | Bash | K8s 部署验证 |
 
-| 文件路径 | 行数 | 类型 | 说明 |
-|---------|------|------|------|
-| `v1/scripts/test_api_endpoints.py` | 376 | Python | API 测试脚本 |
-| `v1/scripts/test_monitoring.py` | 366 | Python | 监控测试脚本 |
-| `v1/scripts/test_websocket_streaming.py` | 157 | Python | WebSocket 测试脚本 |
-| `v1/scripts/validate-deployment.sh` | 398 | Bash | K8s 部署验证 |
-| `v1/scripts/validate-integration.sh` | 458 | Bash | 集成验证脚本 |
-| `v1/src/api/main.py` | 430 | Python | FastAPI 主应用 |
-| `v1/src/api/routers/health.py` | 421 | Python | 健康检查路由 |
-| `v1/src/api/routers/pose.py` | 420 | Python | 姿态估计路由 |
-| `v1/src/api/routers/stream.py` | 465 | Python | 流路由 |
-| `v1/src/api/websocket/connection_manager.py` | 461 | Python | WebSocket 连接管理 |
-| `v1/src/api/websocket/pose_stream.py` | 384 | Python | 姿态流处理器 |
-| `v1/src/services/pose_service.py` | 856 | Python | 姿态服务 |
-| `v1/src/services/stream_service.py` | 397 | Python | 流服务 |
-| `v1/src/config/settings.py` | 437 | Python | 配置设置 |
-| `v1/src/api/dependencies.py` | 467 | Python | 依赖注入 |
+## 附录 B: 关键配置项
 
-### 7.2 测试结果摘要 (2025-06-09)
+```python
+# 测试相关配置 (src/config/settings.py)
+enable_test_endpoints: bool = False    # 启用测试端点
+mock_hardware: bool = False            # 使用模拟硬件
+mock_pose_data: bool = False           # 使用模拟姿态数据
 
-```
-总测试数: 26
-通过: 18 (69.2%)
-失败: 8 (30.8%)
+# 服务器配置
+host: str = "0.0.0.0"
+port: int = 8000
 
-失败项:
-- GET /api/v1/pose/current (CSIData 参数错误)
-- GET /api/v1/pose/current (带参数)
-- POST /api/v1/pose/analyze (401 未认证)
-- POST /api/v1/pose/historical (401 未认证)
-- GET /api/v1/pose/calibration/status (401 未认证)
-- POST /api/v1/pose/calibrate (401 未认证)
-- POST /api/v1/stream/start (401 未认证)
-- POST /api/v1/stream/stop (401 未认证)
+# 认证配置
+enable_authentication: bool = True
+enable_rate_limiting: bool = True
 ```
 
 ---
 
-*文档生成时间: 2026-04-05*  
-*研究完成状态: ✅ 完成*
+*文档结束*
