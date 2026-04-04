@@ -3,106 +3,83 @@
 ## 1. 场景与职责
 
 ### 1.1 功能定位
-TrainingPanel 是 WiFi-DensePose UI 中的**训练管理面板组件**，负责提供完整的模型训练生命周期管理界面。它是训练流程的可视化入口，集成在应用的 Training Tab 中。
+TrainingPanel 是 WiFi-DensePose UI 的训练管理面板组件，负责提供完整的模型训练生命周期管理界面，包括：
+- CSI (Channel State Information) 数据录制管理
+- 训练任务配置与启动（普通训练、预训练、LoRA 微调）
+- 实时训练进度监控与可视化
+- 训练结果展示
 
-### 1.2 核心职责
-- **CSI 数据录制管理**：启动/停止 CSI 数据采集录制
-- **训练配置管理**：配置训练超参数（epochs、batch_size、learning_rate、patience 等）
-- **训练任务调度**：支持三种训练模式（标准训练、预训练、LoRA 微调）
-- **实时进度监控**：通过 WebSocket 接收并可视化训练进度
-- **训练结果展示**：显示训练完成后的最终指标和图表
+### 1.2 在系统中的位置
+- **调用方**: `ui/app.js` 通过动态导入 (lazy load) 初始化
+- **依赖服务**: `training.service.js` 提供底层 API 调用
+- **所在标签页**: Training Tab (`#training-panel-container`)
 
-### 1.3 在系统架构中的位置
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    WiFi-DensePose UI                        │
-├─────────────────────────────────────────────────────────────┤
-│  app.js (主入口)                                            │
-│       └── initTrainingTab()                                 │
-│               └── TrainingPanel (本组件)                    │
-│                       ├── training.service.js (API 服务)   │
-│                       │       └── WebSocket / REST API     │
-│                       └── Backend Training Server          │
-└─────────────────────────────────────────────────────────────┘
-```
-
-### 1.4 调用方
-- **app.js**: 通过动态导入 (`import('./components/TrainingPanel.js')`) 懒加载组件
-- **LiveDemoTab.js**: 通过 "Open Training Panel" 按钮触发训练面板弹窗
+### 1.3 核心职责
+| 职责 | 说明 |
+|------|------|
+| 录制管理 | 启动/停止 CSI 数据录制，展示录制列表 |
+| 训练配置 | 配置 epochs、batch size、learning rate、patience 等超参数 |
+| 训练启动 | 支持三种训练模式：标准训练、预训练、LoRA 微调 |
+| 进度监控 | 实时 WebSocket 接收训练进度，绘制 Loss/PCK 曲线 |
+| 结果展示 | 训练完成后展示最终指标 |
 
 ---
 
 ## 2. 功能点目的
 
 ### 2.1 CSI 录制管理
-| 功能 | 目的 | 用户价值 |
-|------|------|----------|
-| 开始录制 | 捕获 CSI 数据用于训练数据集构建 | 为模型训练准备原始数据 |
-| 停止录制 | 结束当前录制会话 | 控制数据采集时长 |
-| 录制列表 | 展示历史录制记录 | 管理已有数据集 |
-| 删除录制 | 清理不需要的录制文件 | 释放存储空间 |
+- **目的**: 收集用于训练的原始 WiFi CSI 数据
+- **数据格式**: 录制包含 frame_count、file_size_bytes、started_at/ended_at 时间戳
+- **生命周期**: 录制数据可作为数据集用于后续训练
 
-### 2.2 训练配置
-| 配置项 | 默认值 | 用途 |
-|--------|--------|------|
-| Epochs | 100 | 训练迭代轮数 |
-| Batch Size | 32 | 每批次样本数 |
-| Learning Rate | 3e-4 | 优化器学习率 |
-| Early Stop Patience | 15 | 早停耐心值 |
-| Base Model | '' | 迁移学习的基础模型路径 |
-| LoRA Profile | '' | LoRA 微调配置文件名 |
+### 2.2 训练配置面板
+可配置参数：
+```javascript
+{
+  epochs: 100,           // 训练轮数
+  batch_size: 32,        // 批次大小
+  learning_rate: 3e-4,   // 学习率
+  patience: 15,          // 早停耐心值
+  base_model: '',        // 基础模型路径（可选）
+  lora_profile_name: ''  // LoRA 配置文件名（可选）
+}
+```
 
 ### 2.3 训练模式
-1. **Start Training**: 标准训练流程，使用选中的数据集从头训练
-2. **Pretrain**: 预训练模式，在大规模数据上学习通用特征
-3. **LoRA**: 低秩适应微调，基于基础模型进行参数高效微调
+| 模式 | API 端点 | 用途 |
+|------|----------|------|
+| Start Training | `POST /api/v1/train/start` | 标准训练流程 |
+| Pretrain | `POST /api/v1/train/pretrain` | 模型预训练 |
+| LoRA | `POST /api/v1/train/lora` | 低秩适配微调 |
 
-### 2.4 进度可视化
-- **进度条**: 显示当前 epoch / 总 epochs 的百分比
-- **实时图表**: Loss 曲线和 PCK (Percentage of Correct Keypoints) 曲线
-- **指标网格**: Loss、PCK、OKS、LR、Best PCK、Patience、ETA、Phase
+### 2.4 实时进度可视化
+- **进度条**: 展示当前 epoch / 总 epochs
+- **Loss 曲线**: 训练损失随时间变化
+- **PCK 曲线**: Percentage of Correct Keypoints 指标
+- **实时指标**: Loss、PCK、OKS、LR、Best PCK、Patience、ETA、Phase
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 类结构
-```javascript
-export default class TrainingPanel {
-  constructor(container)     // 初始化，注入样式，绑定事件
-  _bindEvents()              // 订阅 trainingService 事件
-  refresh()                  // 获取录制列表和训练状态
-  
-  // 动作方法
-  _startRec()                // 开始录制
-  _stopRec()                 // 停止录制
-  _delRec(id)                // 删除录制
-  _launchTraining(method, extraCfg)  // 启动训练
-  _stopTraining()            // 停止训练
-  
-  // 渲染方法
-  render()                   // 主渲染入口
-  _renderHeader()            // 头部状态栏
-  _renderRecordings()        // 录制列表
-  _renderConfig()            // 配置表单
-  _renderProgress()          // 训练进度
-  _renderComplete()          // 完成状态
-  
-  // 图表绘制
-  _drawCharts()              // 绘制 Loss/PCK 图表
-  _drawChart(id, data, opts) // 通用图表绘制
-}
+### 3.1 组件架构
+```
+TrainingPanel (主类)
+├── State Management (状态管理)
+├── DOM Rendering (DOM 渲染)
+├── Event Binding (事件绑定)
+└── Chart Drawing (Canvas 图表绘制)
 ```
 
 ### 3.2 状态管理
 ```javascript
 this.state = {
-  recordings: [],           // CSI 录制记录列表
-  trainingStatus: null,     // 当前训练状态
-  isRecording: false,       // 是否正在录制
-  configOpen: true,         // 配置面板展开状态
-  loading: false,           // 全局加载状态
-  error: null               // 错误信息
+  recordings: [],        // 录制列表
+  trainingStatus: null,  // 当前训练状态
+  isRecording: false,    // 是否正在录制
+  configOpen: true,      // 配置面板展开状态
+  loading: false,        // 全局加载状态
+  error: null            // 错误信息
 };
 
 this.config = {
@@ -110,240 +87,186 @@ this.config = {
   batch_size: 32,
   learning_rate: 3e-4,
   patience: 15,
-  selectedRecordings: [],   // 选中的数据集 ID 列表
+  selectedRecordings: [],
   base_model: '',
   lora_profile_name: ''
 };
 
-this.progressData = {
-  losses: [],               // 训练损失历史
-  pcks: []                  // PCK 指标历史
-};
+this.progressData = { losses: [], pcks: [] };  // 训练历史数据
 ```
 
 ### 3.3 关键流程
 
-#### 3.3.1 训练启动流程
-```
-用户点击 "Start Training"
-    │
-    ▼
-_launchTraining('startTraining', { patience, base_model })
-    │
-    ├── 重置 progressData
-    ├── trainingService.connectProgressStream()  // 建立 WebSocket
-    └── trainingService.startTraining(payload)   // POST /api/v1/train/start
-                │
-                ▼
-        后端开始训练，通过 WebSocket 推送进度
-                │
-                ▼
-        _onProgress(data) 接收实时更新
-                │
-                ▼
-        更新 state.trainingStatus 和 progressData
-                │
-                ▼
-        render() 重新渲染，显示进度面板
-```
-
-#### 3.3.2 WebSocket 进度流
+#### 3.3.1 初始化流程
 ```javascript
-// 连接进度流
-connectProgressStream() {
-  const url = buildWsUrl('/ws/train/progress');  // ws://host/ws/train/progress
-  const ws = new WebSocket(url);
-  
-  ws.onmessage = (event) => {
-    const data = JSON.parse(event.data);
-    // data: { epoch, total_epochs, train_loss, val_pck, val_oks, lr, best_pck, best_epoch, patience_remaining, eta_secs, phase }
-    this.emit('progress', data);
-  };
+constructor(container) {
+  // 1. 获取容器元素
+  // 2. 初始化状态
+  // 3. 注入 CSS 样式
+  // 4. 渲染初始界面
+  // 5. 刷新数据
+  // 6. 绑定事件监听
 }
 ```
 
-#### 3.3.3 图表绘制算法
+#### 3.3.2 训练启动流程
+```javascript
+async _launchTraining(method, extraCfg = {}) {
+  // 1. 重置进度数据
+  this.progressData = { losses: [], pcks: [] };
+  // 2. 连接 WebSocket 进度流
+  trainingService.connectProgressStream();
+  // 3. 构建请求 payload
+  const payload = {
+    dataset_ids: this.config.selectedRecordings,
+    config: { epochs, batch_size, learning_rate, ...extraCfg }
+  };
+  // 4. 调用对应训练 API
+  await trainingService[method](payload);
+}
+```
+
+#### 3.3.3 进度更新流程
+```javascript
+_onProgress(data) {
+  // 1. 提取 train_loss 和 val_pck
+  if (data.train_loss != null) this.progressData.losses.push(data.train_loss);
+  if (data.val_pck != null) this.progressData.pcks.push(data.val_pck);
+  // 2. 更新状态触发重渲染
+  this._set({ trainingStatus: { ...this.state.trainingStatus, ...data } });
+}
+```
+
+### 3.4 图表绘制实现
+使用原生 Canvas API 绘制，无外部图表库依赖：
+
 ```javascript
 _drawChart(id, data, opts) {
-  // 1. 清空画布，绘制背景
-  ctx.fillStyle = '#0d1117';
-  ctx.fillRect(0, 0, w, h);
-  
-  // 2. 计算 Y 轴范围
-  let yMin = opts.yMin ?? Math.min(...data);
-  let yMax = opts.yMax ?? Math.max(...data);
-  
-  // 3. 绘制网格线
-  for (let i = 0; i <= 4; i++) {
-    const y = p.t + (ph / 4) * i;
-    // 绘制水平网格线
-    // 绘制 Y 轴标签
-  }
-  
-  // 4. 绘制数据线
-  ctx.strokeStyle = opts.color;
-  data.forEach((v, i) => {
-    const x = p.l + (pw * i) / (data.length - 1 || 1);
-    const y = p.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
-    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-  });
-  ctx.stroke();
-  
-  // 5. 绘制最新数据点
-  const ly = ...; // 计算最新点 Y 坐标
-  ctx.beginPath();
-  ctx.arc(p.l + pw, ly, 3, 0, Math.PI * 2);
-  ctx.fill();
+  const ctx = cv.getContext('2d');
+  // 1. 清空画布
+  // 2. 绘制网格线
+  // 3. 绘制数据折线
+  // 4. 标记最新数据点
 }
 ```
 
-### 3.4 数据结构
-
-#### 3.4.1 录制记录结构
-```javascript
-{
-  id: string,              // 录制唯一标识
-  name: string,            // 录制名称
-  frame_count: number,     // 帧数
-  file_size_bytes: number, // 文件大小
-  started_at: string,      // ISO 时间戳
-  ended_at: string         // ISO 时间戳
-}
-```
-
-#### 3.4.2 训练状态结构
-```javascript
-{
-  active: boolean,         // 是否正在训练
-  epoch: number,           // 当前 epoch
-  total_epochs: number,    // 总 epochs
-  train_loss: number,      // 训练损失
-  val_pck: number,         // 验证 PCK
-  val_oks: number,         // 验证 OKS
-  lr: number,              // 当前学习率
-  best_pck: number,        // 最佳 PCK
-  best_epoch: number,      // 最佳 epoch
-  patience_remaining: number, // 剩余耐心值
-  eta_secs: number,        // 预计剩余时间
-  phase: string            // 当前阶段
-}
-```
+绘制特性：
+- 自适应 Y 轴范围
+- 5 个 Y 轴网格线
+- 最多 5 个 X 轴标签
+- 颜色编码：Loss(红色 #ff6b6b)、PCK(绿色 #51cf66)
 
 ### 3.5 样式系统
-组件使用内联 CSS-in-JS 方式，通过 `TP_STYLES` 常量定义所有样式：
-- **BEM 命名规范**: `.tp-panel`, `.tp-header`, `.tp-section` 等
-- **CSS 变量**: 使用 rgba 颜色值实现暗色主题
-- **动画效果**: `@keyframes tp-pulse` 实现训练中的脉冲动画
-- **响应式**: 使用 flex/grid 布局适应不同尺寸
+采用 CSS-in-JS 方式，样式字符串内联在组件中：
+- 使用 BEM-like 命名规范 (`.tp-*`)
+- 暗色主题设计
+- 响应式状态徽章（Idle/Training/Completed）
+- 脉冲动画表示活动状态
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 文件依赖图
+### 4.1 文件位置
 ```
-TrainingPanel.js
-├── training.service.js (运行时依赖)
-│   ├── api.config.js
-│   └── api.service.js
-├── app.js (调用方)
-└── LiveDemoTab.js (调用方)
+/home/sansha/Github/RuView/ui/components/TrainingPanel.js
 ```
 
-### 4.2 关键代码位置
+### 4.2 关键类和方法
 
-| 功能 | 行号 | 代码片段 |
-|------|------|----------|
-| 构造函数 | 59-79 | `constructor(container)` |
-| 样式注入 | 401-407 | `_injectStyles()` |
-| 事件绑定 | 81-89 | `_bindEvents()` |
-| 训练启动 | 141-158 | `_launchTraining(method, extraCfg)` |
-| 进度处理 | 92-96 | `_onProgress(data)` |
-| 图表绘制 | 342-381 | `_drawChart(id, data, opts)` |
-| 主渲染 | 170-184 | `render()` |
+| 方法 | 行号 | 用途 |
+|------|------|------|
+| `constructor` | 59-79 | 组件初始化 |
+| `_bindEvents` | 81-90 | 绑定训练服务事件 |
+| `_onProgress` | 92-96 | 处理进度更新 |
+| `refresh` | 100-110 | 刷新录制列表和训练状态 |
+| `_startRec` | 114-121 | 启动 CSI 录制 |
+| `_stopRec` | 123-130 | 停止 CSI 录制 |
+| `_delRec` | 132-139 | 删除录制 |
+| `_launchTraining` | 141-158 | 启动训练任务 |
+| `_stopTraining` | 160-164 | 停止训练 |
+| `render` | 170-184 | 主渲染方法 |
+| `_renderHeader` | 186-195 | 渲染标题栏 |
+| `_renderRecordings` | 197-229 | 渲染录制列表 |
+| `_renderConfig` | 231-284 | 渲染配置面板 |
+| `_renderProgress` | 286-318 | 渲染进度面板 |
+| `_renderComplete` | 320-338 | 渲染完成面板 |
+| `_drawCharts` | 342-345 | 绘制图表 |
+| `_drawChart` | 347-381 | 单图表绘制实现 |
+| `destroy` | 409-414 | 组件销毁 |
 
-### 4.3 API 端点映射
-
-| 功能 | Service 方法 | HTTP 方法 | 端点 |
-|------|-------------|-----------|------|
-| 列出录制 | `listRecordings()` | GET | `/api/v1/recording/list` |
-| 开始录制 | `startRecording(config)` | POST | `/api/v1/recording/start` |
-| 停止录制 | `stopRecording()` | POST | `/api/v1/recording/stop` |
-| 删除录制 | `deleteRecording(id)` | DELETE | `/api/v1/recording/{id}` |
-| 开始训练 | `startTraining(config)` | POST | `/api/v1/train/start` |
-| 停止训练 | `stopTraining()` | POST | `/api/v1/train/stop` |
-| 训练状态 | `getTrainingStatus()` | GET | `/api/v1/train/status` |
-| 预训练 | `startPretraining(config)` | POST | `/api/v1/train/pretrain` |
-| LoRA 训练 | `startLoraTraining(config)` | POST | `/api/v1/train/lora` |
-| 进度流 | `connectProgressStream()` | WebSocket | `/ws/train/progress` |
+### 4.3 依赖服务
+```javascript
+import { trainingService } from '../services/training.service.js';
+```
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 直接依赖
+### 5.1 外部依赖
+| 依赖 | 类型 | 说明 |
+|------|------|------|
+| `training.service.js` | 服务 | 提供训练相关 API 调用 |
+| `api.config.js` | 配置 | API 基础 URL 配置 |
+| Browser APIs | 原生 | Canvas 2D, DOM, ResizeObserver |
+
+### 5.2 API 接口
+
+#### REST API
+| 端点 | 方法 | 用途 |
+|------|------|------|
+| `/api/v1/train/start` | POST | 启动训练 |
+| `/api/v1/train/stop` | POST | 停止训练 |
+| `/api/v1/train/status` | GET | 获取训练状态 |
+| `/api/v1/train/pretrain` | POST | 预训练 |
+| `/api/v1/train/lora` | POST | LoRA 训练 |
+| `/api/v1/recording/list` | GET | 获取录制列表 |
+| `/api/v1/recording/start` | POST | 开始录制 |
+| `/api/v1/recording/stop` | POST | 停止录制 |
+| `/api/v1/recording/{id}` | DELETE | 删除录制 |
+
+#### WebSocket
+| 端点 | 用途 |
+|------|------|
+| `/ws/train/progress` | 实时训练进度流 |
+
+### 5.3 事件系统
+TrainingPanel 通过 `trainingService.on()` 订阅以下事件：
+- `progress`: 训练进度更新
+- `training-started`: 训练开始
+- `training-stopped`: 训练停止
+
+### 5.4 数据结构
+
+#### 录制数据 (Recording)
 ```javascript
-import { trainingService } from '../services/training.service.js';
+{
+  id: string,
+  name: string,
+  frame_count: number,
+  file_size_bytes: number,
+  started_at: string,  // ISO 8601
+  ended_at: string     // ISO 8601
+}
 ```
 
-### 5.2 依赖服务详解
-
-#### training.service.js
-- **类型**: ES Module 单例
-- **职责**: 封装所有训练相关的 API 调用和 WebSocket 管理
-- **关键方法**:
-  - `on(event, callback)`: 事件订阅（progress, training-started, training-stopped）
-  - `connectProgressStream()`: 建立 WebSocket 连接
-  - `disconnectProgressStream()`: 关闭 WebSocket
-
-#### api.service.js
-- **类型**: 底层 HTTP 客户端
-- **职责**: 处理 REST API 请求的拦截、错误处理、认证
-
-#### api.config.js
-- **类型**: 配置常量
-- **关键导出**: `buildWsUrl()` - 构建 WebSocket URL
-
-### 5.3 浏览器 API 使用
-| API | 用途 |
-|-----|------|
-| `document.createElement()` | 动态创建 DOM 元素 |
-| `document.getElementById()` | 获取容器元素 |
-| `ResizeObserver` | 监听容器尺寸变化（通过父组件） |
-| `CanvasRenderingContext2D` | 绘制训练进度图表 |
-| `WebSocket` | 实时接收训练进度（在 service 层） |
-
-### 5.4 外部数据流
-```
-┌─────────────────────────────────────────────────────────────┐
-│                     Backend Server                          │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐  │
-│  │ Recording   │  │ Training    │  │ WebSocket Progress  │  │
-│  │ API         │  │ API         │  │ Stream              │  │
-│  └──────┬──────┘  └──────┬──────┘  └──────────┬──────────┘  │
-└─────────┼────────────────┼────────────────────┼─────────────┘
-          │                │                    │
-          ▼                ▼                    ▼
-┌─────────────────────────────────────────────────────────────┐
-│                  training.service.js                        │
-│                     (API Client)                            │
-└─────────────────────────┬───────────────────────────────────┘
-                          │
-          ┌───────────────┼───────────────┐
-          ▼               ▼               ▼
-   ┌────────────┐  ┌────────────┐  ┌────────────┐
-   │   REST     │  │   REST     │  │  WebSocket │
-   │  Response  │  │  Response  │  │   Events   │
-   └─────┬──────┘  └─────┬──────┘  └─────┬──────┘
-         │               │               │
-         ▼               ▼               ▼
-   ┌────────────────────────────────────────────┐
-   │         TrainingPanel.js                   │
-   │  ┌─────────────┐      ┌─────────────┐      │
-   │  │    State    │◄────►│   Render    │      │
-   │  │  Management │      │   Engine    │      │
-   │  └─────────────┘      └─────────────┘      │
-   └────────────────────────────────────────────┘
+#### 训练状态 (TrainingStatus)
+```javascript
+{
+  active: boolean,
+  epoch: number,
+  total_epochs: number,
+  train_loss: number,
+  val_pck: number,
+  val_oks: number,
+  lr: number,
+  best_pck: number,
+  best_epoch: number,
+  patience_remaining: number,
+  eta_secs: number,
+  phase: string
+}
 ```
 
 ---
@@ -352,88 +275,48 @@ import { trainingService } from '../services/training.service.js';
 
 ### 6.1 已知风险
 
-#### 6.1.1 内存泄漏风险
-```javascript
-// 当前实现：事件监听器在 destroy 中清理
-this.unsubscribers.forEach(fn => fn());
+| 风险 | 影响 | 缓解措施 |
+|------|------|----------|
+| WebSocket 连接失败 | 无法接收实时进度 | 服务层已实现自动重连 |
+| 大量录制数据 | 渲染性能下降 | 当前无分页，建议添加虚拟滚动 |
+| Canvas 内存泄漏 | 长时间运行后内存增长 | 组件销毁时清理资源 |
+| 训练进度数据累积 | 内存占用持续增长 | 建议限制历史数据长度 |
 
-// 风险：如果组件被异常卸载，可能未调用 destroy()
-// 建议：使用 WeakRef 或确保在 beforeunload 中清理
-```
+### 6.2 边界条件
 
-#### 6.1.2 WebSocket 重连问题
-- **问题**: `connectProgressStream()` 没有自动重连机制
-- **影响**: 网络波动可能导致进度流中断
-- **缓解**: training.service.js 中有基本的错误处理
-
-#### 6.1.3 Canvas 性能问题
-- **问题**: 每次进度更新都重绘整个图表
-- **影响**: 高频更新时（每 epoch）可能导致主线程阻塞
-- **建议**: 使用 requestAnimationFrame 节流或使用 OffscreenCanvas
-
-### 6.2 边界情况
-
-| 场景 | 当前行为 | 潜在问题 |
-|------|----------|----------|
-| 无录制数据时启动训练 | 允许启动（空数据集） | 后端可能报错 |
-| 训练进行中刷新页面 | 状态丢失，显示 Idle | 无法恢复训练进度 |
-| 同时启动多个训练 | 可以多次点击 | 后端可能拒绝或冲突 |
-| 长时间训练（>24h） | ETA 显示为 "xh xm" | 可能溢出 |
-| 浏览器标签页后台 | 继续接收 WebSocket | 资源浪费 |
+1. **无录制数据**: 显示空状态提示 "Start recording CSI data to train a model"
+2. **训练未开始**: 显示配置面板
+3. **训练中**: 显示进度面板和实时图表
+4. **训练完成**: 显示完成面板和最终指标
+5. **错误状态**: 顶部显示错误横幅
 
 ### 6.3 改进建议
 
-#### 6.3.1 功能增强
-1. **训练恢复**: 支持从 checkpoint 恢复训练
-   ```javascript
-   // 建议添加
-   async resumeTraining(checkpointId) {
-     await trainingService.post('/api/v1/train/resume', { checkpoint_id: checkpointId });
-   }
-   ```
+#### 6.3.1 性能优化
+- **分页加载**: 录制列表添加分页，避免大量数据渲染
+- **数据采样**: 图表数据点过多时进行采样或降采样
+- **虚拟滚动**: 录制列表使用虚拟滚动
 
-2. **批量操作**: 支持多选录制进行批量删除
-3. **训练历史**: 持久化训练历史记录到 localStorage
-4. **导出功能**: 支持导出训练日志和图表为图片/CSV
+#### 6.3.2 功能增强
+- **训练恢复**: 支持从断点恢复训练
+- **多模型对比**: 支持同时查看多个训练任务
+- **导出功能**: 导出训练日志和图表
+- **预设配置**: 保存/加载常用配置模板
 
-#### 6.3.2 性能优化
-1. **虚拟滚动**: 录制列表多时（>100）使用虚拟滚动
-2. **图表优化**: 使用 WebGL 或 Chart.js 替代原生 Canvas
-3. **防抖刷新**: `refresh()` 方法添加防抖处理
+#### 6.3.3 代码改进
+- **类型安全**: 添加 TypeScript 类型定义
+- **单元测试**: 添加组件单元测试
+- **错误重试**: API 调用添加指数退避重试
+- **离线支持**: 缓存录制列表，支持离线查看
 
-#### 6.3.3 代码质量
-1. **TypeScript 迁移**: 添加类型定义提高可维护性
-2. **单元测试**: 为核心逻辑添加测试覆盖
-3. **错误边界**: 添加 React Error Boundary 类似机制
+#### 6.3.4 用户体验
+- **键盘快捷键**: 添加常用操作快捷键
+- **通知系统**: 训练完成/失败时发送浏览器通知
+- **历史对比**: 对比不同训练运行的指标
+- **自动刷新**: 训练标签页激活时自动刷新状态
 
-#### 6.3.4 安全改进
-1. **输入验证**: 对配置参数进行范围校验
-   ```javascript
-   // 建议添加
-   validateConfig(config) {
-     if (config.epochs < 1 || config.epochs > 10000) throw new Error('Invalid epochs');
-     if (config.learning_rate <= 0) throw new Error('Invalid learning rate');
-   }
-   ```
-
-2. **XSS 防护**: 对录制名称进行 HTML 转义
-
-### 6.4 相关 ADR
-- **ADR-036**: RVF Training Pipeline UI - 训练管道 UI 架构决策
-
----
-
-## 附录：代码统计
-
-| 指标 | 数值 |
-|------|------|
-| 总行数 | 419 行 |
-| 代码行数 | ~350 行 |
-| 方法数 | 20+ 个 |
-| 依赖模块 | 1 个 (training.service.js) |
-| CSS 行数 | 57 行（内联样式） |
-
----
-
-*文档生成时间: 2026-04-05*
-*研究执行器: kimi (k2p5)*
+### 6.4 技术债务
+1. CSS 样式全部内联，建议迁移到独立 CSS 文件或 CSS-in-JS 库
+2. Canvas 图表实现较为简单，可考虑集成 Chart.js 等库
+3. 缺乏输入验证，用户可能输入无效的训练参数
+4. 错误处理较为简单，建议添加更详细的错误分类和恢复指导

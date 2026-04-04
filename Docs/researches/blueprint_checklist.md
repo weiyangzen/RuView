@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:47:26 +0800
+Generated at: 2026-04-05 07:47:31 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -999,8 +999,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/__tests__/utils/urlValidator.test.ts
 - [x] [FILE] ui/mobile/src/components/ConnectionBanner.tsx
 - [x] [FILE] ui/mobile/src/components/ErrorBoundary.tsx
-- [ ] [FILE] ui/mobile/src/components/GaugeArc.tsx
-- [ ] [FILE] ui/mobile/src/components/HudOverlay.tsx
+- [x] [FILE] ui/mobile/src/components/GaugeArc.tsx
+- [x] [FILE] ui/mobile/src/components/HudOverlay.tsx
 - [ ] [FILE] ui/mobile/src/components/LoadingSpinner.tsx
 - [ ] [FILE] ui/mobile/src/components/ModeBadge.tsx
 - [ ] [FILE] ui/mobile/src/components/OccupancyGrid.tsx
@@ -1010,8 +1010,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/mobile/src/components/ThemedText.tsx
 - [ ] [FILE] ui/mobile/src/components/ThemedView.tsx
 - [x] [FILE] ui/mobile/src/constants/api.ts
-- [ ] [FILE] ui/mobile/src/constants/simulation.ts
-- [ ] [FILE] ui/mobile/src/constants/websocket.ts
+- [x] [FILE] ui/mobile/src/constants/simulation.ts
+- [x] [FILE] ui/mobile/src/constants/websocket.ts
 - [x] [FILE] ui/mobile/src/hooks/usePoseStream.ts
 - [x] [FILE] ui/mobile/src/hooks/useRssiScanner.ts
 - [x] [FILE] ui/mobile/src/hooks/useServerReachability.ts
@@ -1019,23 +1019,23 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/hooks/useWebViewBridge.ts
 - [x] [FILE] ui/mobile/src/navigation/MainTabs.tsx
 - [ ] [FILE] ui/mobile/src/navigation/RootNavigator.tsx
-- [ ] [FILE] ui/mobile/src/navigation/types.ts
-- [ ] [FILE] ui/mobile/src/screens/LiveScreen/GaussianSplatWebView.tsx
-- [ ] [FILE] ui/mobile/src/screens/LiveScreen/GaussianSplatWebView.web.tsx
+- [x] [FILE] ui/mobile/src/navigation/types.ts
+- [x] [FILE] ui/mobile/src/screens/LiveScreen/GaussianSplatWebView.tsx
+- [x] [FILE] ui/mobile/src/screens/LiveScreen/GaussianSplatWebView.web.tsx
 - [ ] [FILE] ui/mobile/src/screens/LiveScreen/LiveHUD.tsx
 - [ ] [FILE] ui/mobile/src/screens/LiveScreen/index.tsx
 - [ ] [FILE] ui/mobile/src/screens/LiveScreen/useGaussianBridge.ts
-- [ ] [FILE] ui/mobile/src/screens/MATScreen/AlertCard.tsx
-- [ ] [FILE] ui/mobile/src/screens/MATScreen/AlertList.tsx
+- [x] [FILE] ui/mobile/src/screens/MATScreen/AlertCard.tsx
+- [x] [FILE] ui/mobile/src/screens/MATScreen/AlertList.tsx
 - [ ] [FILE] ui/mobile/src/screens/MATScreen/MatWebView.tsx
 - [ ] [FILE] ui/mobile/src/screens/MATScreen/SurvivorCounter.tsx
 - [ ] [FILE] ui/mobile/src/screens/MATScreen/index.tsx
 - [ ] [FILE] ui/mobile/src/screens/MATScreen/useMatBridge.ts
-- [ ] [FILE] ui/mobile/src/screens/SettingsScreen/RssiToggle.tsx
+- [x] [FILE] ui/mobile/src/screens/SettingsScreen/RssiToggle.tsx
 - [ ] [FILE] ui/mobile/src/screens/SettingsScreen/ServerUrlInput.tsx
 - [ ] [FILE] ui/mobile/src/screens/SettingsScreen/ThemePicker.tsx
 - [ ] [FILE] ui/mobile/src/screens/SettingsScreen/index.tsx
-- [ ] [FILE] ui/mobile/src/screens/VitalsScreen/BreathingGauge.tsx
+- [x] [FILE] ui/mobile/src/screens/VitalsScreen/BreathingGauge.tsx
 - [ ] [FILE] ui/mobile/src/screens/VitalsScreen/HeartRateGauge.tsx
 - [ ] [FILE] ui/mobile/src/screens/VitalsScreen/MetricCard.tsx
 - [ ] [FILE] ui/mobile/src/screens/VitalsScreen/index.tsx

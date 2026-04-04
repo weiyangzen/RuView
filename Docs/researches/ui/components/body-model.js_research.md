@@ -3,114 +3,58 @@
 ## 1. 场景与职责
 
 ### 1.1 功能定位
-body-model.js 是 WiFi-DensePose 3D 可视化系统的**核心人体模型渲染模块**，负责将 DensePose 算法输出的 2D/3D 关键点数据转换为可视化的 3D 人体骨骼模型。
+body-model.js 是 WiFi-DensePose 系统的 3D 人体模型可视化组件，基于 Three.js 实现。它负责：
+- 构建参数化 3D 人体骨骼模型
+- 将 DensePose 24 部位映射到 3D 空间
+- 从 COCO 17 关键点格式更新姿态
+- 支持多人场景的身体模型管理
 
-### 1.2 核心职责
-- **3D 人体建模**: 使用 Three.js 构建参数化的人体骨骼和肢体模型
-- **姿态更新**: 将 COCO 17 关键点格式转换为 3D 关节位置
-- **多目标跟踪**: 支持同时渲染多个人体（最多 6 人）
-- **置信度可视化**: 通过颜色温度反映检测置信度
-- **DensePose 部位激活**: 高亮显示被感知的身体部位
+### 1.2 在系统中的位置
+- **调用方**: 
+  - `ui/viz.html` - 3D 可视化主页面
+  - `ui/components/LiveDemoTab.js` - 实时演示标签页
+- **依赖**: Three.js (通过 CDN 或全局加载)
+- **相关组件**: `scene.js`, `environment.js`, `dashboard-hud.js`
 
-### 1.3 在系统架构中的位置
-```
-┌─────────────────────────────────────────────────────────────┐
-│                WiFi DensePose 3D Visualization              │
-├─────────────────────────────────────────────────────────────┤
-│  viz.html (3D 可视化页面)                                    │
-│       └── Scene (scene.js)                                  │
-│               ├── Environment (environment.js)              │
-│               ├── BodyModelManager (本模块)                 │
-│               │       └── BodyModel (本模块)                │
-│               └── SignalVisualization (signal-viz.js)       │
-└─────────────────────────────────────────────────────────────┘
-```
-
-### 1.4 调用方
-- **viz.html**: 主可视化页面，创建 `BodyModelManager` 实例
-- **DataProcessor**: 处理后的姿态数据传入 `update()` 方法
+### 1.3 核心职责
+| 职责 | 说明 |
+|------|------|
+| 3D 模型构建 | 使用球体和圆柱体构建关节和肢体 |
+| 姿态更新 | 从 COCO 关键点映射到 3D 关节位置 |
+| 置信度可视化 | 根据检测置信度调整颜色和透明度 |
+| 部位激活 | 高亮显示被感知的 DensePose 部位 |
+| 多人管理 | 支持最多 6 人同时跟踪 |
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 人体模型构建
-| 组件 | 几何体 | 用途 |
-|------|--------|------|
-| 关节 (Joints) | SphereGeometry | 表示骨骼连接点（肩、肘、腕等） |
-| 肢体 (Limbs) | CylinderGeometry | 连接关节的骨骼段 |
-| 骨骼线 (Bones) | LineSegments | 可视化骨架结构 |
-| 部位发光 (Part Glows) | SphereGeometry | DensePose 部位激活指示 |
-
-### 2.2 坐标系映射
-```
-COCO 17 关键点 (2D 归一化坐标) 
-    │
-    ▼ 转换
-Three.js 3D 世界坐标 (Y-up, 米为单位)
-    │
-    ├── x: (val - 0.5) * 4  → 左右方向 (-2m ~ +2m)
-    ├── y: 基于脚踝的相对高度 → 上下方向
-    └── z: mapZ(k.x) * 0.2   → 前后深度
-```
-
-### 2.3 多目标管理
-- **最大人数**: 6 人（`maxModels = 6`）
-- **超时清理**: 3 秒未更新自动移除（`inactiveTimeout = 3000ms`）
-- **ID 追踪**: 通过 `personId` 关联连续帧的同一人
-
----
-
-## 3. 具体技术实现
-
-### 3.1 类结构
+### 2.1 DensePose 部位映射
+DensePose 定义了 24 个人体部位（ID 1-24）：
 ```javascript
-export class BodyModel {
-  static PARTS = { ... }           // DensePose 24 部位 ID 定义
-  static BONE_CONNECTIONS = [ ... ] // 骨骼连接关系
-  
-  constructor()                    // 初始化 Three.js Group，构建人体
-  _createMaterials()               // 创建材质（关节、肢体、头部、骨骼线）
-  _buildBody()                     // 构建默认 T-pose 人体
-  _createLimb(from, to, radius)    // 创建肢体圆柱
-  _createBoneLines()               // 创建骨骼线
-  _createPartGlows()               // 创建部位发光指示器
-  
-  updateFromKeypoints(kp, conf)    // 从 COCO 关键点更新姿态
-  activateParts(partConfidences)   // 激活 DensePose 部位
-  update(delta)                    // 每帧平滑动画更新
-  
-  _updateBoneLines()               // 更新骨骼线位置
-  _updateMaterialColors()          // 根据置信度更新颜色
-}
-
-export class BodyModelManager {
-  constructor(scene)               // 初始化管理器
-  update(personsData, delta)       // 更新所有人体模型
-  getActiveCount()                 // 获取当前活跃人数
-  getAverageConfidence()           // 获取平均置信度
-  dispose()                        // 清理所有资源
+PARTS = {
+  TORSO_BACK: 1, TORSO_FRONT: 2,
+  RIGHT_HAND: 3, LEFT_HAND: 4,
+  LEFT_FOOT: 5, RIGHT_FOOT: 6,
+  // ... 腿部、手臂、头部等部位
 }
 ```
 
-### 3.2 关键数据结构
+### 2.2 COCO 关键点映射
+支持 COCO 17 关键点格式：
+- 0: nose
+- 1-2: left/right eye
+- 3-4: left/right ear
+- 5-6: left/right shoulder
+- 7-8: left/right elbow
+- 9-10: left/right wrist
+- 11-12: left/right hip
+- 13-14: left/right knee
+- 15-16: left/right ankle
 
-#### 3.2.1 DensePose 24 部位定义
+### 2.3 骨骼连接定义
 ```javascript
-static PARTS = {
-  TORSO_BACK: 1,           TORSO_FRONT: 2,
-  RIGHT_HAND: 3,           LEFT_HAND: 4,
-  LEFT_FOOT: 5,            RIGHT_FOOT: 6,
-  RIGHT_UPPER_LEG_BACK: 7, LEFT_UPPER_LEG_BACK: 8,
-  RIGHT_UPPER_LEG_FRONT: 9, LEFT_UPPER_LEG_FRONT: 10,
-  // ... 共 24 个部位
-  HEAD_RIGHT: 23,          HEAD_LEFT: 24
-};
-```
-
-#### 3.2.2 骨骼连接关系
-```javascript
-static BONE_CONNECTIONS = [
+BONE_CONNECTIONS = [
   // 脊柱
   ['pelvis', 'spine'], ['spine', 'chest'], ['chest', 'neck'], ['neck', 'head'],
   // 左臂
@@ -121,164 +65,153 @@ static BONE_CONNECTIONS = [
   ['pelvis', 'left_hip'], ['left_hip', 'left_knee'], ['left_knee', 'left_ankle'],
   // 右腿
   ['pelvis', 'right_hip'], ['right_hip', 'right_knee'], ['right_knee', 'right_ankle']
-];
+]
 ```
 
-#### 3.2.3 默认 T-pose 关节位置（米）
+### 2.4 置信度驱动可视化
+- **颜色温度**: 低置信度(蓝色) → 高置信度(青色/绿色)
+- **透明度**: 低置信度时半透明，高置信度时不透明
+- **发光效果**: 头部和关节使用自发光材质
+
+---
+
+## 3. 具体技术实现
+
+### 3.1 类架构
+```
+BodyModel (单人模型)
+├── 关节 (joints) - SphereGeometry
+├── 肢体 (limbs) - CylinderGeometry
+├── 骨骼线 (bones) - LineSegments
+└── 部位发光 (partGlows) - 半透明 Mesh
+
+BodyModelManager (多人管理)
+├── models: Map<personId, BodyModel>
+├── maxModels: 6
+└── inactiveTimeout: 3000ms
+```
+
+### 3.2 人体比例模型
+默认 T-pose 关节位置（Y-up 坐标系，单位：米）：
 ```javascript
-const defaultJoints = {
-  head:            { x: 0,    y: 1.70, z: 0 },
-  neck:            { x: 0,    y: 1.55, z: 0 },
-  chest:           { x: 0,    y: 1.35, z: 0 },
-  spine:           { x: 0,    y: 1.10, z: 0 },
-  pelvis:          { x: 0,    y: 0.90, z: 0 },
+defaultJoints = {
+  head:            { x: 0, y: 1.70, z: 0 },
+  neck:            { x: 0, y: 1.55, z: 0 },
+  chest:           { x: 0, y: 1.35, z: 0 },
+  spine:           { x: 0, y: 1.10, z: 0 },
+  pelvis:          { x: 0, y: 0.90, z: 0 },
   left_shoulder:   { x: -0.22, y: 1.48, z: 0 },
   right_shoulder:  { x:  0.22, y: 1.48, z: 0 },
-  left_elbow:      { x: -0.45, y: 1.20, z: 0 },
-  right_elbow:     { x:  0.45, y: 1.20, z: 0 },
-  // ... 共 16 个关节
-};
-```
-
-### 3.3 关键算法
-
-#### 3.3.1 关键点到 3D 位置映射
-```javascript
-updateFromKeypoints(keypoints, personConfidence) {
-  // 1. 置信度阈值过滤
-  this.confidence = personConfidence || 0;
-  this.isVisible = this.confidence > 0.15;
-  
-  // 2. 坐标转换函数
-  const mapX = (val) => (val - 0.5) * 4;  // [0,1] -> [-2, 2] 米
-  const mapY = (val) => {
-    // 基于脚踝位置计算相对高度
-    const groundRef = Math.max(kp[15]?.y || 0.95, kp[16]?.y || 0.95);
-    return (groundRef - val) * scale * 1.75;
-  };
-  
-  // 3. 计算人体中心（中髋位置）
-  const midHipX = this._avgCoord(kp, [11, 12], 'x');
-  const centerX = midHipX !== null ? mapX(midHipX) : 0;
-  
-  // 4. 更新各关节目标位置
-  updateJoint('left_shoulder', 5);   // COCO index 5
-  updateJoint('right_shoulder', 6);  // COCO index 6
   // ... 其他关节
-  
-  // 5. 设置模型世界位置
-  this.group.position.x = centerX;
 }
 ```
+总身高约 1.75 米，符合标准人体比例。
 
-#### 3.3.2 肢体圆柱定位算法
+### 3.3 姿态更新算法
+
+#### 3.3.1 坐标映射
 ```javascript
-_positionLimb(mesh, from, to, length) {
-  // 1. 计算中点位置
-  const mid = {
-    x: (from.x + to.x) / 2,
-    y: (from.y + to.y) / 2,
-    z: (from.z + to.z) / 2
-  };
-  mesh.position.set(mid.x, mid.y, mid.z);
-  
-  // 2. 计算旋转（从 Y 轴对齐到目标方向）
-  const dir = new THREE.Vector3(to.x - from.x, to.y - from.y, to.z - from.z).normalize();
-  const up = new THREE.Vector3(0, 1, 0);
-  
-  if (Math.abs(dir.dot(up)) < 0.999) {
-    const quat = new THREE.Quaternion();
-    quat.setFromUnitVectors(up, dir);
-    mesh.quaternion.copy(quat);
+// 归一化 [0,1] 坐标映射到 3D 空间
+const mapX = (val) => (val - 0.5) * 4;        // X: -2 ~ 2 米
+const mapZ = (val) => (val - 0.5) * 0.5;      // Z: 轻微深度
+const mapY = (val) => (groundRef - val) * scale * 1.75;  // Y: 基于地面参考
+```
+
+#### 3.3.2 尺度估计
+通过肩-踝距离估计人体尺度：
+```javascript
+const lShoulder = kp[5], lAnkle = kp[15];
+if (lShoulder && lAnkle && lShoulder.confidence > 0.2 && lAnkle.confidence > 0.2) {
+  const pixelHeight = Math.abs(lAnkle.y - lShoulder.y);
+  if (pixelHeight > 0.05) {
+    scale = 0.85 / pixelHeight;
   }
-  
-  // 3. 缩放圆柱长度
-  mesh.scale.y = length / mesh.geometry.parameters.height;
 }
 ```
 
-#### 3.3.3 平滑动画插值
+#### 3.3.3 平滑插值
+使用指数插值实现平滑动画：
 ```javascript
 update(delta) {
-  // 指数平滑插值
   const lerpFactor = 1 - Math.pow(0.001, delta);
-  
-  // 关节位置插值
-  for (const [name, joint] of Object.entries(this.joints)) {
-    const target = this.targetPositions[name];
-    const current = this.currentPositions[name];
-    
-    current.x += (target.x - current.x) * lerpFactor;
-    current.y += (target.y - current.y) * lerpFactor;
-    current.z += (target.z - current.z) * lerpFactor;
-    
-    joint.position.set(current.x, current.y, current.z);
-  }
-  
-  // 更新肢体位置和旋转
-  for (const limb of Object.values(this.limbs)) {
-    const from = this.currentPositions[limb.from];
-    const to = this.currentPositions[limb.to];
-    this._positionLimb(limb.mesh, from, to, length);
-  }
+  // 对每对 current -> target 进行插值
 }
 ```
 
-#### 3.3.4 置信度驱动的颜色映射
+### 3.4 肢体创建与定位
 ```javascript
-_updateMaterialColors() {
-  const conf = this.confidence;
-  // 色调映射：蓝色(低置信度) -> 青色 -> 绿色(高置信度)
-  const hue = 0.55 - conf * 0.25;
-  const saturation = 0.8;
-  const lightness = 0.35 + conf * 0.2;
+_createLimb(fromName, toName, radius) {
+  // 1. 计算两点间距离
+  const dir = new THREE.Vector3(to.x - from.x, to.y - from.y, to.z - from.z);
+  const length = dir.length();
   
-  // 应用到所有关节和肢体材质
-  for (const joint of Object.values(this.joints)) {
-    joint.material.color.setHSL(hue, saturation, lightness);
-    joint.material.opacity = 0.5 + conf * 0.5;
-  }
+  // 2. 创建圆柱体
+  const geom = new THREE.CylinderGeometry(radius, radius, length, 8, 1);
+  
+  // 3. 定位到两点中点
+  mesh.position.set(mid.x, mid.y, mid.z);
+  
+  // 4. 旋转对齐方向
+  const quat = new THREE.Quaternion();
+  quat.setFromUnitVectors(up, dir.normalize());
+  mesh.quaternion.copy(quat);
 }
 ```
 
-### 3.4 部位发光系统
+### 3.5 部位发光效果
+为每个 DensePose 部位创建半透明发光区域：
 ```javascript
-_createPartGlows() {
-  const partRegions = {
-    torso: { 
-      pos: [0, 1.2, 0], 
-      scale: [0.2, 0.3, 0.1], 
-      parts: [1, 2]  // DensePose 部位 ID
-    },
-    left_upper_arm: { 
-      pos: [-0.35, 1.35, 0], 
-      scale: [0.06, 0.15, 0.06], 
-      parts: [15, 17] 
-    },
-    // ... 其他部位
-  };
-  
-  // 创建半透明发光网格
-  const glowGeom = new THREE.SphereGeometry(1, 8, 8);
-  for (const [name, region] of Object.entries(partRegions)) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0x00ffcc,
-      transparent: true,
-      opacity: 0,  // 默认隐藏
-      depthWrite: false
-    });
-    // ...
-  }
+partRegions = {
+  torso: { pos: [0, 1.2, 0], scale: [0.2, 0.3, 0.1], parts: [1, 2] },
+  left_upper_arm: { pos: [-0.35, 1.35, 0], scale: [0.06, 0.15, 0.06], parts: [15, 17] },
+  // ... 其他部位
 }
+```
 
-// 根据感知数据激活部位
+激活时根据置信度调整透明度和颜色：
+```javascript
 activateParts(partConfidences) {
   for (const [partId, mesh] of Object.entries(this.partMeshes)) {
     const conf = partConfidences[partId] || 0;
     mesh.material.opacity = conf * 0.4;
-    // 颜色温度：蓝色(低) -> 青色 -> 绿色 -> 黄色 -> 橙色(高)
-    const hue = (1 - conf) * 0.55;
+    const hue = (1 - conf) * 0.55;  // 蓝色 -> 红色
     mesh.material.color.setHSL(hue, 1.0, 0.5 + conf * 0.2);
+  }
+}
+```
+
+### 3.6 多人管理策略
+```javascript
+class BodyModelManager {
+  update(personsData, delta) {
+    // 1. 更新或创建模型（最多 6 人）
+    for (let i = 0; i < Math.min(personsData.length, this.maxModels); i++) {
+      const person = personsData[i];
+      const personId = person.id || `person_${i}`;
+      
+      let model = this.models.get(personId);
+      if (!model) {
+        model = new BodyModel();
+        this.models.set(personId, model);
+        this.scene.add(model.getGroup());
+      }
+      
+      model.updateFromKeypoints(person.keypoints, person.confidence);
+      model.activateParts(person.body_parts);
+      this.lastSeen.set(personId, now);
+    }
+    
+    // 2. 动画更新所有模型
+    for (const model of this.models.values()) {
+      model.update(delta);
+    }
+    
+    // 3. 清理超时模型（3秒未更新）
+    for (const [id, lastTime] of this.lastSeen.entries()) {
+      if (now - lastTime > this.inactiveTimeout) {
+        // 移除模型
+      }
+    }
   }
 }
 ```
@@ -287,63 +220,45 @@ activateParts(partConfidences) {
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 文件依赖图
+### 4.1 文件位置
 ```
-body-model.js
-├── THREE (全局对象，来自 CDN)
-│   ├── Group
-│   ├── Mesh
-│   ├── SphereGeometry
-│   ├── CylinderGeometry
-│   ├── BufferGeometry
-│   ├── LineSegments
-│   ├── MeshPhongMaterial
-│   ├── LineBasicMaterial
-│   ├── MeshBasicMaterial
-│   ├── Quaternion
-│   └── Vector3
-└── viz.html (调用方)
-    └── scene.js
+/home/sansha/Github/RuView/ui/components/body-model.js
 ```
 
-### 4.2 关键代码位置
+### 4.2 关键类和方法
 
-| 功能 | 行号 | 代码片段 |
-|------|------|----------|
-| 部位定义 | 6-31 | `static PARTS` |
-| 骨骼连接 | 34-56 | `static BONE_CONNECTIONS` |
-| 构造函数 | 58-82 | `constructor()` |
-| 材质创建 | 84-121 | `_createMaterials()` |
-| 人体构建 | 123-195 | `_buildBody()` |
-| 肢体创建 | 197-231 | `_createLimb()`, `_positionLimb()` |
-| 姿态更新 | 291-422 | `updateFromKeypoints()` |
-| 平滑动画 | 450-486 | `update()` |
-| 颜色更新 | 505-538 | `_updateMaterialColors()` |
-| 部位激活 | 438-447 | `activateParts()` |
-| 管理器 | 565-645 | `BodyModelManager` |
+#### BodyModel 类
+| 方法 | 行号 | 用途 |
+|------|------|------|
+| `constructor` | 58-82 | 初始化模型，构建身体 |
+| `_createMaterials` | 84-121 | 创建材质（关节、肢体、头部、骨骼） |
+| `_buildBody` | 123-195 | 构建默认 T-pose 身体 |
+| `_createLimb` | 197-210 | 创建单个肢体圆柱体 |
+| `_positionLimb` | 212-231 | 定位并旋转肢体 |
+| `_createBoneLines` | 233-242 | 创建骨骼线框 |
+| `_createPartGlows` | 244-282 | 创建 DensePose 部位发光区域 |
+| `updateFromKeypoints` | 291-422 | 从 COCO 关键点更新姿态 |
+| `_avgCoord` | 424-435 | 计算多个关键点的平均坐标 |
+| `activateParts` | 438-447 | 激活部位发光效果 |
+| `update` | 450-486 | 每帧平滑更新动画 |
+| `_updateBoneLines` | 488-503 | 更新骨骼线位置 |
+| `_updateMaterialColors` | 505-538 | 根据置信度更新材质颜色 |
+| `setWorldPosition` | 541-543 | 设置世界坐标位置 |
+| `dispose` | 549-560 | 清理 Three.js 资源 |
 
-### 4.3 调用链
-```
-viz.html
-    │
-    ├── import { BodyModel, BodyModelManager } from './components/body-model.js'
-    │
-    └── init()
-            │
-            ├── state.bodyModelManager = new BodyModelManager(state.scene.getScene())
-            │
-            └── mainUpdate(delta, elapsed)
-                    │
-                    └── state.bodyModelManager.update(vizData.persons, delta)
-                            │
-                            ├── 遍历 persons
-                            │       ├── model = new BodyModel()  // 新人
-                            │       ├── model.updateFromKeypoints(person.keypoints, conf)
-                            │       └── model.activateParts(person.body_parts)
-                            │
-                            ├── model.update(delta)  // 平滑动画
-                            │
-                            └── 清理超时模型
+#### BodyModelManager 类
+| 方法 | 行号 | 用途 |
+|------|------|------|
+| `constructor` | 565-572 | 初始化管理器 |
+| `update` | 575-622 | 更新多人场景 |
+| `getActiveCount` | 624-626 | 获取活跃人数 |
+| `getAverageConfidence` | 628-635 | 获取平均置信度 |
+| `dispose` | 637-644 | 清理所有模型 |
+
+### 4.3 导出接口
+```javascript
+export class BodyModel { ... }
+export class BodyModelManager { ... }
 ```
 
 ---
@@ -351,24 +266,34 @@ viz.html
 ## 5. 依赖与外部交互
 
 ### 5.1 外部依赖
+| 依赖 | 类型 | 说明 |
+|------|------|------|
+| Three.js | 库 | 3D 渲染引擎 |
+| Browser APIs | 原生 | requestAnimationFrame, ResizeObserver |
 
-#### Three.js
-- **来源**: CDN (`https://unpkg.com/three@0.160.0/build/three.min.js`)
-- **使用方式**: 全局 `window.THREE` 对象
-- **核心类**:
-  - `THREE.Group`: 场景图节点
-  - `THREE.Mesh`: 可渲染对象
-  - `THREE.SphereGeometry`: 关节几何体
-  - `THREE.CylinderGeometry`: 肢体几何体
-  - `THREE.Quaternion`: 旋转计算
+### 5.2 Three.js 使用
+| 类/对象 | 用途 |
+|---------|------|
+| `THREE.Group` | 模型根容器 |
+| `THREE.Mesh` | 关节、肢体、发光区域 |
+| `THREE.SphereGeometry` | 关节几何体 |
+| `THREE.CylinderGeometry` | 肢体几何体 |
+| `THREE.LineSegments` | 骨骼线 |
+| `THREE.BufferGeometry` | 动态骨骼线几何体 |
+| `THREE.MeshPhongMaterial` | 关节/肢体材质 |
+| `THREE.MeshBasicMaterial` | 发光区域材质 |
+| `THREE.LineBasicMaterial` | 骨骼线材质 |
+| `THREE.Quaternion` | 肢体旋转 |
+| `THREE.Vector3` | 3D 向量计算 |
+| `THREE.Color` | 颜色计算 |
 
-### 5.2 输入数据格式
+### 5.3 输入数据格式
 
-#### COCO 17 关键点格式
+#### COCO 关键点
 ```javascript
 [
-  { x: 0.5, y: 0.3, confidence: 0.95 },  // 0: nose
-  { x: 0.48, y: 0.28, confidence: 0.92 }, // 1: left_eye
+  { x: 0.5, y: 0.3, confidence: 0.95 },  // nose
+  { x: 0.48, y: 0.28, confidence: 0.92 }, // left_eye
   // ... 共 17 个点
 ]
 ```
@@ -376,45 +301,21 @@ viz.html
 #### DensePose 部位置信度
 ```javascript
 {
-  1: 0.8,   // TORSO_BACK 置信度
-  2: 0.75,  // TORSO_FRONT 置信度
-  15: 0.6,  // LEFT_UPPER_ARM_FRONT
+  1: 0.8,   // TORSO_BACK
+  2: 0.75,  // TORSO_FRONT
+  15: 0.9,  // LEFT_UPPER_ARM_FRONT
   // ... 部位 ID -> 置信度
 }
 ```
 
-### 5.3 数据流
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    Data Sources                             │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐       │
-│  │   WebSocket  │  │   Demo Data  │  │   CSI Data   │       │
-│  │   Server     │  │   Generator  │  │   Processor  │       │
-│  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘       │
-└─────────┼─────────────────┼─────────────────┼───────────────┘
-          │                 │                 │
-          ▼                 ▼                 ▼
-┌─────────────────────────────────────────────────────────────┐
-│                  DataProcessor                              │
-│              (data-processor.js)                            │
-│  - processMessage()                                         │
-│  - generateDemoData()                                       │
-└─────────────────────────┬───────────────────────────────────┘
-                          │ persons: [{id, keypoints, confidence, body_parts}]
-                          ▼
-┌─────────────────────────────────────────────────────────────┐
-│               BodyModelManager                              │
-│              (body-model.js)                                │
-│  - update(personsData, delta)                               │
-│  - models: Map<personId, BodyModel>                         │
-└─────────────────────────┬───────────────────────────────────┘
-                          │
-          ┌───────────────┼───────────────┐
-          ▼               ▼               ▼
-   ┌────────────┐  ┌────────────┐  ┌────────────┐
-   │ BodyModel  │  │ BodyModel  │  │ BodyModel  │
-   │  person_1  │  │  person_2  │  │  person_n  │
-   └────────────┘  └────────────┘  └────────────┘
+#### 人员数据
+```javascript
+{
+  id: "person_0",
+  keypoints: [...],      // COCO 17 关键点
+  body_parts: {...},     // DensePose 部位置信度
+  confidence: 0.85       // 整体置信度
+}
 ```
 
 ---
@@ -423,137 +324,57 @@ viz.html
 
 ### 6.1 已知风险
 
-#### 6.1.1 内存管理
-```javascript
-// 当前 dispose 实现
-dispose() {
-  this.group.traverse((child) => {
-    if (child.geometry) child.geometry.dispose();
-    if (child.material) {
-      if (Array.isArray(child.material)) {
-        child.material.forEach(m => m.dispose());
-      } else {
-        child.material.dispose();
-      }
-    }
-  });
-}
+| 风险 | 影响 | 缓解措施 |
+|------|------|----------|
+| Three.js 未加载 | 组件初始化失败 | 检查 `window.THREE` 存在性 |
+| 关键点缺失 | 姿态更新不完整 | 置信度阈值过滤（>0.1） |
+| 多人场景性能 | 超过 6 人时帧率下降 | 限制 maxModels = 6 |
+| 内存泄漏 | 频繁创建/销毁模型 | dispose() 方法清理资源 |
+| 深度估计不准 | Z 轴位置不够准确 | 使用启发式深度估计 |
 
-// 风险：BufferGeometry 的 attribute buffers 可能未完全释放
-// 建议：显式释放 attributes
-if (child.geometry.attributes.position) {
-  child.geometry.attributes.position.array = null;
-}
-```
+### 6.2 边界条件
 
-#### 6.1.2 深度计算精度
-- **问题**: `mapZ(k.x) * 0.2` 的深度估计过于简化
-- **影响**: 多人场景可能出现深度排序错误
-- **建议**: 结合多视角 CSI 数据进行真实深度估计
-
-#### 6.1.3 动画抖动
-- **问题**: 关键点置信度波动导致位置突变
-- **影响**: 低置信度时模型抖动明显
-- **建议**: 添加速度平滑或卡尔曼滤波
-
-### 6.2 边界情况
-
-| 场景 | 当前行为 | 潜在问题 |
-|------|----------|----------|
-| 关键点全部缺失 | 模型隐藏 | 无 |
-| 部分关键点缺失 | 使用默认位置 | 姿态可能不自然 |
-| 超过 6 人 | 截断处理 | 第 7 人及以后被忽略 |
-| 快速移动 | 插值延迟 | 可能滞后于真实动作 |
-| 多人 ID 切换 | 模型重新创建 | 视觉上的"闪现" |
+1. **关键点不足**: 少于 17 个关键点时拒绝更新
+2. **低置信度**: 整体置信度 < 0.15 时隐藏模型
+3. **单点失效**: 单个关键点缺失时保持上一帧位置
+4. **多人重叠**: ID 冲突时按索引分配新 ID
+5. **超时清理**: 3 秒未更新视为离开场景
 
 ### 6.3 改进建议
 
-#### 6.3.1 性能优化
-1. **InstancedMesh**: 多人场景使用实例化渲染
-   ```javascript
-   // 当前：每人独立 Mesh
-   // 建议：使用 THREE.InstancedMesh 批量渲染相同几何体
-   ```
+#### 6.3.1 精度提升
+- **深度估计**: 使用多视角几何或学习-based 深度估计
+- **物理约束**: 添加骨骼长度约束，防止不合理的拉伸
+- **时序平滑**: 使用卡尔曼滤波平滑轨迹
+- **脚部锁定**: 检测地面接触，锁定脚部 Y 坐标
 
-2. **LOD 系统**: 远距离使用简化模型
-   ```javascript
-   // 根据相机距离切换几何体细节
-   if (distance > 5) useLowPolyModel();
-   ```
+#### 6.3.2 性能优化
+- **LOD 系统**: 远距离使用简化模型
+- **实例化渲染**: 多人场景使用 InstancedMesh
+- **遮挡剔除**: 不渲染被遮挡的部位
+- **动画压缩**: 减少关键帧数量
 
-3. **骨骼动画**: 使用骨骼蒙皮替代独立肢体
-   ```javascript
-   // 使用 THREE.SkinnedMesh 实现更自然的变形
-   ```
+#### 6.3.3 功能增强
+- **手势识别**: 添加手指关键点支持
+- **面部表情**: 集成面部关键点
+- **服装模拟**: 添加衣物物理模拟
+- **阴影优化**: 优化阴影质量和性能
 
-#### 6.3.2 功能增强
-1. **轨迹显示**: 显示人体移动轨迹
-   ```javascript
-   // 添加轨迹线
-   this.trajectory = new THREE.Line(geometry, material);
-   ```
+#### 6.3.4 代码改进
+- **TypeScript**: 添加类型定义
+- **单元测试**: 添加姿态计算测试
+- **文档**: 添加更多内联注释
+- **模块化**: 将材质、几何体定义分离
 
-2. **动作识别**: 基于姿态识别特定动作
-   ```javascript
-   // 识别挥手、坐下等动作
-   recognizeAction(keypoints) {
-     // 基于规则或 ML 模型
-   }
-   ```
+### 6.4 技术债务
+1. 深度估计使用简单的启发式方法，精度有限
+2. 材质创建使用 clone()，可能影响性能
+3. 缺乏骨骼长度约束，可能出现不自然姿态
+4. 多人 ID 分配策略简单，可能出现 ID 切换
+5. 部位发光使用预定义区域，不够精确
 
-3. **物理模拟**: 添加简单的物理约束
-   ```javascript
-   // 防止肢体穿透
-   applyConstraints() {
-     // 限制关节角度范围
-   }
-   ```
-
-#### 6.3.3 代码质量
-1. **TypeScript 迁移**: 添加类型定义
-   ```typescript
-   interface COCOKeypoint {
-     x: number;
-     y: number;
-     confidence: number;
-   }
-   ```
-
-2. **单元测试**: 为核心算法添加测试
-   ```javascript
-   test('positionLimb calculates correct rotation', () => {
-     // 测试肢体定位算法
-   });
-   ```
-
-3. **配置化**: 提取硬编码参数
-   ```javascript
-   const CONFIG = {
-     JOINT_RADIUS: 0.035,
-     LIMB_OPACITY: 0.85,
-     CONFIDENCE_THRESHOLD: 0.15,
-     // ...
-   };
-   ```
-
-### 6.4 相关文档
-- **ui/README.md**: 组件使用说明
-- **docs/adr/ADR-047**: 心理史学观测站可视化架构
-
----
-
-## 附录：代码统计
-
-| 指标 | 数值 |
-|------|------|
-| 总行数 | 645 行 |
-| BodyModel 类 | ~560 行 |
-| BodyModelManager 类 | ~85 行 |
-| 静态常量 | 2 个 (PARTS, BONE_CONNECTIONS) |
-| 方法数 | 25+ 个 |
-| Three.js 依赖 | 全局对象 |
-
----
-
-*文档生成时间: 2026-04-05*
-*研究执行器: kimi (k2p5)*
+### 6.5 兼容性考虑
+- Three.js r128+ 版本兼容性
+- 移动端性能优化
+- WebGL 2.0 特性使用检测
+- 降级方案（Canvas 2D 或 CSS 3D）
