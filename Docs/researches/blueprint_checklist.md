@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:55:59 +0800
+Generated at: 2026-04-05 07:56:10 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1087,7 +1087,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/pose-fusion/js/canvas-renderer.js
 - [x] [FILE] ui/pose-fusion/js/cnn-embedder.js
 - [x] [FILE] ui/pose-fusion/js/csi-simulator.js
-- [ ] [FILE] ui/pose-fusion/js/fusion-engine.js
+- [x] [FILE] ui/pose-fusion/js/fusion-engine.js
 - [ ] [FILE] ui/pose-fusion/js/main.js
 - [ ] [FILE] ui/pose-fusion/js/pose-decoder.js
 - [ ] [FILE] ui/pose-fusion/js/video-capture.js
