@@ -1,94 +1,108 @@
 # v1/src/database 深度研究文档
 
+> 研究范围：`v1/src/database/` 目录及其调用方、被调用方、配置、测试、脚本。
+> 研究时间：2026-04-05
+> 执行器：kimi (model=k2p5)
+
+---
+
 ## 1. 场景与职责
 
 ### 1.1 模块定位
-`v1/src/database` 是 WiFi-DensePose API 的数据库核心模块，负责整个系统的数据持久化、连接管理和数据库迁移。该模块采用 SQLAlchemy ORM 框架，支持 PostgreSQL 主数据库和 SQLite 降级方案，同时集成 Redis 作为缓存和速率限制后端。
+`v1/src/database/` 是 WiFi-DensePose API 的**数据持久化核心层**，负责：
+- 管理 PostgreSQL（主库）与 SQLite（降级库）双数据库连接
+- 管理 Redis 缓存/限流连接
+- 定义全量 SQLAlchemy ORM 数据模型
+- 提供数据库会话工厂与依赖注入接口
+- 提供数据库健康检查、连接统计、故障降级能力
+- 集成 Alembic 数据库迁移框架
 
-### 1.2 核心职责
-- **数据库连接管理**：双引擎架构（异步 + 同步），支持连接池管理
-- **ORM 模型定义**：6 个核心数据实体，覆盖设备、会话、CSI 数据、姿态检测、系统指标和审计日志
-- **数据库迁移**：基于 Alembic 的迁移框架，支持版本控制和自动升级
-- **故障转移机制**：PostgreSQL 不可用时自动降级到 SQLite
-- **健康监控**：提供数据库连接状态、连接池统计和健康检查接口
+### 1.2 业务场景
+该模块服务于以下业务场景：
+1. **CSI 数据采集与存储**：从 WiFi 路由器采集 Channel State Information (CSI) 数据并持久化
+2. **姿态检测结果存储**：存储 DensePose 神经网络推理出的姿态关键点、边界框等结果
+3. **设备管理**：管理 WiFi 路由器/传感器的注册、状态、配置
+4. **会话跟踪**：跟踪数据采集会话的生命周期
+5. **系统监控**：记录系统指标（CPU、内存、API 请求数等）
+6. **审计日志**：记录系统操作事件用于合规追溯
 
-### 1.3 业务场景
-| 场景 | 说明 |
-|------|------|
-| 实时 CSI 数据存储 | 高频写入 CSI (Channel State Information) 数据，支持纳秒级时间戳 |
-| 姿态检测记录 | 存储 DensePose 模型输出的关键点、边界框和置信度 |
-| 设备管理 | WiFi 路由器/传感器的注册、配置和状态跟踪 |
-| 会话管理 | 数据采集会话的生命周期管理 |
-| 系统监控 | 收集系统资源指标（CPU、内存、磁盘、网络） |
-| 审计追踪 | 记录系统事件和用户操作 |
+### 1.3 架构位置
+```
+┌─────────────────────────────────────────────────────────────┐
+│  API Layer (FastAPI Routers)                                │
+│  - src/api/routers/health.py                                │
+│  - src/api/dependencies.py                                  │
+├─────────────────────────────────────────────────────────────┤
+│  Service Layer                                              │
+│  - src/services/health_check.py                             │
+│  - src/services/orchestrator.py                             │
+├─────────────────────────────────────────────────────────────┤
+│  Command/CLI Layer                                          │
+│  - src/cli.py (db init, migrate, validate, failsafe)        │
+│  - src/commands/start.py (startup validation)               │
+│  - src/commands/status.py (db status query)                 │
+│  - src/commands/stop.py (cleanup)                           │
+├─────────────────────────────────────────────────────────────┤
+│  Background Tasks                                           │
+│  - src/tasks/monitoring.py (metrics → SystemMetric)         │
+│  - src/tasks/cleanup.py (data retention cleanup)            │
+│  - src/tasks/backup.py (database backup)                    │
+├─────────────────────────────────────────────────────────────┤
+│  ┌─────────────────────────────────────────────────────┐   │
+│  │  DATABASE LAYER (v1/src/database/)                  │   │
+│  │  - connection.py  (连接管理、会话工厂)               │   │
+│  │  - models.py      (ORM 模型定义)                    │   │
+│  │  - model_types.py (跨数据库类型兼容)                 │   │
+│  │  - migrations/    (Alembic 迁移脚本)                │   │
+│  └─────────────────────────────────────────────────────┘   │
+├─────────────────────────────────────────────────────────────┤
+│  External Dependencies                                      │
+│  - PostgreSQL (asyncpg/sync driver)                         │
+│  - SQLite (aiosqlite)                                       │
+│  - Redis (redis.asyncio)                                    │
+│  - SQLAlchemy 2.x                                           │
+│  - Alembic                                                  │
+└─────────────────────────────────────────────────────────────┘
+```
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 连接管理 (`connection.py`)
+### 2.1 功能矩阵
 
-#### DatabaseManager 类
-| 功能 | 目的 |
-|------|------|
-| `initialize()` | 初始化 PostgreSQL 和 Redis 连接，支持故障转移 |
-| `_initialize_postgresql_primary()` | 创建主数据库连接（asyncpg + psycopg2） |
-| `_initialize_sqlite_fallback()` | SQLite 降级方案，用于开发和故障恢复 |
-| `_initialize_redis()` | Redis 连接初始化，支持可选模式和故障转移 |
-| `get_async_session()` | 提供异步数据库会话上下文管理器 |
-| `get_sync_session()` | 提供同步数据库会话（用于迁移和管理任务） |
-| `health_check()` | 综合健康检查，返回数据库和 Redis 状态 |
-| `get_connection_stats()` | 获取连接池统计信息 |
+| 功能点 | 目的 | 关键文件 |
+|--------|------|----------|
+| **双数据库连接管理** | 优先连接 PostgreSQL，失败时自动降级到 SQLite，保证服务可用性 | `connection.py` |
+| **异步/同步双引擎** | 异步引擎 (`asyncpg`/`aiosqlite`) 服务 API 请求，同步引擎 (`psycopg2`/`sqlite3`) 服务 Alembic 迁移 | `connection.py` |
+| **连接池管理** | 配置 pool_size/max_overflow/pool_recycle/pool_pre_ping，防止连接泄漏和超时 | `connection.py` |
+| **Redis 连接管理** | 可选缓存层，支持失败降级（非必需时可继续运行） | `connection.py` |
+| **会话工厂与依赖注入** | 提供 `get_async_session()` 上下文管理器，自动 commit/rollback/close | `connection.py` |
+| **健康检查** | 检测数据库和 Redis 连通性，返回响应时间、连接池状态、Redis info | `connection.py` |
+| **ORM 模型定义** | 6 张核心表：Device/Session/CSIData/PoseDetection/SystemMetric/AuditLog | `models.py` |
+| **跨数据库类型兼容** | 自定义 `ArrayType`，PostgreSQL 用 `ARRAY`，SQLite 用 `JSON` | `model_types.py` |
+| **数据库迁移** | Alembic 管理 schema 版本，初始迁移创建 6 张表 + 触发器 + 种子数据 | `migrations/` |
+| **全局单例管理** | `get_database_manager()` 保证整个进程只有一个 DatabaseManager 实例 | `connection.py` |
 
-#### 故障转移策略
-```python
-# 优先级：PostgreSQL > SQLite (当 enable_database_failsafe=True)
-# Redis：可选组件，失败时可继续运行（当 redis_required=False）
-```
+### 2.2 各功能点详细说明
 
-### 2.2 数据模型 (`models.py`)
+#### 2.2.1 数据库故障降级 (Database Failsafe)
+- **触发条件**：PostgreSQL 连接失败且 `settings.enable_database_failsafe=True`
+- **降级行为**：自动切换到 SQLite 文件数据库（路径由 `settings.sqlite_fallback_path` 指定）
+- **恢复机制**：需重启服务或调用 `reset_connections()` 重新尝试 PostgreSQL
+- **健康状态**：降级模式下 `health_check()` 返回 `overall: "degraded"`
 
-#### 核心实体
+#### 2.2.2 Redis 故障降级 (Redis Failsafe)
+- **触发条件**：Redis 连接失败
+- **行为分支**：
+  - `redis_required=True` → 抛出异常，服务启动失败
+  - `enable_redis_failsafe=True` → 记录警告，继续运行（Redis 功能不可用）
+  - 两者皆为 False → 记录警告，继续运行
 
-| 模型 | 表名 | 主要职责 |
-|------|------|----------|
-| `Device` | `devices` | WiFi 设备管理（路由器/传感器） |
-| `Session` | `sessions` | 数据采集会话跟踪 |
-| `CSIData` | `csi_data` | CSI 原始数据存储（幅度、相位、RSSI） |
-| `PoseDetection` | `pose_detections` | 姿态检测结果（关键点、边界框） |
-| `SystemMetric` | `system_metrics` | 系统监控指标 |
-| `AuditLog` | `audit_logs` | 审计日志记录 |
-
-#### 状态枚举
-```python
-DeviceStatus: active | inactive | maintenance | error
-SessionStatus: active | completed | failed | cancelled
-ProcessingStatus: pending | processing | completed | failed
-```
-
-### 2.3 类型兼容 (`model_types.py`)
-
-#### ArrayType 类
-- **目的**：解决 PostgreSQL ARRAY 与 SQLite 不兼容问题
-- **实现**：PostgreSQL 使用原生 ARRAY，SQLite 使用 JSON 存储
-- **支持类型**：StringArray、FloatArray
-
-### 2.4 数据库迁移 (`migrations/`)
-
-#### 迁移文件结构
-| 文件 | 作用 |
-|------|------|
-| `env.py` | Alembic 环境配置，支持异步迁移 |
-| `001_initial.py` | 初始迁移：创建 6 张表 + 索引 + 触发器 |
-| `script.py.mako` | 迁移脚本模板 |
-
-#### 001_initial.py 关键操作
-1. 创建 6 张核心表（devices, sessions, csi_data, pose_detections, system_metrics, audit_logs）
-2. 创建 20+ 个索引优化查询性能
-3. 添加 CHECK 约束确保数据完整性
-4. 创建 `update_updated_at_column()` 触发器函数
-5. 为每张表添加自动更新时间戳触发器
-6. 插入初始演示数据
+#### 2.2.3 会话生命周期管理
+- `get_async_session()`：异步上下文管理器，自动 `commit`/`rollback`/`close`
+- `get_sync_session()`：同步上下文管理器，用于 CLI/迁移脚本
+- 异常时自动回滚，避免脏数据
 
 ---
 
@@ -96,307 +110,212 @@ ProcessingStatus: pending | processing | completed | failed
 
 ### 3.1 关键流程
 
-#### 数据库初始化流程
+#### 3.1.1 数据库初始化流程 (`DatabaseManager.initialize()`)
 ```
-DatabaseManager.initialize()
-├── _initialize_postgresql()
-│   ├── _initialize_postgresql_primary()  # 尝试 PostgreSQL
-│   │   ├── 构建连接 URL（支持多种配置方式）
-│   │   ├── create_async_engine()         # 异步引擎
-│   │   ├── create_engine()               # 同步引擎
-│   │   ├── 创建 session factory
-│   │   ├── _setup_connection_events()    # 连接事件监听
-│   │   └── _test_postgresql_connection() # 连接测试
-│   └── _initialize_sqlite_fallback()     # 降级到 SQLite
-│       ├── 创建数据目录
-│       ├── create_async_engine(sqlite+aiosqlite)
-│       └── _test_sqlite_connection()
-├── _initialize_redis()
-│   ├── 构建 Redis URL
-│   ├── redis.from_url()
-│   └── _test_redis_connection()
-└── _initialized = True
+initialize()
+  ├─ _initialize_postgresql()
+  │   ├─ 尝试 _initialize_postgresql_primary()
+  │   │   ├─ 构建 db_url / async_db_url（从 settings.database_url 或分段配置）
+  │   │   ├─ create_async_engine(async_db_url, pool_size=..., pool_pre_ping=True)
+  │   │   ├─ create_engine(db_url, poolclass=QueuePool, ...)
+  │   │   ├─ async_sessionmaker(async_engine, expire_on_commit=False)
+  │   │   ├─ sessionmaker(sync_engine, expire_on_commit=False)
+  │   │   ├─ _setup_connection_events()  # 注册 connect/checkout/checkin/invalidate 监听器
+  │   │   └─ _test_postgresql_connection()  # SELECT 1 验证
+  │   └─ 失败时若 enable_database_failsafe=True → _initialize_sqlite_fallback()
+  │       ├─ 创建目录 → sqlite:///{path}
+  │       ├─ create_async_engine(sqlite+aiosqlite://)
+  │       ├─ create_engine(sqlite://, poolclass=NullPool)
+  │       ├─ 创建 session factories
+  │       ├─ _setup_connection_events()  # SQLite PRAGMA foreign_keys=ON
+  │       └─ _test_sqlite_connection()
+  └─ _initialize_redis()
+      ├─ 构建 redis_url
+      ├─ redis.from_url(redis_url, ...)
+      └─ _test_redis_connection()  # PING
 ```
 
-#### 会话获取流程
+#### 3.1.2 会话获取流程 (`get_async_session()`)
 ```python
-# 异步会话
-async with db_manager.get_async_session() as session:
-    # 自动提交（无异常时）
-    # 自动回滚（异常时）
-    # 自动关闭
-    
-# 同步会话（用于 Alembic 迁移）
-with db_manager.get_sync_session() as session:
-    # 同步操作
+@asynccontextmanager
+async def get_async_session(self) -> AsyncGenerator[AsyncSession, None]:
+    if not self._initialized:
+        await self.initialize()  # 懒加载
+    session = self._async_session_factory()
+    try:
+        yield session
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+    finally:
+        await session.close()
 ```
 
-#### 健康检查流程
+#### 3.1.3 健康检查流程 (`health_check()`)
 ```
 health_check()
-├── 数据库检查
-│   ├── 执行 SELECT 1 测试连接
-│   ├── 检测数据库类型（PostgreSQL/SQLite）
-│   ├── 收集连接池统计
-│   └── 返回响应时间和状态
-├── Redis 检查（如启用）
-│   ├── ping 测试
-│   └── 收集连接信息
-└── 综合状态判定
-    ├── healthy: 全部正常
-    ├── degraded: 使用降级模式
-    └── unhealthy: 数据库不可用
+  ├─ Database Check
+  │   ├─ get_async_session() → SELECT 1
+  │   ├─ 计算 response_time_ms
+  │   ├─ 判断 is_sqlite_fallback
+  │   ├─ PostgreSQL 时附加 pool_size/checked_out/overflow
+  │   └─ SQLite 时附加 failsafe_active/fallback_path
+  ├─ Redis Check
+  │   ├─ PING → response_time_ms
+  │   └─ INFO → connected_clients/used_memory/uptime
+  └─ Overall Status 判定
+      ├─ healthy: 两者皆 healthy，且无降级
+      ├─ degraded: 数据库 healthy 但 Redis 异常，或使用了 SQLite 降级
+      └─ unhealthy: 数据库异常
 ```
 
 ### 3.2 数据结构
 
-#### DatabaseManager 内部状态
+#### 3.2.1 DatabaseManager 状态
 ```python
 class DatabaseManager:
     _async_engine: AsyncEngine          # 异步 SQLAlchemy 引擎
     _sync_engine: Engine                # 同步 SQLAlchemy 引擎
-    _async_session_factory: async_sessionmaker
-    _sync_session_factory: sessionmaker
-    _redis_client: Optional[redis.Redis]
-    _initialized: bool
+    _async_session_factory: async_sessionmaker  # 异步会话工厂
+    _sync_session_factory: sessionmaker         # 同步会话工厂
+    _redis_client: Optional[redis.Redis]        # Redis 客户端
+    _initialized: bool                  # 是否已初始化
     _connection_pool_size: int
     _max_overflow: int
     _pool_timeout: int
     _pool_recycle: int
 ```
 
-#### 连接池配置
-```python
-# PostgreSQL 异步连接池
-create_async_engine(
-    async_db_url,
-    pool_size=settings.db_pool_size,           # 默认 10
-    max_overflow=settings.db_max_overflow,     # 默认 20
-    pool_timeout=settings.db_pool_timeout,     # 默认 30s
-    pool_recycle=settings.db_pool_recycle,     # 默认 3600s
-    pool_pre_ping=True,                        # 连接前健康检查
-    echo=settings.db_echo,                     # SQL 日志
-)
+#### 3.2.2 ORM 模型概览
 
-# 同步引擎（用于迁移）
-create_engine(
-    db_url,
-    poolclass=QueuePool,
-    pool_size=max(2, pool_size // 2),          # 同步连接数减半
-    max_overflow=max_overflow // 2,
-)
+| 模型 | 表名 | 核心字段 | 关系 |
+|------|------|----------|------|
+| `Device` | `devices` | name, device_type, mac_address(UK), ip_address, status, location(x,y,z), config(JSON), capabilities(StringArray) | `sessions` (1:N), `csi_data` (1:N) |
+| `Session` | `sessions` | name, started_at, ended_at, duration_seconds, status, config(JSON), device_id(FK), total_frames, processed_frames, error_count | `device` (N:1), `csi_data` (1:N), `pose_detections` (1:N) |
+| `CSIData` | `csi_data` | sequence_number, timestamp_ns, device_id(FK), session_id(FK), amplitude(FloatArray), phase(FloatArray), frequency, bandwidth, rssi, snr, tx_antenna, rx_antenna, num_subcarriers, processing_status, quality_score | `device` (N:1), `session` (N:1) |
+| `PoseDetection` | `pose_detections` | frame_number, timestamp_ns, session_id(FK), person_count, keypoints(JSON), bounding_boxes(JSON), detection_confidence, pose_confidence, overall_confidence, processing_time_ms, model_version | `session` (N:1) |
+| `SystemMetric` | `system_metrics` | metric_name, metric_type, value, unit, labels(JSON), tags(StringArray), source, component | 无 |
+| `AuditLog` | `audit_logs` | event_type, event_name, user_id, session_id, ip_address, resource_type, resource_id, before_state(JSON), after_state(JSON), changes(JSON), success | 无 |
+
+#### 3.2.3 枚举类型
+```python
+DeviceStatus: ACTIVE | INACTIVE | MAINTENANCE | ERROR
+SessionStatus: ACTIVE | COMPLETED | FAILED | CANCELLED
+ProcessingStatus: PENDING | PROCESSING | COMPLETED | FAILED
 ```
 
-#### Device 模型结构
+#### 3.2.4 自定义类型兼容层 (`model_types.py`)
 ```python
-class Device(Base, UUIDMixin, TimestampMixin):
-    __tablename__ = "devices"
+class ArrayType(sqltypes.TypeDecorator):
+    impl = Text
+    cache_ok = True
     
-    # 主键和基础信息
-    id: UUID (PK)
-    name: String(255)
-    device_type: String(50)      # router, sensor, etc.
-    mac_address: String(17)      # 唯一约束
-    ip_address: String(45)       # IPv4/IPv6
+    def load_dialect_impl(self, dialect):
+        if dialect.name == 'postgresql':
+            return PostgreSQL_ARRAY(self.item_type)
+        else:
+            return JSON  # SQLite fallback
     
-    # 状态与版本
-    status: String(20)           # active/inactive/maintenance/error
-    firmware_version: String(50)
-    hardware_version: String(50)
+    def process_bind_param(self, value, dialect):
+        # PostgreSQL: 直接传值
+        # SQLite: 确保是 list 类型
     
-    # 位置信息
-    location_name: String(255)
-    room_id: String(100)
-    coordinates_x/y/z: Float
-    
-    # 配置与能力
-    config: JSON
-    capabilities: StringArray    # 如 ['wifi6', 'csi', 'beamforming']
-    
-    # 关系
-    sessions: relationship("Session", cascade="all, delete-orphan")
-    csi_data: relationship("CSIData", cascade="all, delete-orphan")
-```
-
-#### CSIData 模型结构（核心数据表）
-```python
-class CSIData(Base, UUIDMixin, TimestampMixin):
-    __tablename__ = "csi_data"
-    
-    # 数据标识
-    sequence_number: Integer     # 序列号
-    timestamp_ns: BigInteger     # 纳秒时间戳
-    
-    # 外键关系
-    device_id: UUID (FK -> devices.id)
-    session_id: UUID (FK -> sessions.id, nullable)
-    
-    # CSI 核心数据
-    amplitude: FloatArray        # 幅度数组
-    phase: FloatArray            # 相位数组
-    frequency: Float             # MHz
-    bandwidth: Float             # MHz
-    
-    # 信号特征
-    rssi: Float                  # dBm
-    snr: Float                   # dB
-    noise_floor: Float           # dBm
-    
-    # 天线信息
-    tx_antenna: Integer
-    rx_antenna: Integer
-    num_subcarriers: Integer
-    
-    # 处理状态
-    processing_status: String(20) # pending/processing/completed/failed
-    processed_at: DateTime
-    
-    # 质量指标
-    quality_score: Float
-    is_valid: Boolean
-    
-    # 约束
-    __table_args__ = (
-        UniqueConstraint("device_id", "sequence_number", "timestamp_ns"),
-        Index("idx_csi_device_id"),
-        Index("idx_csi_timestamp"),
-        CheckConstraint("frequency > 0"),
-        CheckConstraint("bandwidth > 0"),
-    )
+    def process_result_value(self, value, dialect):
+        # PostgreSQL: 直接返回值
+        # SQLite: JSON 已解析为 list
 ```
 
 ### 3.3 协议与命令
 
-#### 数据库 URL 构建协议
+#### 3.3.1 连接事件监听协议
 ```python
-# 方式 1：完整 URL
-postgresql://user:pass@host:port/dbname
-postgresql+asyncpg://user:pass@host:port/dbname  # 异步
-
-# 方式 2：分段配置
-db_host + db_port + db_name + db_user + db_password
-
-# 方式 3：SQLite（开发/降级）
-sqlite:///path/to/db.sqlite
-sqlite+aiosqlite:///path/to/db.sqlite  # 异步
-```
-
-#### Redis URL 构建协议
-```python
-# 方式 1：完整 URL
-redis://host:port/db
-redis://:password@host:port/db
-
-# 方式 2：分段配置
-redis_host + redis_port + redis_db + redis_password
-```
-
-#### Alembic 迁移命令
-```python
-# 通过 CLI 调用
-alembic upgrade head      # 升级到最新
-alembic downgrade -1      # 回退 1 步
-alembic revision --autogenerate -m "message"  # 创建迁移
-
-# 程序化调用（connection.py 中使用）
-from alembic.config import Config
-from alembic import command
-alembic_cfg = Config("alembic.ini")
-command.upgrade(alembic_cfg, "head")
-```
-
-#### 连接事件监听
-```python
-# 设置 SQLite PRAGMA
-@event.listens_for(engine, "connect")
+@event.listens_for(self._sync_engine, "connect")
 def set_sqlite_pragma(dbapi_connection, connection_record):
-    if "sqlite" in str(engine.url):
+    if "sqlite" in str(self._sync_engine.url):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
-# 连接池事件
-@event.listens_for(engine, "checkout")  # 连接检出
-@event.listens_for(engine, "checkin")   # 连接归还
-@event.listens_for(engine, "invalidate") # 连接失效
+@event.listens_for(self._sync_engine, "checkout")
+def receive_checkout(...): logger.debug("Database connection checked out")
+
+@event.listens_for(self._sync_engine, "checkin")
+def receive_checkin(...): logger.debug("Database connection checked in")
+
+@event.listens_for(self._sync_engine, "invalidate")
+def receive_invalidate(...): logger.warning(f"Connection invalidated: {exception}")
 ```
+
+#### 3.3.2 Alembic 迁移协议
+- **离线模式**：`run_migrations_offline()` → 仅使用 URL，无需 DBAPI
+- **在线模式**：`run_migrations_online()` → `asyncio.run(run_async_migrations())`
+- **引擎创建**：`async_engine_from_config(configuration, prefix="sqlalchemy.", poolclass=NullPool)`
+- **同步执行**：`connection.run_sync(do_run_migrations)`
+
+#### 3.3.3 初始迁移 (`001_initial.py`) 执行的 DDL
+1. 创建 6 张表（含 CheckConstraint、UniqueConstraint、ForeignKey）
+2. 创建 21 个索引（每张表 2-5 个）
+3. 创建 `update_updated_at_column()` 触发器函数
+4. 为 6 张表创建 `BEFORE UPDATE` 触发器（自动更新 `updated_at`）
+5. 插入种子数据：
+   - 1 条 Demo Device 记录
+   - 1 条 Demo Session 记录
+   - 5 条初始 SystemMetric 记录
+   - 1 条 AuditLog 记录（migration 事件）
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 模块文件结构
-```
-v1/src/database/
-├── __init__.py              # 模块导出（无额外逻辑）
-├── connection.py            # 640 行 - 连接管理核心
-├── models.py                # 498 行 - ORM 模型定义
-├── model_types.py           # 60 行 - 类型兼容层
-└── migrations/
-    ├── env.py               # 109 行 - Alembic 环境配置
-    ├── 001_initial.py       # 413 行 - 初始迁移脚本
-    └── script.py.mako       # 26 行 - 迁移模板
-```
+### 4.1 本目录文件清单
 
-### 4.2 关键代码路径
+| 文件 | 行数 | 职责 |
+|------|------|------|
+| `connection.py` | ~640 | 连接管理、会话工厂、健康检查、统计信息 |
+| `models.py` | ~498 | 6 个 ORM 模型定义、Mixin、枚举、Model Registry |
+| `model_types.py` | ~60 | 跨数据库 ArrayType 兼容实现 |
+| `migrations/001_initial.py` | ~413 | Alembic 初始迁移：建表、索引、触发器、种子数据 |
+| `migrations/env.py` | ~109 | Alembic 环境配置：离线/在线迁移执行 |
+| `migrations/script.py.mako` | ~26 | 新迁移脚本模板 |
 
-#### 连接初始化路径
-```
-connection.py:46-66    # DatabaseManager.initialize()
-connection.py:67-89    # _initialize_postgresql() - 主/备切换逻辑
-connection.py:90-150   # _initialize_postgresql_primary()
-connection.py:151-195  # _initialize_sqlite_fallback()
-connection.py:207-251  # _initialize_redis()
-```
+### 4.2 调用方（谁在使用 database 模块）
 
-#### 会话管理路径
-```
-connection.py:302-321  # get_async_session() - 异步会话上下文
-connection.py:322-341  # get_sync_session() - 同步会话上下文
-connection.py:343-348  # get_redis_client()
-```
+#### 4.2.1 直接导入 `get_database_manager`
 
-#### 健康检查路径
-```
-connection.py:349-449  # health_check() - 综合健康检查
-connection.py:450-483  # get_connection_stats()
-connection.py:568-640  # DatabaseHealthCheck 类
-```
+| 文件 | 使用场景 |
+|------|----------|
+| `v1/src/__init__.py:65` | 包级导出，暴露给外部使用 |
+| `v1/src/cli.py:211,445,518` | CLI 命令：`db init`、`config validate`、`system failsafe` |
+| `v1/src/commands/start.py:95,137` | 启动时验证数据库连接、初始化数据库 |
+| `v1/src/commands/status.py:141,287` | 状态查询：数据库连接状态、健康检查 |
+| `v1/src/commands/stop.py:189` | 停止时关闭数据库连接 |
+| `v1/src/services/health_check.py:168` | 健康检查服务检测数据库状态 |
+| `v1/src/tasks/monitoring.py:338,632` | 监控任务：写入 SystemMetric，获取连接统计 |
+| `v1/src/tasks/cleanup.py:441` | 清理任务：删除过期数据 |
+| `v1/src/tasks/backup.py:439` | 备份任务：导出数据库数据 |
 
-#### 模型定义路径
-```
-models.py:25-34        # Mixin 类（TimestampMixin, UUIDMixin）
-models.py:60-137       # Device 模型
-models.py:139-204      # Session 模型
-models.py:206-288      # CSIData 模型
-models.py:290-360      # PoseDetection 模型
-models.py:362-412      # SystemMetric 模型
-models.py:414-478      # AuditLog 模型
-models.py:480-498      # MODEL_REGISTRY
-```
+#### 4.2.2 直接导入 ORM 模型
 
-#### 迁移路径
-```
-migrations/001_initial.py:20-262    # upgrade() - 创建表结构
-migrations/001_initial.py:264-296   # downgrade() - 删除表
-migrations/001_initial.py:298-413   # _insert_initial_data()
-migrations/env.py:42-50             # get_database_url()
-migrations/env.py:52-74             # run_migrations_offline()
-migrations/env.py:76-109            # run_migrations_online()
-```
+| 文件 | 导入的模型 |
+|------|------------|
+| `v1/src/__init__.py:66` | Device, Session, CSIData, PoseDetection, SystemMetric, AuditLog |
+| `v1/src/tasks/monitoring.py:17` | SystemMetric, Device, Session, CSIData, PoseDetection |
+| `v1/src/tasks/cleanup.py:16` | CSIData, PoseDetection, SystemMetric, AuditLog, Session, Device |
+| `v1/src/tasks/backup.py:20` | Device, Session, CSIData, PoseDetection, SystemMetric, AuditLog |
+| `v1/src/commands/status.py:157` | Device, Session, CSIData, PoseDetection, SystemMetric, AuditLog |
+| `v1/tests/integration/test_full_system_integration.py:17` | get_database_manager |
 
-### 4.3 调用方文件引用
+### 4.3 被调用方（database 模块依赖谁）
 
-| 调用方 | 引用内容 | 用途 |
-|--------|----------|------|
-| `v1/src/__init__.py:65-69` | `get_database_manager`, 模型类 | 包级导出 |
-| `v1/src/cli.py:211,445,518` | `get_database_manager` | CLI 数据库命令 |
-| `v1/src/commands/start.py:95,137` | `get_database_manager` | 启动时初始化 |
-| `v1/src/services/health_check.py:168` | `get_database_manager` | 健康检查服务 |
-| `v1/src/tasks/monitoring.py:16-17` | `get_database_manager`, 模型 | 监控任务 |
-| `v1/src/tasks/backup.py:19-20` | `get_database_manager`, 模型 | 备份任务 |
-| `v1/src/tasks/cleanup.py:15-18` | `get_database_manager`, 模型 | 清理任务 |
-| `v1/tests/integration/test_full_system_integration.py:17-18` | `get_database_manager` | 集成测试 |
+| 依赖模块 | 用途 |
+|----------|------|
+| `src.config.settings.Settings` | 数据库连接参数、降级开关、Redis 配置 |
+| `src.logger.get_logger` | 日志记录 |
+| `sqlalchemy` | ORM、连接池、引擎、会话 |
+| `sqlalchemy.ext.asyncio` | 异步引擎和会话 |
+| `redis.asyncio` | Redis 异步客户端 |
+| `alembic` | 数据库迁移（仅在 CLI 和 migrations 中使用） |
 
 ---
 
@@ -404,77 +323,77 @@ migrations/env.py:76-109            # run_migrations_online()
 
 ### 5.1 第三方依赖
 
-| 依赖包 | 版本要求 | 用途 |
-|--------|----------|------|
-| `sqlalchemy` | >=2.0 | ORM 核心 |
-| `asyncpg` | - | PostgreSQL 异步驱动 |
-| `aiosqlite` | - | SQLite 异步驱动 |
-| `psycopg2-binary` | - | PostgreSQL 同步驱动 |
-| `alembic` | - | 数据库迁移 |
-| `redis` | - | Redis 客户端 |
-| `pydantic-settings` | - | 配置管理 |
-
-### 5.2 内部依赖
-
-| 被依赖模块 | 用途 |
-|------------|------|
-| `src.config.settings` | 数据库配置参数 |
-| `src.logger` | 日志记录 |
-
-### 5.3 配置参数（Settings）
-
-#### 数据库配置
-```python
-database_url: Optional[str]              # 完整连接 URL
-db_host: Optional[str]                   # 主机
-db_port: int = 5432                      # 端口
-db_name: Optional[str]                   # 数据库名
-db_user: Optional[str]                   # 用户名
-db_password: Optional[str]               # 密码
-db_pool_size: int = 10                   # 连接池大小
-db_max_overflow: int = 20                # 溢出连接数
-db_pool_timeout: int = 30                # 连接超时
-db_pool_recycle: int = 3600              # 连接回收时间
-db_echo: bool = False                    # SQL 日志
+```
+sqlalchemy>=2.0.0          # ORM 核心
+asyncpg                    # PostgreSQL 异步驱动
+aiosqlite                  # SQLite 异步驱动
+redis>=5.0.0               # Redis 异步客户端
+alembic>=1.13.0            # 数据库迁移
+pydantic-settings          # 配置管理（通过 src.config.settings）
+psutil                     # 系统监控（health_check 使用）
 ```
 
-#### Redis 配置
-```python
-redis_enabled: bool = True                # 是否启用
-redis_required: bool = False              # 是否必需
-redis_host: str = "localhost"
-redis_port: int = 6379
-redis_db: int = 0
-redis_password: Optional[str]
-redis_max_connections: int = 10
-redis_socket_timeout: int = 5
-redis_connect_timeout: int = 5
+### 5.2 配置依赖 (`src.config.settings.Settings`)
+
+数据库相关配置项（共 20+ 项）：
+
+| 配置项 | 默认值 | 说明 |
+|--------|--------|------|
+| `database_url` | None | 完整数据库 URL |
+| `db_host` | None | PostgreSQL 主机 |
+| `db_port` | 5432 | PostgreSQL 端口 |
+| `db_name` | None | PostgreSQL 数据库名 |
+| `db_user` | None | PostgreSQL 用户名 |
+| `db_password` | None | PostgreSQL 密码 |
+| `db_pool_size` | 10 | 连接池大小 |
+| `db_max_overflow` | 20 | 溢出连接数 |
+| `db_pool_timeout` | 30 | 连接池超时（秒） |
+| `db_pool_recycle` | 3600 | 连接回收时间（秒） |
+| `db_echo` | False | SQL 日志开关 |
+| `redis_enabled` | True | Redis 启用开关 |
+| `redis_required` | False | Redis 是否必需 |
+| `redis_host` | localhost | Redis 主机 |
+| `redis_port` | 6379 | Redis 端口 |
+| `redis_password` | None | Redis 密码 |
+| `redis_max_connections` | 10 | Redis 最大连接数 |
+| `enable_database_failsafe` | True | 数据库故障降级开关 |
+| `enable_redis_failsafe` | True | Redis 故障降级开关 |
+| `sqlite_fallback_path` | ./data/wifi_densepose_fallback.db | SQLite 降级路径 |
+
+### 5.3 运行时交互图
+
 ```
-
-#### 故障转移配置
-```python
-enable_database_failsafe: bool = True     # 启用 SQLite 降级
-enable_redis_failsafe: bool = True        # Redis 失败时继续
-sqlite_fallback_path: str = "./data/wifi_densepose_fallback.db"
+                    ┌─────────────────┐
+                    │   FastAPI App   │
+                    │  (src/app.py)   │
+                    └────────┬────────┘
+                             │ lifespan startup/shutdown
+                             ▼
+              ┌──────────────────────────────┐
+              │   ServiceOrchestrator          │
+              │   (src/services/orchestrator)  │
+              └────────┬───────────────────────┘
+                       │ initialize/start/shutdown
+                       ▼
+        ┌─────────────────────────────┐
+        │   DatabaseManager             │
+        │   (src/database/connection)   │
+        │   ┌─────────────────────┐     │
+        │   │  _async_engine      │─────┼──► PostgreSQL (asyncpg)
+        │   │  _sync_engine       │─────┼──► PostgreSQL (psycopg2)
+        │   │  _async_session     │     │
+        │   │  _sync_session      │     │
+        │   │  _redis_client      │─────┼──► Redis
+        │   └─────────────────────┘     │
+        └─────────────────────────────┘
+                       │
+        ┌──────────────┼──────────────┐
+        ▼              ▼              ▼
+   ┌─────────┐  ┌────────────┐  ┌──────────┐
+   │models.py│  │monitoring  │  │ cleanup  │
+   │6 tables │  │  tasks     │  │  tasks   │
+   └─────────┘  └────────────┘  └──────────┘
 ```
-
-### 5.4 外部交互
-
-#### 与 PostgreSQL 交互
-- 协议：PostgreSQL wire protocol
-- 驱动：asyncpg（异步）、psycopg2（同步）
-- 连接池：SQLAlchemy QueuePool
-- 特性：UUID、ARRAY、JSON、触发器
-
-#### 与 SQLite 交互
-- 协议：SQLite 文件 API
-- 驱动：aiosqlite（异步）、sqlite3（同步）
-- 特性：JSON 存储（替代 ARRAY）、外键约束
-
-#### 与 Redis 交互
-- 协议：Redis RESP
-- 驱动：redis-py（异步）
-- 用途：缓存、速率限制、会话存储
 
 ---
 
@@ -482,190 +401,149 @@ sqlite_fallback_path: str = "./data/wifi_densepose_fallback.db"
 
 ### 6.1 已知风险
 
-#### 风险 1：健康检查服务接口不匹配
-**位置**：`v1/src/services/health_check.py:170-186`
+#### 6.1.1 高优先级风险
 
-**问题**：HealthCheckService 调用 DatabaseManager 的方法不存在：
-```python
-# health_check.py 调用
-if not db_manager.is_connected():          # ❌ 方法不存在
-    ...
-pool_size = db_manager.get_pool_size()     # ❌ 方法不存在
-active_connections = db_manager.get_active_connections()  # ❌ 方法不存在
-```
+| 风险 | 影响 | 代码位置 | 缓解措施 |
+|------|------|----------|----------|
+| **全局单例竞争条件** | 多线程/多进程环境下 `_db_manager` 可能重复初始化 | `connection.py:544-552` | 当前无锁保护，建议添加 `asyncio.Lock` 或 `threading.Lock` |
+| **SQLite 外键约束** | SQLite 默认不启用外键，降级时可能丢失级联删除 | `connection.py:256-261` | 已在 `connect` 事件中启用 `PRAGMA foreign_keys=ON`，但仅对 sync 引擎生效 |
+| **Alembic 与 SQLite 降级冲突** | 降级到 SQLite 后 Alembic 迁移可能失败（PostgreSQL 特有语法） | `migrations/001_initial.py` | 迁移脚本大量使用 `postgresql.UUID`、`postgresql.ARRAY`，SQLite 不兼容 |
+| **Redis 客户端未判空** | 部分调用方未检查 Redis 是否可用直接操作 | 调用方代码 | 需确保调用前检查 `is_redis_available()` |
 
-**影响**：健康检查服务在检查数据库时会抛出 AttributeError
+#### 6.1.2 中优先级风险
 
-**修复建议**：
-```python
-# 在 connection.py 中添加缺失的方法
-class DatabaseManager:
-    def is_connected(self) -> bool:
-        return self._initialized and self._async_engine is not None
-    
-    def get_pool_size(self) -> int:
-        if self._async_engine and hasattr(self._async_engine, 'pool'):
-            return self._async_engine.pool.size()
-        return 0
-    
-    def get_active_connections(self) -> int:
-        if self._async_engine and hasattr(self._async_engine, 'pool'):
-            return self._async_engine.pool.checkedout()
-        return 0
-```
-
-#### 风险 2：SQLite 降级时 Alembic 迁移失败
-**位置**：`v1/src/cli.py:231-243`
-
-**问题**：当使用 SQLite 降级模式时，Alembic 迁移脚本（001_initial.py）使用 PostgreSQL 特有的语法（`gen_random_uuid()`、`ARRAY` 类型），会导致迁移失败。
-
-**影响**：SQLite 降级模式下无法运行迁移
-
-**修复建议**：
-1. 为 SQLite 创建单独的迁移脚本
-2. 或在迁移脚本中添加数据库类型检测逻辑
-
-#### 风险 3：连接池配置参数重复
-**位置**：`v1/src/config/settings.py:42-49`
-
-**问题**：存在两组相同的配置参数：
-```python
-database_pool_size / database_max_overflow  # 旧命名
-db_pool_size / db_max_overflow              # 新命名
-```
-
-**影响**：配置混乱，可能导致意外行为
-
-**修复建议**：统一使用 `db_*` 命名，废弃 `database_*` 命名
-
-#### 风险 4：并发会话竞争
-**位置**：`v1/src/database/connection.py:302-321`
-
-**问题**：全局单例 `_db_manager` 在并发场景下可能存在竞态条件
-
-**影响**：极端情况下可能创建多个 DatabaseManager 实例
-
-**修复建议**：
-```python
-import asyncio
-_lock = asyncio.Lock()
-
-async def get_database_manager_async(settings: Settings) -> DatabaseManager:
-    global _db_manager
-    async with _lock:
-        if _db_manager is None:
-            _db_manager = DatabaseManager(settings)
-        return _db_manager
-```
+| 风险 | 影响 | 说明 |
+|------|------|------|
+| **连接池配置硬编码比例** | sync 引擎 pool_size = max(2, async // 2)，可能不适合高并发 | `connection.py:123-124` |
+| **测试连接不释放** | `_test_postgresql_connection()` 使用 `begin()` 但不显式关闭 | `connection.py:278-287` |
+| **health_check 中 fetchone() 不 await** | 注释说明 "Don't await"，但 SQLAlchemy 2.x 中 `fetchone()` 在 async 上下文中行为需确认 | `connection.py:282,361` |
+| **Model Registry 硬编码** | `MODEL_REGISTRY` 字典手动维护，新增模型易遗漏 | `models.py:481-488` |
 
 ### 6.2 边界条件
 
-| 边界条件 | 行为 | 说明 |
-|----------|------|------|
-| PostgreSQL 连接失败 | 降级到 SQLite | 需 `enable_database_failsafe=True` |
-| Redis 连接失败 | 继续运行 | 需 `redis_required=False` |
-| 连接池耗尽 | 等待或溢出 | 受 `max_overflow` 控制 |
-| 会话未提交 | 自动回滚 | 上下文管理器保证 |
-| SQLite 并发写入 | 串行执行 | SQLite 文件锁机制 |
-| 大数据量查询 | 内存风险 | 需使用分页查询 |
+| 边界场景 | 行为 |
+|----------|------|
+| PostgreSQL 完全不可用 + failsafe 关闭 | 抛出 `DatabaseConnectionError`，服务启动失败 |
+| PostgreSQL 不可用 + failsafe 开启 | 静默降级到 SQLite，日志记录 warning，health_check 返回 degraded |
+| Redis 不可用 + required=True | 抛出 `DatabaseConnectionError`，服务启动失败 |
+| Redis 不可用 + required=False | 继续运行，`_redis_client = None` |
+| 重复调用 `initialize()` | 直接返回（`_initialized` 检查） |
+| 未初始化调用 `get_async_session()` | 自动触发 `initialize()`（懒加载） |
+| SQLite 文件目录不存在 | 自动创建目录（`os.makedirs(..., exist_ok=True)`） |
 
 ### 6.3 改进建议
 
-#### 建议 1：添加连接重试机制
-```python
-# 在 _initialize_postgresql_primary 中添加指数退避重试
-async def _initialize_postgresql_primary(self, max_retries=3):
-    for attempt in range(max_retries):
-        try:
-            # 连接逻辑
-            return
-        except Exception as e:
-            if attempt == max_retries - 1:
-                raise
-            await asyncio.sleep(2 ** attempt)  # 指数退避
-```
+#### 6.3.1 架构层面
 
-#### 建议 2：添加查询超时控制
-```python
-# 在引擎配置中添加执行选项
-self._async_engine = create_async_engine(
-    async_db_url,
-    connect_args={"timeout": 30},  # 连接超时
-    execution_options={"timeout": 60},  # 查询超时
-)
-```
+1. **添加连接池监控指标暴露**
+   - 当前 `get_connection_stats()` 仅在内存中返回，建议集成 Prometheus 指标导出
+   - 文件：`connection.py:450-482`
 
-#### 建议 3：优化 SQLite 降级检测
-```python
-# 添加显式的降级原因记录
-async def _initialize_postgresql(self):
-    try:
-        await self._initialize_postgresql_primary()
-        self._fallback_reason = None
-    except Exception as e:
-        self._fallback_reason = str(e)
-        logger.warning(f"Falling back to SQLite: {e}")
-        await self._initialize_sqlite_fallback()
-```
+2. **SQLite 迁移兼容性**
+   - 为 SQLite 创建独立的 Alembic 迁移分支，或检测数据库类型动态调整 DDL
+   - 文件：`migrations/001_initial.py`
 
-#### 建议 4：添加数据库指标收集
-```python
-# 集成 prometheus-client 收集指标
-from prometheus_client import Counter, Histogram, Gauge
+3. **读写分离支持**
+   - 当前仅支持单主库，未来可考虑添加只读副本连接
+   - 影响文件：`connection.py`（新增 `_async_read_engine`）
 
-db_query_count = Counter('db_queries_total', 'Total queries', ['table', 'operation'])
-db_query_duration = Histogram('db_query_duration_seconds', 'Query duration')
-db_pool_size_gauge = Gauge('db_pool_size', 'Current pool size')
-```
+#### 6.3.2 代码层面
 
-#### 建议 5：迁移脚本数据库无关化
-```python
-# 在 001_initial.py 中使用 SQLAlchemy 通用类型
-from sqlalchemy import String, Integer, JSON
-from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+1. **单例初始化加锁**
+   ```python
+   _db_manager_lock = asyncio.Lock()
+   
+   async def get_database_manager(settings: Settings) -> DatabaseManager:
+       global _db_manager
+       if _db_manager is None:
+           async with _db_manager_lock:
+               if _db_manager is None:  # 双重检查
+                   _db_manager = DatabaseManager(settings)
+       return _db_manager
+   ```
 
-def upgrade():
-    # 检测数据库类型
-    dialect = op.get_context().dialect.name
-    
-    if dialect == 'postgresql':
-        uuid_type = PG_UUID(as_uuid=True)
-        array_type = postgresql.ARRAY(String())
-    else:
-        uuid_type = String(36)  # SQLite 使用字符串存储 UUID
-        array_type = JSON       # SQLite 使用 JSON 存储数组
-```
+2. **添加数据库操作超时配置**
+   - 当前无查询超时控制，长时间查询可能阻塞连接池
+   - 建议：`create_async_engine(..., connect_args={"timeout": 30})`
 
-### 6.4 测试覆盖建议
+3. **模型字段验证增强**
+   - `Device.validate_mac_address()` 仅检查格式，未验证是否为真实 OUI
+   - `CSIData.amplitude/phase` 为数组类型，未验证长度与 `num_subcarriers` 一致性
 
-| 测试场景 | 优先级 | 说明 |
-|----------|--------|------|
-| PostgreSQL 主连接 | P0 | 正常初始化流程 |
-| SQLite 降级 | P0 | 故障转移场景 |
-| 连接池耗尽 | P1 | 高并发场景 |
-| 会话回滚 | P1 | 异常处理 |
-| 健康检查 | P1 | 修复接口不匹配问题后 |
-| 迁移回滚 | P2 | downgrade 测试 |
-| Redis 故障 | P2 | 可选组件故障 |
+4. **审计日志自动记录**
+   - 当前 AuditLog 模型定义完善，但无自动记录机制
+   - 建议在关键操作（设备创建、会话开始/结束）处自动写入 AuditLog
+
+#### 6.3.3 测试层面
+
+1. **当前测试覆盖不足**
+   - 无专门针对 database 模块的单元测试
+   - 仅 `test_full_system_integration.py` 间接测试数据库连接
+   - 建议添加：
+     - 连接池行为测试
+     - PostgreSQL ↔ SQLite 降级切换测试
+     - 各模型 CRUD 测试
+     - 并发会话测试
+
+2. **添加数据库迁移测试**
+   - 测试 `upgrade()` 和 `downgrade()` 的幂等性
+   - 测试不同数据库（PostgreSQL/SQLite）上的迁移兼容性
 
 ---
 
-## 7. 总结
+## 7. 附录
 
-`v1/src/database` 模块是 WiFi-DensePose API 的数据基础设施，设计实现了：
+### 7.1 文件引用速查
 
-1. **双引擎架构**：异步（FastAPI）+ 同步（Alembic）支持
-2. **故障转移**：PostgreSQL 到 SQLite 的自动降级
-3. **完整 ORM**：6 个核心实体覆盖主要业务场景
-4. **迁移框架**：基于 Alembic 的版本控制
-5. **健康监控**：综合状态检查和统计信息
+```
+v1/src/database/
+├── connection.py          # 核心：连接管理、会话、健康检查
+├── models.py              # 核心：ORM 模型定义
+├── model_types.py         # 核心：跨数据库类型兼容
+└── migrations/
+    ├── 001_initial.py     # 初始迁移脚本
+    ├── env.py             # Alembic 环境配置
+    └── script.py.mako     # 迁移模板
 
-**主要问题**：
-- HealthCheckService 调用不存在的方法（需修复）
-- SQLite 降级时迁移脚本不兼容（需适配）
-- 配置参数命名重复（需统一）
+调用方：
+v1/src/__init__.py
+v1/src/cli.py
+v1/src/commands/start.py
+v1/src/commands/status.py
+v1/src/commands/stop.py
+v1/src/services/health_check.py
+v1/src/tasks/monitoring.py
+v1/src/tasks/cleanup.py
+v1/src/tasks/backup.py
+v1/tests/integration/test_full_system_integration.py
+```
 
-**架构亮点**：
-- 类型兼容层（model_types.py）解决 PostgreSQL/SQLite 差异
-- 上下文管理器确保会话正确关闭
-- 全局单例 + 懒加载模式管理 DatabaseManager
+### 7.2 关键类/函数索引
+
+| 名称 | 类型 | 文件 | 行号 | 说明 |
+|------|------|------|------|------|
+| `DatabaseConnectionError` | Exception | connection.py | 25 | 数据库连接异常 |
+| `DatabaseManager` | Class | connection.py | 30 | 核心连接管理器 |
+| `DatabaseManager.initialize` | Method | connection.py | 46 | 初始化数据库连接 |
+| `DatabaseManager.get_async_session` | Method | connection.py | 302 | 获取异步会话（上下文管理器） |
+| `DatabaseManager.get_sync_session` | Method | connection.py | 322 | 获取同步会话（上下文管理器） |
+| `DatabaseManager.health_check` | Method | connection.py | 349 | 健康检查 |
+| `DatabaseManager.get_connection_stats` | Method | connection.py | 450 | 连接统计 |
+| `DatabaseManager.close_connections` | Method | connection.py | 484 | 关闭所有连接 |
+| `DatabaseManager.is_using_sqlite_fallback` | Method | connection.py | 505 | 是否使用 SQLite 降级 |
+| `get_database_manager` | Function | connection.py | 547 | 获取单例管理器 |
+| `get_async_session` | Function | connection.py | 555 | 依赖注入函数 |
+| `get_redis_client` | Function | connection.py | 562 | 依赖注入函数 |
+| `DatabaseHealthCheck` | Class | connection.py | 568 | 健康检查工具类 |
+| `Device` | Model | models.py | 60 | 设备模型 |
+| `Session` | Model | models.py | 139 | 会话模型 |
+| `CSIData` | Model | models.py | 206 | CSI 数据模型 |
+| `PoseDetection` | Model | models.py | 290 | 姿态检测结果模型 |
+| `SystemMetric` | Model | models.py | 362 | 系统指标模型 |
+| `AuditLog` | Model | models.py | 414 | 审计日志模型 |
+| `ArrayType` | Class | model_types.py | 12 | 跨数据库数组类型 |
+| `StringArray` | Type | model_types.py | 59 | 字符串数组类型 |
+| `FloatArray` | Type | model_types.py | 60 | 浮点数组类型 |
+| `MODEL_REGISTRY` | Dict | models.py | 481 | 模型注册表 |
+| `get_model_by_name` | Function | models.py | 491 | 按名获取模型 |
+| `get_all_models` | Function | models.py | 496 | 获取所有模型 |

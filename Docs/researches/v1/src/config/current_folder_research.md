@@ -1,599 +1,634 @@
-# v1/src/config 目录深度研究报告
-
-**研究范围**: `v1/src/config/` 目录及其依赖上下文  
-**研究日期**: 2026-04-05  
-**执行器**: kimi (k2p5)  
-
----
+# v1/src/config 目录深度研究文档
 
 ## 1. 场景与职责
 
 ### 1.1 模块定位
+`v1/src/config` 是 WiFi-DensePose 项目的**核心配置管理模块**，负责整个应用程序的配置加载、验证、管理和分发。该模块采用分层架构设计，将配置分为两个主要层次：
 
-`v1/src/config/` 是 WiFi-DensePose 项目的**核心配置管理层**，负责整个应用程序的全局配置、领域配置和运行时参数管理。该模块作为系统的"配置中枢"，为所有其他模块提供统一的配置访问接口。
+1. **应用级配置 (Settings)**：通过环境变量和 `.env` 文件管理，包含服务器、数据库、安全、日志等基础设施配置
+2. **领域级配置 (DomainConfig)**：通过代码和 JSON 文件管理，包含业务领域特定的配置（区域、路由器、姿态模型等）
 
 ### 1.2 核心职责
 
-| 职责领域 | 说明 |
-|---------|------|
-| **应用级配置管理** | 通过 Pydantic Settings 管理服务器、数据库、Redis、安全等全局配置 |
-| **领域配置管理** | 管理 WiFi-DensePose 特定的领域对象：Zone（检测区域）、Router（路由器）、PoseModel（姿态模型） |
-| **环境配置支持** | 支持从环境变量、`.env` 文件加载配置，区分 dev/staging/production 环境 |
-| **配置验证** | 提供字段级验证（端口范围、阈值范围、枚举值等）和跨字段验证 |
-| **配置缓存** | 使用 `@lru_cache` 实现配置单例，避免重复解析 |
+| 职责 | 说明 |
+|------|------|
+| 配置加载 | 从环境变量、`.env` 文件、JSON 文件加载配置 |
+| 配置验证 | 使用 Pydantic 进行类型验证和业务规则校验 |
+| 配置缓存 | 通过 `@lru_cache` 实现配置单例，避免重复加载 |
+| 配置分发 | 为数据库、服务、中间件等提供统一的配置接口 |
+| 环境适配 | 支持 development/staging/production 多环境切换 |
+| 故障转移 | 支持 PostgreSQL → SQLite、Redis → 无缓存的降级 |
 
-### 1.3 架构位置
+### 1.3 使用场景
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    Application Layer                        │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐ │
-│  │   main.py   │  │   app.py    │  │   cli.py            │ │
-│  └──────┬──────┘  └──────┬──────┘  └──────────┬──────────┘ │
-│         │                │                    │            │
-│         └────────────────┴────────────────────┘            │
-│                          │                                  │
-│                    ┌─────┴─────┐                           │
-│                    │  config/  │  ◄── 本研究目录            │
-│                    │  ├─ settings.py                      │
-│                    │  ├─ domains.py                       │
-│                    │  └─ __init__.py                      │
-│                    └─────┬─────┘                           │
-│                          │                                  │
-│         ┌────────────────┼────────────────┐                │
-│         ▼                ▼                ▼                │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐        │
-│  │  Services   │  │ Middleware  │  │   Database  │        │
-│  │  ├─ pose    │  │  ├─ auth    │  │  ├─ conn    │        │
-│  │  ├─ stream  │  │  ├─ rate    │  │  └─ models  │        │
-│  │  └─ hardware│  │  └─ cors    │  │             │        │
-│  └─────────────┘  └─────────────┘  └─────────────┘        │
-└─────────────────────────────────────────────────────────────┘
-```
+- **API 启动**：`src/api/main.py` 在启动时加载配置初始化服务
+- **数据库连接**：`src/database/connection.py` 使用配置创建连接池
+- **服务初始化**：`src/services/*` 通过配置初始化各类服务
+- **中间件配置**：`src/middleware/*` 使用配置启用/禁用功能
+- **CLI 工具**：`src/cli.py` 通过配置执行数据库迁移、任务管理等
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 settings.py - 应用级配置
+### 2.1 功能矩阵
 
-**文件**: `v1/src/config/settings.py` (437 行)
+| 功能模块 | 目的 | 关键类/函数 |
+|---------|------|------------|
+| 环境配置管理 | 集中管理所有环境变量和配置项 | `Settings` (Pydantic BaseSettings) |
+| 领域配置管理 | 管理业务领域对象（区域、路由器、模型） | `DomainConfig` |
+| 配置缓存 | 避免重复加载配置，提升性能 | `@lru_cache` + `get_settings()` |
+| 配置验证 | 确保配置值符合类型和业务规则 | Pydantic validators |
+| 配置重载 | 支持运行时重新加载配置 | `reload_settings()` |
+| 测试配置 | 提供测试专用配置 | `get_test_settings()` |
+| 配置持久化 | 保存/加载领域配置到 JSON | `save_domain_config_to_file()` |
 
-#### 2.1.1 配置分类与字段
+### 2.2 配置分层架构
 
-| 分类 | 关键字段 | 默认值 | 说明 |
-|-----|---------|-------|------|
-| **应用基础** | `app_name`, `version`, `environment`, `debug` | WiFi-DensePose API, 1.0.0, development, False | 应用元信息 |
-| **服务器** | `host`, `port`, `workers`, `reload` | 0.0.0.0, 8000, 1, False | Uvicorn 服务器配置 |
-| **安全** | `secret_key`, `jwt_algorithm`, `jwt_expire_hours`, `allowed_hosts`, `cors_origins` | 必填, HS256, 24, [*], [*] | JWT 与 CORS 安全 |
-| **限流** | `rate_limit_requests`, `rate_limit_authenticated_requests`, `rate_limit_window` | 100, 1000, 3600 | 速率限制 |
-| **数据库** | `database_url`, `db_pool_size`, `db_max_overflow`, `db_echo` | None, 10, 20, False | PostgreSQL 连接池 |
-| **Redis** | `redis_url`, `redis_enabled`, `redis_host`, `redis_port` | None, True, localhost, 6379 | 缓存与会话 |
-| **FailSafe** | `enable_database_failsafe`, `enable_redis_failsafe`, `sqlite_fallback_path` | True, True, ./data/... | 故障降级 |
-| **硬件** | `wifi_interface`, `csi_buffer_size`, `hardware_polling_interval` | wlan0, 1000, 0.1 | CSI 数据采集 |
-| **CSI处理** | `csi_sampling_rate`, `csi_window_size`, `csi_overlap`, `csi_noise_threshold` | 1000, 512, 0.5, 0.1 | 信号处理参数 |
-| **姿态估计** | `pose_model_path`, `pose_confidence_threshold`, `pose_max_persons` | None, 0.5, 10 | DensePose 模型 |
-| **流式传输** | `stream_fps`, `stream_buffer_size`, `websocket_ping_interval` | 30, 100, 60 | WebSocket 实时流 |
-| **日志** | `log_level`, `log_format`, `log_file`, `log_directory` | INFO, 默认格式, None, ./logs | 日志配置 |
-| **监控** | `metrics_enabled`, `health_check_interval`, `monitoring_interval_seconds` | True, 30, 60 | 系统监控 |
-| **存储** | `data_storage_path`, `model_storage_path`, `temp_storage_path` | ./data, ./models, ./temp | 文件存储 |
-| **特性开关** | `enable_authentication`, `enable_rate_limiting`, `enable_websockets` | True, True, True | 功能启用控制 |
-| **开发** | `mock_hardware`, `mock_pose_data`, `enable_test_endpoints` | False, False, False | 开发模式 |
-| **清理** | `csi_data_retention_days`, `pose_detection_retention_days`, `cleanup_batch_size` | 30, 30, 1000 | 数据保留策略 |
-
-#### 2.1.2 核心方法
-
-```python
-# 单例获取（带缓存）
-@lru_cache()
-def get_settings() -> Settings
-
-# 测试配置
-def get_test_settings() -> Settings
-
-# 从文件加载
-def load_settings_from_file(file_path: str) -> Settings
-
-# 配置验证
-def validate_settings(settings: Settings) -> List[str]
-
-# 动态方法
-- get_database_url() -> str          # 支持 PostgreSQL/SQLite 自动切换
-- get_redis_url() -> Optional[str]   # Redis 连接串构建
-- get_cors_config() -> Dict          # CORS 中间件配置
-- get_logging_config() -> Dict       # Python logging 配置字典
-- create_directories()               # 自动创建所需目录
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    ConfigManager (config.py)                 │
+│  ┌─────────────────────┐    ┌─────────────────────────────┐ │
+│  │   Settings          │    │   DomainConfig              │ │
+│  │   (应用级配置)       │    │   (领域级配置)               │ │
+│  ├─────────────────────┤    ├─────────────────────────────┤ │
+│  │ • 服务器配置         │    │ • ZoneConfig (区域)          │ │
+│  │ • 数据库配置         │    │ • RouterConfig (路由器)      │ │
+│  │ • Redis 配置        │    │ • PoseModelConfig (模型)     │ │
+│  │ • 安全配置           │    │ • StreamingConfig (流)       │ │
+│  │ • 日志配置           │    │ • AlertConfig (告警)         │ │
+│  │ • CSI 处理配置       │    │                             │ │
+│  │ • 姿态估计配置       │    │                             │ │
+│  └─────────────────────┘    └─────────────────────────────┘ │
+└─────────────────────────────────────────────────────────────┘
 ```
 
-### 2.2 domains.py - 领域配置
+### 2.3 关键配置项说明
 
-**文件**: `v1/src/config/domains.py` (481 行)
+#### Settings (settings.py)
 
-#### 2.2.1 领域模型设计
+| 配置类别 | 关键字段 | 默认值 | 说明 |
+|---------|---------|--------|------|
+| 应用基础 | `app_name`, `version`, `environment` | WiFi-DensePose API, 1.0.0, development | 应用元信息 |
+| 服务器 | `host`, `port`, `workers` | 0.0.0.0, 8000, 1 | FastAPI 服务器配置 |
+| 安全 | `secret_key`, `jwt_algorithm`, `jwt_expire_hours` | 必填, HS256, 24 | JWT 认证配置 |
+| 数据库 | `database_url`, `db_pool_size`, `db_max_overflow` | None, 10, 20 | PostgreSQL/SQLite 配置 |
+| Redis | `redis_url`, `redis_enabled` | None, True | 缓存和限流配置 |
+| 故障转移 | `enable_database_failsafe`, `sqlite_fallback_path` | True, ./data/... | 数据库降级配置 |
+| CSI 处理 | `csi_sampling_rate`, `csi_window_size`, `csi_noise_threshold` | 1000, 512, 0.1 | 信号处理参数 |
+| 姿态估计 | `pose_confidence_threshold`, `pose_max_persons` | 0.5, 10 | 模型推理参数 |
+| 功能开关 | `enable_authentication`, `enable_rate_limiting`, `mock_hardware` | True, True, False | 特性开关 |
 
-```python
-# 枚举定义
-ZoneType      # 区域类型: room, hallway, entrance, outdoor, office...
-ActivityType  # 活动类型: standing, sitting, walking, lying, running...
-HardwareType  # 硬件类型: router, access_point, repeater, mesh_node...
+#### DomainConfig (domains.py)
 
-# 数据类
-@dataclass
-ZoneConfig    # 检测区域配置: 边界坐标、检测参数、关联路由器
-
-@dataclass  
-RouterConfig  # 路由器配置: 网络设置、CSI参数、物理位置、校准状态
-
-# Pydantic 模型
-PoseModelConfig    # 姿态模型: 输入尺寸、批大小、置信度阈值、NMS
-StreamingConfig    # 流配置: FPS、分辨率、压缩、WebSocket参数
-AlertConfig        # 告警配置: 告警类型、阈值、通知渠道
-```
-
-#### 2.2.2 DomainConfig 容器类
-
-```python
-class DomainConfig:
-    def __init__(self):
-        self.zones: Dict[str, ZoneConfig]        # 区域 ID -> 配置
-        self.routers: Dict[str, RouterConfig]    # 路由器 ID -> 配置
-        self.pose_models: Dict[str, PoseModelConfig]  # 模型名 -> 配置
-        self.streaming: StreamingConfig          # 单例流配置
-        self.alerts: AlertConfig                 # 单例告警配置
-    
-    # CRUD 操作
-    - add_zone(zone), add_router(router), add_pose_model(model)
-    - get_zone(zone_id), get_router(router_id), get_pose_model(name)
-    
-    # 关联查询
-    - get_zones_for_router(router_id) -> List[ZoneConfig]
-    - get_routers_for_zone(zone_id) -> List[RouterConfig]
-    
-    # 验证与导出
-    - validate_configuration() -> List[str]    # 检查配置一致性
-    - to_dict() -> Dict[str, Any]              # 序列化
-
-# 单例获取
-@lru_cache()
-def get_domain_config() -> DomainConfig
-
-# 文件 IO
-def load_domain_config_from_file(file_path: str) -> DomainConfig
-def save_domain_config_to_file(config: DomainConfig, file_path: str)
-```
+| 配置类别 | 关键类 | 用途 |
+|---------|--------|------|
+| 区域配置 | `ZoneConfig` | 定义检测区域（房间、走廊等）的物理边界和检测参数 |
+| 路由器配置 | `RouterConfig` | 定义 WiFi 路由器的网络参数和 CSI 采集配置 |
+| 模型配置 | `PoseModelConfig` | 定义 DensePose 模型的路径、输入尺寸、推理参数 |
+| 流配置 | `StreamingConfig` | 定义 WebSocket 流的 FPS、缓冲区、压缩等 |
+| 告警配置 | `AlertConfig` | 定义告警阈值、通知方式、冷却时间 |
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 配置加载流程
+### 3.1 核心数据结构与协议
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                     配置加载时序图                                │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│  1. 环境变量读取                                                  │
-│     └─> SettingsConfigDict(env_file=".env")                     │
-│                                                                 │
-│  2. Pydantic 字段验证                                             │
-│     ├─> @field_validator("environment") -> dev/staging/prod     │
-│     ├─> @field_validator("log_level") -> DEBUG/INFO/WARNING...   │
-│     ├─> @field_validator("port") -> 1-65535                     │
-│     ├─> @field_validator("pose_confidence_threshold") -> 0.0-1.0│
-│     └─> ... 其他字段验证                                          │
-│                                                                 │
-│  3. 目录创建                                                      │
-│     └─> create_directories()                                    │
-│         ├─> data_storage_path                                   │
-│         ├─> model_storage_path                                  │
-│         ├─> temp_storage_path                                   │
-│         ├─> log_directory                                       │
-│         └─> backup_directory                                    │
-│                                                                 │
-│  4. 缓存实例                                                      │
-│     └─> @lru_cache() get_settings()                             │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
+#### 3.1.1 Settings 类（Pydantic BaseSettings）
+
+```python
+class Settings(BaseSettings):
+    """Application settings with environment variable support."""
+    
+    # 配置元数据
+    model_config = SettingsConfigDict(
+        env_file=".env",           # 环境变量文件
+        env_file_encoding="utf-8",
+        case_sensitive=False       # 环境变量不区分大小写
+    )
+    
+    # 字段定义示例
+    app_name: str = Field(default="WiFi-DensePose API", description="Application name")
+    secret_key: str = Field(..., description="Secret key for JWT tokens")  # ... 表示必填
+    
+    # 验证器
+    @field_validator("environment")
+    @classmethod
+    def validate_environment(cls, v):
+        allowed = ["development", "staging", "production"]
+        if v not in allowed:
+            raise ValueError(f"Environment must be one of: {allowed}")
+        return v
 ```
 
-### 3.2 数据库 URL 构建逻辑
+**关键特性：**
+- 使用 `pydantic-settings` 的 `BaseSettings` 自动从环境变量加载
+- `Field()` 定义默认值和描述
+- `@field_validator` 实现自定义验证逻辑
+- 属性方法（如 `is_development`, `get_database_url()`）提供派生配置
+
+#### 3.1.2 DomainConfig 类
+
+```python
+class DomainConfig:
+    """Main domain configuration container."""
+    
+    def __init__(self):
+        self.zones: Dict[str, ZoneConfig] = {}
+        self.routers: Dict[str, RouterConfig] = {}
+        self.pose_models: Dict[str, PoseModelConfig] = {}
+        self.streaming = StreamingConfig()
+        self.alerts = AlertConfig()
+        self._load_defaults()  # 加载默认配置
+    
+    def _load_defaults(self):
+        """Load default configurations."""
+        # 默认姿态模型
+        self.pose_models["default"] = PoseModelConfig(
+            model_name="densepose_rcnn_R_50_FPN_s1x",
+            model_path="./models/densepose_rcnn_R_50_FPN_s1x.pkl",
+            model_type="densepose"
+        )
+        # ... 其他默认值
+```
+
+**关键特性：**
+- 使用标准 Python 类（非 Pydantic），支持运行时动态修改
+- 使用 `@dataclass` 定义配置项结构（`ZoneConfig`, `RouterConfig` 等）
+- 使用 `Pydantic BaseModel` 定义需要复杂验证的配置（`PoseModelConfig`, `StreamingConfig`）
+- 提供 `to_dict()` 和序列化方法用于 API 响应
+
+#### 3.1.3 ConfigManager 类（config.py）
+
+```python
+class ConfigManager:
+    """Centralized configuration manager."""
+    
+    def __init__(self):
+        self._settings: Optional[Settings] = None
+        self._domain_config: Optional[DomainConfig] = None
+        self._environment_overrides: Dict[str, Any] = {}
+    
+    @property
+    def settings(self) -> Settings:
+        """Lazy loading with caching."""
+        if self._settings is None:
+            self._settings = get_settings()
+        return self._settings
+    
+    def get_database_config(self) -> Dict[str, Any]:
+        """Transform settings to database-specific config."""
+        return {
+            "url": self.settings.get_database_url(),
+            "pool_size": self.settings.database_pool_size,
+            "max_overflow": self.settings.database_max_overflow,
+            "echo": self.settings.is_development and self.settings.debug,
+            "pool_pre_ping": True,
+            "pool_recycle": 3600,
+        }
+    
+    def validate_configuration(self) -> List[str]:
+        """Validate complete configuration."""
+        issues = []
+        # 验证数据库、存储、硬件、姿态配置
+        # ...
+        return issues
+```
+
+### 3.2 关键流程
+
+#### 3.2.1 配置加载流程
+
+```
+应用程序启动
+    │
+    ▼
+┌─────────────────────┐
+│ get_settings()      │ ◄── 首次调用时通过 @lru_cache 缓存
+│ @lru_cache()        │
+└──────────┬──────────┘
+           │
+           ▼
+┌─────────────────────┐
+│ Settings()          │ ◄── Pydantic 实例化
+│ BaseSettings.__init__│    • 从环境变量加载
+└──────────┬──────────┘    • 从 .env 文件加载
+           │               • 执行字段验证器
+           ▼
+┌─────────────────────┐
+│ create_directories()│ ◄── 创建数据/模型/日志目录
+└─────────────────────┘
+```
+
+#### 3.2.2 数据库 URL 构建流程
 
 ```python
 def get_database_url(self) -> str:
-    # 优先级 1: 直接配置的 URL
+    """Get database URL with fallback chain."""
+    # 1. 优先使用显式配置的 URL
     if self.database_url:
         return self.database_url
     
-    # 优先级 2: 从组件构建 PostgreSQL URL
+    # 2. 从组件构建 PostgreSQL URL
     if self.db_host and self.db_name and self.db_user:
         return f"postgresql://{self.db_user}:{self.db_password}@{self.db_host}:{self.db_port}/{self.db_name}"
     
-    # 优先级 3: 开发环境 SQLite
+    # 3. 开发环境使用 SQLite
     if self.is_development:
         return f"sqlite:///{self.data_storage_path}/wifi_densepose.db"
     
-    # 优先级 4: 生产环境 FailSafe SQLite
+    # 4. 生产环境启用故障转移
     if self.enable_database_failsafe:
         return f"sqlite:///{self.sqlite_fallback_path}"
     
     raise ValueError("Database URL must be configured")
 ```
 
-### 3.3 领域配置默认加载
+#### 3.2.3 配置验证流程
 
-```python
-def _load_defaults(self):
-    # 默认姿态模型 (DensePose R-50 FPN)
-    self.pose_models["default"] = PoseModelConfig(
-        model_name="densepose_rcnn_R_50_FPN_s1x",
-        model_path="./models/densepose_rcnn_R_50_FPN_s1x.pkl",
-        model_type="densepose"
-    )
-    
-    # 示例区域 (客厅)
-    self.zones["living_room"] = ZoneConfig(
-        zone_id="living_room",
-        name="Living Room",
-        zone_type=ZoneType.LIVING_ROOM,
-        x_max=5.0, y_max=4.0, z_max=3.0
-    )
-    
-    # 示例路由器
-    self.routers["main_router"] = RouterConfig(
-        router_id="main_router",
-        name="Main Router",
-        hardware_type=HardwareType.ROUTER,
-        ip_address="192.168.1.1",
-        mac_address="00:11:22:33:44:55",
-        x_position=2.5, y_position=2.0, z_position=2.5
-    )
+```
+validate_configuration()
+    │
+    ├──► validate_settings() ──► 检查生产环境必填项
+    │
+    ├──► get_database_config() ──► 验证数据库连接参数
+    │
+    ├──► get_storage_config() ──► 验证目录可写性
+    │
+    ├──► get_hardware_config() ──► 验证路由器配置
+    │
+    └──► get_pose_config() ──► 验证模型配置
 ```
 
-### 3.4 配置验证实现
-
-```python
-def validate_settings(settings: Settings) -> List[str]:
-    issues = []
-    
-    # 生产环境强制检查
-    if settings.is_production:
-        if not settings.secret_key or settings.secret_key == "change-me":
-            issues.append("Secret key must be set for production")
-        
-        if not settings.database_url and not (settings.db_host and settings.db_name):
-            issues.append("Database must be configured for production")
-        
-        if settings.debug:
-            issues.append("Debug mode should be disabled in production")
-        
-        if "*" in settings.allowed_hosts:
-            issues.append("Allowed hosts should be restricted in production")
-        
-        if "*" in settings.cors_origins:
-            issues.append("CORS origins should be restricted in production")
-    
-    # 目录创建测试
-    try:
-        settings.create_directories()
-    except Exception as e:
-        issues.append(f"Cannot create storage directories: {e}")
-    
-    return issues
-```
-
----
-
-## 4. 关键代码路径与文件引用
-
-### 4.1 直接调用方（被哪些模块导入）
-
-| 调用方文件 | 导入内容 | 使用场景 |
-|-----------|---------|---------|
-| `v1/src/main.py` | `get_settings`, `validate_settings` | 应用启动、配置验证 |
-| `v1/src/app.py` | `Settings` | FastAPI 应用工厂、中间件配置 |
-| `v1/src/cli.py` | `get_settings`, `load_settings_from_file` | 命令行工具、配置管理命令 |
-| `v1/src/api/dependencies.py` | `get_settings`, `get_domain_config` | FastAPI 依赖注入 |
-| `v1/src/api/main.py` | `get_settings`, `get_domain_config` | API 路由配置 |
-| `v1/src/database/connection.py` | `Settings` | 数据库连接管理 |
-| `v1/src/middleware/auth.py` | `Settings` | JWT 认证中间件 |
-| `v1/src/middleware/rate_limit.py` | `Settings` | 限流中间件 |
-| `v1/src/middleware/cors.py` | `Settings` | CORS 中间件 |
-| `v1/src/middleware/error_handler.py` | `Settings` | 错误处理 |
-| `v1/src/services/pose_service.py` | `Settings`, `DomainConfig` | 姿态估计服务 |
-| `v1/src/services/hardware_service.py` | `Settings`, `DomainConfig` | 硬件服务 |
-| `v1/src/services/stream_service.py` | `Settings`, `DomainConfig` | 流服务 |
-| `v1/src/services/health_check.py` | `Settings` | 健康检查 |
-| `v1/src/services/metrics.py` | `Settings` | 指标收集 |
-| `v1/src/services/orchestrator.py` | `Settings` | 服务编排 |
-| `v1/src/tasks/monitoring.py` | `Settings` | 监控任务 |
-| `v1/src/tasks/cleanup.py` | `Settings` | 清理任务 |
-| `v1/src/tasks/backup.py` | `Settings` | 备份任务 |
-| `v1/src/logger.py` | `Settings` | 日志配置 |
-| `v1/src/config.py` | `Settings`, `get_settings`, `DomainConfig`, `get_domain_config` | 配置统一导出 |
-| `v1/src/database/migrations/env.py` | `get_settings` | Alembic 迁移 |
-
-### 4.2 测试引用
-
-| 测试文件 | 导入内容 | 测试场景 |
-|---------|---------|---------|
-| `v1/tests/integration/test_full_system_integration.py` | `get_settings` | 系统集成测试 |
-| `v1/tests/integration/test_authentication.py` | `get_settings` | 认证测试 |
-| `v1/tests/integration/test_websocket_streaming.py` | `get_settings` | WebSocket 测试 |
-| `v1/tests/integration/test_hardware_integration.py` | `get_settings` | 硬件集成测试 |
-| `v1/tests/integration/test_csi_pipeline.py` | `get_settings` | CSI 流水线测试 |
-| `v1/tests/performance/test_inference_speed.py` | `get_settings` | 性能测试 |
-| `v1/tests/unit/test_*.py` (多个) | `get_settings` | 单元测试 |
-
-### 4.3 脚本引用
-
-| 脚本文件 | 导入内容 | 使用场景 |
-|---------|---------|---------|
-| `v1/scripts/validate-integration.sh` | `get_settings` | 集成验证脚本 |
-
----
-
-## 5. 依赖与外部交互
-
-### 5.1 第三方依赖
+### 3.3 配置缓存机制
 
 ```python
 # settings.py
-pydantic          # BaseSettings, Field, field_validator
-pydantic_settings # SettingsConfigDict
-
-# domains.py  
-pydantic          # BaseModel, Field, validator
-dataclasses       # dataclass, field
-enum              # Enum
-functools         # lru_cache
-```
-
-### 5.2 内部模块依赖
-
-```
-config/
-├── __init__.py
-│   └── (导出 settings 和 domains 的公共接口)
-├── settings.py
-│   └── (仅依赖 pydantic，无内部依赖)
-└── domains.py
-    └── (仅依赖 pydantic/dataclasses，无内部依赖)
-```
-
-**重要特性**: config 模块是系统的"底层模块"，**不依赖任何其他内部模块**，仅依赖第三方库。这确保了配置可以在系统任何位置被安全导入，避免了循环依赖。
-
-### 5.3 配置传播路径
-
-```
-config.settings.Settings
-    │
-    ├──> main.py (应用入口)
-    │      └──> orchestrator = ServiceOrchestrator(settings)
-    │
-    ├──> app.py (FastAPI 工厂)
-    │      ├──> FastAPI(title=settings.app_name, ...)
-    │      ├──> setup_middleware(app, settings)
-    │      └──> setup_routers(app, settings)
-    │
-    ├──> database/connection.py
-    │      └──> DatabaseManager(settings)
-    │             ├──> PostgreSQL/SQLite 引擎创建
-    │             └──> Redis 客户端创建
-    │
-    ├──> middleware/*.py
-    │      ├──> auth.py: TokenManager(settings)
-    │      ├──> rate_limit.py: RateLimiter(settings)
-    │      └──> cors.py: CORS 配置
-    │
-    ├──> services/*.py
-    │      ├──> pose_service.py: CSIProcessor 配置
-    │      ├──> hardware_service.py: RouterInterface 配置
-    │      └──> stream_service.py: WebSocket 配置
-    │
-    └──> tasks/*.py
-           ├──> monitoring.py: 监控间隔配置
-           ├──> cleanup.py: 数据保留策略
-           └──> backup.py: 备份目录配置
-
-config.domains.DomainConfig
-    │
-    ├──> api/dependencies.py
-    │      └──> validate_zone_access(), validate_router_access()
-    │
-    ├──> services/pose_service.py
-    │      └──> 获取 zone 配置进行姿态估计
-    │
-    └──> services/hardware_service.py
-           └──> 获取 router 配置进行 CSI 采集
-```
-
----
-
-## 6. 风险、边界与改进建议
-
-### 6.1 当前风险
-
-| 风险类别 | 具体风险 | 影响等级 |
-|---------|---------|---------|
-| **安全风险** | `secret_key` 字段必填但无默认值生成，生产环境易配置遗漏 | 🔴 高 |
-| **安全风险** | 开发端点 `/dev/config` 可能暴露敏感配置（虽已脱敏） | 🟡 中 |
-| **性能风险** | `@lru_cache()` 无大小限制，配置变更需重启生效 | 🟡 中 |
-| **可靠性风险** | SQLite FailSafe 默认启用，生产环境可能无意降级 | 🟡 中 |
-| **数据一致性** | `DomainConfig` 的 JSON 序列化/反序列化缺乏版本控制 | 🟡 中 |
-| **配置漂移** | 无配置热重载机制，运行时配置变更需重启 | 🟢 低 |
-
-### 6.2 边界条件
-
-```python
-# 1. 数据库 URL 构建边界
-- database_url 优先级最高，但格式错误会导致运行时异常
-- 组件构建模式要求 db_host, db_name, db_user 同时存在
-- SQLite 回退仅在 enable_database_failsafe=True 时生效
-
-# 2. 验证器边界
-- port: 1-65535 (TCP 端口范围)
-- confidence_threshold: 0.0-1.0 (概率范围)
-- stream_fps: 1-60 (合理帧率)
-- workers: >= 1 (至少一个工作进程)
-- interval_seconds: >= 0 (非负间隔)
-
-# 3. 领域配置边界
-- ZoneConfig 边界坐标: 默认 0-10m (x,y), 0-3m (z)
-- RouterConfig CSI 速率: 默认 100Hz
-- PoseModelConfig 输入: 256x256 默认
-```
-
-### 6.3 改进建议
-
-#### 6.3.1 短期改进（高优先级）
-
-1. **安全配置增强**
-   ```python
-   # 建议: 生产环境强制检查 secret_key 强度
-   @field_validator("secret_key")
-   @classmethod
-   def validate_secret_key_strength(cls, v, info):
-       if info.data.get("environment") == "production":
-           if len(v) < 32:
-               raise ValueError("Production secret_key must be at least 32 characters")
-       return v
-   ```
-
-2. **配置热重载支持**
-   ```python
-   # 建议: 添加配置变更监听机制
-   class SettingsManager:
-       def __init__(self):
-           self._settings = None
-           self._listeners = []
-       
-       def reload(self):
-           self._settings = Settings()
-           for listener in self._listeners:
-               listener.on_config_change(self._settings)
-   ```
-
-3. **DomainConfig 版本控制**
-   ```python
-   # 建议: 添加配置版本字段
-   class DomainConfig:
-       CONFIG_VERSION = "1.0"
-       
-       def to_dict(self):
-           return {
-               "_version": self.CONFIG_VERSION,
-               "zones": {...}
-           }
-   ```
-
-#### 6.3.2 中期改进（中优先级）
-
-4. **配置加密支持**
-   - 对敏感字段（password, secret_key）支持加密存储
-   - 集成 AWS KMS / HashiCorp Vault
-
-5. **配置验证增强**
-   - 添加跨字段验证（如: 如果 mock_hardware=True，则 router_ssh_password 可为空）
-   - 添加配置依赖图验证
-
-6. **监控集成**
-   - 添加配置变更审计日志
-   - 暴露配置健康指标（如: 是否使用 FailSafe 模式）
-
-#### 6.3.3 长期改进（低优先级）
-
-7. **配置分层架构**
-   ```
-   config/
-   ├── base.py          # 基础配置类
-   ├── development.py   # 开发环境默认
-   ├── production.py    # 生产环境默认
-   ├── settings.py      # 运行时配置（当前）
-   └── domains.py       # 领域配置（当前）
-   ```
-
-8. **配置文档自动生成**
-   - 基于 Pydantic Field description 生成配置文档
-   - 集成 mkdocs 自动生成配置参考
-
----
-
-## 7. 关键代码片段
-
-### 7.1 配置单例模式
-
-```python
-# v1/src/config/settings.py:383-388
 @lru_cache()
 def get_settings() -> Settings:
     """Get cached settings instance."""
     settings = Settings()
     settings.create_directories()
     return settings
+
+# domains.py
+@lru_cache()
+def get_domain_config() -> DomainConfig:
+    """Get cached domain configuration instance."""
+    return DomainConfig()
+
+# config.py
+@lru_cache()
+def get_config_manager() -> ConfigManager:
+    """Get cached configuration manager instance."""
+    return ConfigManager()
 ```
 
-### 7.2 环境感知属性
+**缓存策略说明：**
+- 使用 `functools.lru_cache()` 实现进程内单例
+- 配置在首次访问时加载，后续直接返回缓存实例
+- 通过 `reload_settings()` 清除缓存实现热重载
 
-```python
-# v1/src/config/settings.py:246-258
-@property
-def is_development(self) -> bool:
-    return self.environment == "development"
+---
 
-@property
-def is_production(self) -> bool:
-    return self.environment == "production"
+## 4. 关键代码路径与文件引用
 
-@property
-def is_testing(self) -> bool:
-    return self.environment == "testing"
+### 4.1 文件结构
+
+```
+v1/src/config/
+├── __init__.py          # 模块导出：get_settings, Settings, DomainConfig, get_domain_config
+├── settings.py          # Settings 类定义（437 行）
+├── domains.py           # DomainConfig 及相关配置类定义（481 行）
+└── (config.py)          # 位于 v1/src/config.py，ConfigManager 集中管理器（310 行）
 ```
 
-### 7.3 领域配置验证
+### 4.2 关键代码路径
 
-```python
-# v1/src/config/domains.py:356-383
-def validate_configuration(self) -> List[str]:
-    issues = []
-    
-    # Validate zones
-    for zone_id, zone in self.zones.items():
-        if zone.primary_router and zone.primary_router not in self.routers:
-            issues.append(f"Zone {zone_id} references unknown primary router")
-    
-    # Validate routers
-    for router_id, router in self.routers.items():
-        if not router.ip_address:
-            issues.append(f"Router {router_id} missing IP address")
-    
-    # Validate pose models
-    for model_name, model in self.pose_models.items():
-        if not os.path.exists(model.model_path):
-            issues.append(f"Pose model {model_name} file not found")
-    
-    return issues
+#### 4.2.1 配置定义
+
+| 文件 | 行号 | 内容 |
+|------|------|------|
+| `settings.py` | 13-162 | `Settings` 类字段定义 |
+| `settings.py` | 164-244 | `Settings` 验证器方法 |
+| `settings.py` | 246-311 | `Settings` 属性方法（is_development, get_database_url 等） |
+| `settings.py` | 383-388 | `get_settings()` 缓存函数 |
+| `settings.py` | 391-402 | `get_test_settings()` 测试配置 |
+| `domains.py` | 13-46 | 枚举类型定义（ZoneType, ActivityType, HardwareType） |
+| `domains.py` | 48-150 | `ZoneConfig`, `RouterConfig` dataclass |
+| `domains.py` | 152-253 | `PoseModelConfig`, `StreamingConfig`, `AlertConfig` Pydantic 模型 |
+| `domains.py` | 255-432 | `DomainConfig` 主类 |
+| `config.py` | 17-283 | `ConfigManager` 集中配置管理器 |
+
+#### 4.2.2 配置使用点
+
+| 调用方 | 导入语句 | 用途 |
+|--------|---------|------|
+| `src/api/main.py:18` | `from src.config.settings import get_settings` | 应用启动配置 |
+| `src/api/dependencies.py:12` | `from src.config.settings import get_settings` | 依赖注入配置 |
+| `src/api/dependencies.py:13` | `from src.config.domains import get_domain_config` | 领域配置注入 |
+| `src/database/connection.py:19` | `from src.config.settings import Settings` | 数据库连接配置 |
+| `src/services/pose_service.py:17` | `from src.config.settings import Settings` | 姿态服务配置 |
+| `src/services/hardware_service.py:13` | `from src.config.settings import Settings` | 硬件服务配置 |
+| `src/middleware/auth.py:15` | `from src.config.settings import Settings` | 认证中间件配置 |
+| `src/middleware/rate_limit.py:16` | `from src.config.settings import Settings` | 限流中间件配置 |
+| `src/cli.py:10` | `from src.config.settings import get_settings` | CLI 配置加载 |
+
+### 4.3 配置导出关系
+
+```
+src/config/__init__.py
+    ├──► from .settings import get_settings, Settings
+    └──► from .domains import DomainConfig, get_domain_config
+
+src/__init__.py
+    ├──► from src.config.settings import get_settings, Settings
+    └──► get_config = get_settings  # 向后兼容别名
+
+src/api/dependencies.py
+    ├──► from src.config.settings import get_settings
+    └──► from src.config.domains import get_domain_config
 ```
 
 ---
 
-## 8. 总结
+## 5. 依赖与外部交互
 
-`v1/src/config/` 是 WiFi-DensePose 项目的**配置核心**，采用分层设计：
+### 5.1 外部依赖
 
-1. **settings.py** 负责应用级配置，基于 Pydantic Settings 提供类型安全、环境变量集成和验证
-2. **domains.py** 负责领域配置，管理 WiFi-DensePose 特定的业务对象（Zone、Router、Model）
-3. **__init__.py** 提供统一的公共接口导出
+| 依赖包 | 版本 | 用途 |
+|--------|------|------|
+| `pydantic` | >=2.5.0 | Settings 和 DomainConfig 的验证 |
+| `pydantic-settings` | >=2.1.0 | BaseSettings 环境变量加载 |
+| `python-dotenv` | >=1.0.0 | .env 文件解析（通过 pydantic-settings） |
 
-该模块设计良好，具有以下优点：
-- ✅ 无内部依赖，避免循环依赖
-- ✅ 使用 `@lru_cache` 实现高效单例
-- ✅ 完整的字段验证和配置验证
-- ✅ 支持 FailSafe 降级（PostgreSQL -> SQLite）
-- ✅ 环境感知（dev/staging/prod）
+### 5.2 内部依赖关系
 
-主要改进方向：
-- 🔧 增强安全配置验证
-- 🔧 支持配置热重载
-- 🔧 添加配置版本控制
-- 🔧 敏感配置加密支持
+```
+src/config/
+    │
+    ├──► src/logger.py          # 日志配置使用 Settings
+    │
+    ├──► src/database/connection.py  # 数据库配置使用 Settings
+    │
+    ├──► src/services/*.py      # 各服务使用 Settings + DomainConfig
+    │
+    ├──► src/middleware/*.py    # 中间件使用 Settings
+    │
+    └──► src/cli.py             # CLI 使用 Settings
+```
+
+### 5.3 配置与环境的交互
+
+#### 5.3.1 环境变量映射
+
+```python
+# .env 文件示例
+APP_NAME="WiFi-DensePose API"
+ENVIRONMENT="development"
+DEBUG="true"
+SECRET_KEY="your-secret-key"
+DATABASE_URL="postgresql://user:pass@localhost/wifi_densepose"
+REDIS_URL="redis://localhost:6379/0"
+ENABLE_AUTHENTICATION="true"
+ENABLE_RATE_LIMITING="true"
+MOCK_HARDWARE="false"
+```
+
+Pydantic-Settings 自动将环境变量映射到 Settings 字段：
+- `APP_NAME` → `settings.app_name`
+- `DATABASE_URL` → `settings.database_url`
+- `ENABLE_AUTHENTICATION` → `settings.enable_authentication`
+
+#### 5.3.2 多环境配置
+
+| 环境 | 检测方式 | 特性 |
+|------|---------|------|
+| Development | `environment == "development"` | SQLite 默认可用、CORS 宽松、调试信息丰富 |
+| Staging | `environment == "staging"` | 接近生产配置，用于测试 |
+| Production | `environment == "production"` | 强制安全检查、禁用调试端点 |
+
+---
+
+## 6. 风险、边界与改进建议
+
+### 6.1 已知风险
+
+#### 6.1.1 安全风险
+
+| 风险点 | 严重程度 | 说明 |
+|--------|---------|------|
+| 密钥硬编码 | 🔴 高 | `secret_key` 必须设置为强密钥，生产环境不能默认值 |
+| 敏感信息日志 | 🟡 中 | `dev/config` 端点会脱敏，但需确保其他日志不泄露密码 |
+| 配置注入 | 🟡 中 | 环境变量覆盖机制需要验证输入合法性 |
+
+**缓解措施：**
+```python
+# settings.py 中 secret_key 为必填项
+secret_key: str = Field(..., description="Secret key for JWT tokens")  # ... 表示无默认值
+
+# dev/config 端点的脱敏处理
+_sensitive = {"secret", "password", "token", "key", "credential", "auth"}
+sanitized = {
+    k: "***REDACTED***" if any(s in k.lower() for s in _sensitive) else v
+    for k, v in raw.items()
+}
+```
+
+#### 6.1.2 性能风险
+
+| 风险点 | 严重程度 | 说明 |
+|--------|---------|------|
+| 缓存失效 | 🟡 中 | `@lru_cache` 缓存的配置修改后不会自动刷新 |
+| 配置加载阻塞 | 🟢 低 | 首次加载配置可能较慢，但后续缓存命中 |
+
+**缓解措施：**
+```python
+# 提供显式重载方法
+def reload_settings(self) -> Settings:
+    """Reload settings from environment."""
+    self._settings = None
+    return self.settings
+```
+
+#### 6.1.3 兼容性风险
+
+| 风险点 | 严重程度 | 说明 |
+|--------|---------|------|
+| 字段命名不一致 | 🟡 中 | `database_pool_size` vs `db_pool_size` 存在别名 |
+| 配置漂移 | 🟡 中 | 代码默认值与文档可能不一致 |
+
+### 6.2 边界条件
+
+#### 6.2.1 验证边界
+
+```python
+# settings.py 中的验证边界
+@field_validator("pose_confidence_threshold")
+def validate_confidence_threshold(cls, v):
+    if not 0.0 <= v <= 1.0:
+        raise ValueError("Confidence threshold must be between 0.0 and 1.0")
+    return v
+
+@field_validator("stream_fps")
+def validate_stream_fps(cls, v):
+    if not 1 <= v <= 60:
+        raise ValueError("Stream FPS must be between 1 and 60")
+    return v
+
+@field_validator("port")
+def validate_port(cls, v):
+    if not 1 <= v <= 65535:
+        raise ValueError("Port must be between 1 and 65535")
+    return v
+```
+
+#### 6.2.2 故障转移边界
+
+```python
+# 数据库故障转移触发条件
+if postgresql_failed and self.settings.enable_database_failsafe:
+    await self._initialize_sqlite_fallback()
+
+# Redis 故障处理
+if self.settings.redis_required:
+    raise DatabaseConnectionError(f"Redis connection failed and is required: {e}")
+elif self.settings.enable_redis_failsafe:
+    logger.warning("Redis initialization failed, continuing without Redis")
+    self._redis_client = None
+```
+
+### 6.3 改进建议
+
+#### 6.3.1 高优先级改进
+
+1. **配置热重载机制**
+   ```python
+   # 建议：添加文件监听实现配置热重载
+   class ConfigWatcher:
+       def __init__(self, config_manager: ConfigManager):
+           self.config_manager = config_manager
+           self._watchers = {}
+       
+       async def watch_env_file(self, path: str):
+           """Watch .env file for changes and reload."""
+           # 使用 watchdog 或类似库实现
+   ```
+
+2. **配置版本控制**
+   ```python
+   # 建议：添加配置版本管理
+   class Settings(BaseSettings):
+       config_version: str = Field(default="1.0.0")
+       
+       @field_validator("config_version")
+       def validate_version(cls, v):
+           supported = ["1.0.0", "1.1.0"]
+           if v not in supported:
+               raise ValueError(f"Unsupported config version: {v}")
+           return v
+   ```
+
+3. **敏感配置加密**
+   ```python
+   # 建议：支持加密的敏感配置
+   class EncryptedField:
+       """Field that supports encrypted values."""
+       def __init__(self, value: str, encrypted: bool = False):
+           if encrypted:
+               self._value = decrypt(value)
+           else:
+               self._value = value
+   ```
+
+#### 6.3.2 中优先级改进
+
+1. **配置文档自动生成**
+   - 使用 Pydantic 的 schema 导出功能自动生成配置文档
+   - 集成到 CI/CD 流程中保持文档同步
+
+2. **配置变更审计**
+   ```python
+   # 建议：记录配置变更历史
+   class ConfigAuditLog:
+       def log_change(self, key: str, old_value: Any, new_value: Any, user: str):
+           """Log configuration changes for audit."""
+   ```
+
+3. **分层配置覆盖**
+   ```python
+   # 建议：支持更细粒度的配置覆盖
+   # 优先级：环境变量 > 用户配置 > 项目配置 > 默认配置
+   class LayeredConfig:
+       layers = ["default", "project", "user", "env"]
+   ```
+
+#### 6.3.3 低优先级改进
+
+1. **配置可视化界面**
+   - 开发 Web UI 查看和修改配置
+   - 集成到现有的 API 文档中
+
+2. **配置模板系统**
+   - 提供不同场景的预设配置模板
+   - 如：开发模板、生产模板、边缘部署模板
+
+### 6.4 测试覆盖建议
+
+```python
+# 建议添加的测试用例
+
+class TestConfigurationEdgeCases:
+    """Test configuration edge cases."""
+    
+    def test_invalid_port_range(self):
+        """Test port validation at boundaries."""
+        with pytest.raises(ValidationError):
+            Settings(port=0)
+        with pytest.raises(ValidationError):
+            Settings(port=65536)
+    
+    def test_database_url_fallback_chain(self):
+        """Test database URL fallback logic."""
+        # Test explicit URL
+        settings = Settings(database_url="postgresql://...")
+        assert "postgresql" in settings.get_database_url()
+        
+        # Test component-based URL
+        settings = Settings(db_host="localhost", db_name="test", db_user="user")
+        assert "postgresql" in settings.get_database_url()
+        
+        # Test SQLite fallback
+        settings = Settings(environment="development")
+        assert "sqlite" in settings.get_database_url()
+    
+    def test_config_reload(self):
+        """Test configuration reload functionality."""
+        # 需要清除 lru_cache 进行测试
+        get_settings.cache_clear()
+        settings1 = get_settings()
+        # 修改环境变量
+        os.environ["APP_NAME"] = "New Name"
+        get_settings.cache_clear()
+        settings2 = get_settings()
+        assert settings2.app_name == "New Name"
+```
+
+---
+
+## 7. 总结
+
+`v1/src/config` 模块是 WiFi-DensePose 项目的配置中枢，采用分层架构将应用级配置（Settings）和领域级配置（DomainConfig）分离，通过 Pydantic 实现强类型验证，通过 `@lru_cache` 实现高效缓存。模块设计考虑了多环境适配、故障转移、测试隔离等需求，但在配置热重载、版本控制、敏感信息加密等方面仍有改进空间。
+
+关键设计亮点：
+1. **分层清晰**：Settings 管基础设施，DomainConfig 管业务领域
+2. **验证完善**：Pydantic 自动验证 + 自定义业务验证器
+3. **故障转移**：PostgreSQL → SQLite、Redis → 无缓存的自动降级
+4. **测试友好**：`get_test_settings()` 提供隔离的测试配置
+5. **向后兼容**：`src/__init__.py` 提供 `get_config` 别名
+
+主要风险点：
+1. **密钥安全**：生产环境必须配置强密钥
+2. **缓存失效**：配置修改后需要手动重载
+3. **配置漂移**：代码默认值与文档可能不一致
