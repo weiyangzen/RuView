@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:11:42 +0800
+Generated at: 2026-04-05 07:11:47 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -755,7 +755,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/heartrate.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/lib.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/preprocessor.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/store.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/store.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/types.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/.cargo/config.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/.claude-flow/.trend-cache.json
@@ -776,18 +776,18 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_breathing_sync.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_dream_stage.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_emotion_detect.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_gesture_language.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_gesture_language.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_ghost_hunter.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_happiness_score.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_hyperbolic_space.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_music_conductor.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_music_conductor.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_plant_growth.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_rain_detect.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_time_crystal.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/gesture.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ind_clean_room.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ind_confined_space.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ind_forklift_proximity.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ind_forklift_proximity.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ind_livestock_monitor.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ind_structural_vibration.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/intrusion.rs
@@ -796,7 +796,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/lrn_dtw_gesture_learn.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/lrn_ewc_lifelong.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/lrn_meta_adapt.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/med_cardiac_arrhythmia.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/med_cardiac_arrhythmia.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/med_gait_analysis.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/med_respiratory_distress.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/med_seizure_detect.rs
@@ -808,7 +808,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ret_dwell_heatmap.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ret_queue_length.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ret_shelf_engagement.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ret_table_turnover.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ret_table_turnover.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/rvf.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/sec_loitering.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/sec_panic_motion.rs
