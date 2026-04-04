@@ -1,264 +1,357 @@
-# QEMU Fault Injector (ADR-061 Layer 9) 研究文档
+# QEMU Fault Injector 研究文档
 
-## 场景与职责
-
-`inject_fault.py` 是 ADR-061 (QEMU ESP32-S3 Emulation for Firmware Testing) 第 9 层（混沌测试）的核心组件，通过 QEMU Monitor 接口向运行的 ESP32 固件注入各种故障，验证固件的弹性和恢复能力。
-
-**核心职责：**
-1. 通过 Unix Domain Socket 连接到 QEMU Monitor
-2. 实现 6 种故障注入类型
-3. 模拟真实世界的故障场景（WiFi 断开、缓冲区溢出、内存压力等）
-4. 支持直接 flash 文件操作（NVS 损坏）
-5. 提供可脚本化的故障注入接口
-
-**适用场景：**
-- 固件弹性测试（chaos testing）
-- 故障恢复机制验证
-- 边界条件测试
-- 长期稳定性验证
+## 文件信息
+- **路径**: `scripts/inject_fault.py`
+- **大小**: 9,179 bytes
+- **类型**: Python 故障注入工具
+- **关联 ADR**: ADR-061 (QEMU ESP32-S3 Firmware Testing) Layer 9
 
 ---
 
-## 功能点目的
+## 1. 场景与职责
 
-### 1. 故障类型
+### 1.1 使用场景
 
-| 故障名称 | 注入方法 | 模拟场景 | 预期行为 |
-|----------|----------|----------|----------|
-| `wifi_kill` | pause/resume VM | WiFi 断开/重连 | 固件尝试重连，CSI 暂停恢复 |
-| `ring_flood` | 1000 次 rapid NMI | 高并发 CSI 帧 | 环形缓冲区溢出，优雅丢帧 |
-| `heap_exhaust` | probe + 3s pause | 内存压力 | 优雅降级，记录 OOM |
-| `timer_starvation` | 500ms pause | FreeRTOS 定时器饥饿 | 帧丢弃，无死锁，恢复 |
-| `corrupt_frame` | probe + 1s pause | CSI 帧损坏 | 边缘流水线拒绝，错误计数 |
-| `nvs_corrupt` | 直接写 flash 文件 | NVS 分区损坏 | 回退到 Kconfig 默认值 |
+`inject_fault.py` 是一个 QEMU 故障注入工具，用于在模拟环境中测试 ESP32 固件的容错能力。主要应用场景：
 
-### 2. QEMU Monitor 协议
+1. **混沌工程测试**: 模拟各种故障场景验证系统弹性
+2. **固件鲁棒性验证**: 测试固件在异常情况下的行为
+3. **边界条件测试**: 验证极端情况下的错误处理
+4. **回归测试**: 确保修复的漏洞不会重现
+5. **安全测试**: 模拟攻击向量（如 NVS 损坏）
 
-脚本通过 QEMU Machine Protocol (QMP) 的文本模式与 QEMU 通信：
+### 1.2 核心职责
+
+- 通过 QEMU Monitor Unix Domain Socket 连接
+- 注入 6 种预定义故障类型
+- 支持直接闪存文件操作（NVS 损坏）
+- 提供详细的故障注入日志
+- 与 `qemu-chaos-test.sh` 集成使用
+
+---
+
+## 2. 功能点目的
+
+### 2.1 故障类型定义
+
+| 故障名 | 描述 | 实现方式 | 测试目标 |
+|--------|------|----------|----------|
+| `wifi_kill` | WiFi 断连模拟 | VM 暂停 2 秒后恢复 | 连接恢复逻辑 |
+| `ring_flood` | 环形缓冲区压力 | 1000 次快速 NMI 注入 | 缓冲区溢出处理 |
+| `heap_exhaust` | 堆内存压力 | 探测堆区域 + 3 秒暂停 | 内存管理/看门狗 |
+| `timer_starvation` | 定时器饥饿 | VM 暂停 500 毫秒 | FreeRTOS 定时器恢复 |
+| `corrupt_frame` | CSI 帧损坏模拟 | 探测帧缓冲区 + 1 秒暂停 | 帧处理鲁棒性 |
+| `nvs_corrupt` | NVS 分区损坏 | 直接写入随机字节到闪存 | 配置恢复/默认值 |
+
+### 2.2 故障注入层次
+
+```
+Layer 1-8: 正常功能测试
+Layer 9:   故障注入（本脚本）
+Layer 10:  混沌测试编排（qemu-chaos-test.sh）
+```
+
+### 2.3 内存区域定义
 
 ```python
-# 连接 Monitor socket
+# ESP32-S3 内存映射（用于探测）
+HEAP_BASE = 0x3FC88000        # 堆起始地址
+FRAME_BUF_ADDR = 0x3FCA0000   # CSI 帧缓冲区
+NVS_FLASH_OFFSET = 0x3C009000 # NVS 闪存区域（QEMU 内存视图）
+NVS_FILE_OFFSET = 0x9000      # NVS 在闪存文件中的偏移
+```
+
+---
+
+## 3. 具体技术实现
+
+### 3.1 QEMU Monitor 协议
+
+```python
+# Unix Domain Socket 连接
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.connect(sock_path)
+s.connect("/path/to/qemu.sock")
 
-# 发送命令
-s.sendall((cmd + "\n").encode("utf-8"))
+# 命令格式（文本协议）
+s.sendall(b"stop\n")      # 暂停 VM
+s.sendall(b"cont\n")      # 恢复 VM
+s.sendall(b"nmi\n")       # 触发非屏蔽中断
 
-# 读取响应（以 "(qemu)" 提示符结束）
-while True:
-    chunk = s.recv(RECV_BUFSIZE)
-    if "(qemu)" in chunk:
-        break
+# 内存探测
+s.sendall(b"xp /4xw 0x3FC88000\n")  # 检查 4 个 32 位字
 ```
 
-### 3. 故障注入函数签名
+### 3.2 故障实现细节
 
+#### wifi_kill
 ```python
-FAULT_MAP = {
-    "wifi_kill": fault_wifi_kill,           # (socket) -> None
-    "ring_flood": fault_ring_flood,         # (socket) -> None
-    "heap_exhaust": fault_heap_exhaust,     # (socket, flash_path) -> None
-    "timer_starvation": fault_timer_starvation,  # (socket) -> None
-    "corrupt_frame": fault_corrupt_frame,   # (socket, flash_path) -> None
-    "nvs_corrupt": fault_nvs_corrupt,       # (socket, flash_path) -> None
-}
+def fault_wifi_kill(s):
+    send_cmd(s, "stop")    # 暂停 VM
+    time.sleep(2.0)        # 等待 2 秒
+    send_cmd(s, "cont")    # 恢复 VM
 ```
 
----
-
-## 具体技术实现
-
-### WiFi 断开模拟
-
+#### ring_flood
 ```python
-def fault_wifi_kill(s: socket.socket) -> None:
-    """Pause VM for 2s then resume — simulates WiFi disconnect/reconnect."""
-    send_cmd(s, "stop")      # QEMU: 暂停 CPU
-    time.sleep(2.0)
-    send_cmd(s, "cont")      # QEMU: 恢复 CPU
-```
-
-**原理**：暂停 VM 导致 UDP 连接超时，模拟 WiFi 断开效果。
-
-### 环形缓冲区压力测试
-
-```python
-def fault_ring_flood(s: socket.socket) -> None:
-    """Send 1000 rapid NMI injections to stress the ring buffer."""
+def fault_ring_flood(s):
     for i in range(1000):
-        s.sendall(b"nmi\n")   # 触发非屏蔽中断
-    # 消耗所有响应
-    s.settimeout(1.0)
-    while True:
-        chunk = s.recv(RECV_BUFSIZE)
-        if not chunk: break
+        s.sendall(b"nmi\n")  # 快速触发 NMI
+    # 消耗响应缓冲区
 ```
 
-**原理**：NMI 触发 mock CSI 处理程序，模拟高并发 CSI 帧。
-
-### NVS 损坏注入
-
+#### nvs_corrupt
 ```python
-def fault_nvs_corrupt(s: socket.socket, flash_path: str = None) -> None:
-    """Write garbage to the NVS flash region on disk."""
-    if flash_path and os.path.isfile(flash_path):
-        nvs_offset = 0x9000
+def fault_nvs_corrupt(s, flash_path):
+    if flash_path:
         garbage = bytes(random.randint(0, 255) for _ in range(16))
         with open(flash_path, "r+b") as f:
-            f.seek(nvs_offset)
-            f.write(garbage)
+            f.seek(0x9000)   # NVS 分区偏移
+            f.write(garbage)  # 写入随机数据
 ```
 
-**原理**：直接修改 flash 镜像文件，绕过 QEMU 模拟。
-
-### 内存压力模拟
+### 3.3 响应处理
 
 ```python
-def fault_heap_exhaust(s: socket.socket, flash_path: str = None) -> None:
-    """Simulate memory pressure by pausing VM."""
-    heap_base = 0x3FC88000
-    # 探测堆区域
-    resp = send_cmd(s, f"xp /4xw 0x{heap_base:08x}")
-    # 暂停 3s 触发看门狗/堆检查
-    send_cmd(s, "stop")
-    time.sleep(3.0)
-    send_cmd(s, "cont")
+def send_cmd(s, cmd):
+    s.sendall((cmd + "\n").encode())
+    
+    # 读取直到 QEMU 提示符
+    response = ""
+    while True:
+        chunk = s.recv(4096).decode()
+        response += chunk
+        if "(qemu)" in chunk:  # QEMU monitor 提示符
+            break
+    return response
 ```
-
-**注意**：实际的堆损坏需要 GDB stub (`-gdb tcp::1234`)。
 
 ---
 
-## 关键代码路径与文件引用
+## 4. 关键代码路径与文件引用
 
-### 核心函数
+### 4.1 脚本内部结构
 
-| 函数 | 行号 | 职责 |
-|------|------|------|
-| `connect_monitor()` | 35-58 | 连接 QEMU Monitor socket |
-| `send_cmd()` | 61-84 | 发送命令并接收响应 |
-| `fault_wifi_kill()` | 87-94 | WiFi 断开模拟 |
-| `fault_ring_flood()` | 97-126 | 环形缓冲区压力测试 |
-| `fault_heap_exhaust()` | 128-146 | 内存压力模拟 |
-| `fault_timer_starvation()` | 148-155 | 定时器饥饿模拟 |
-| `fault_corrupt_frame()` | 157-175 | CSI 帧损坏模拟 |
-| `fault_nvs_corrupt()` | 177-198 | NVS 分区损坏注入 |
-| `main()` | 211-258 | CLI 入口 |
+```
+inject_fault.py
+├── 常量定义 (lines 28-32)
+│   ├── CMD_TIMEOUT = 5.0
+│   └── RECV_BUFSIZE = 4096
+├── connect_monitor() (lines 35-58)
+│   └── Unix socket 连接
+├── send_cmd() (lines 61-84)
+│   └── QEMU 命令发送和响应读取
+├── 故障函数 (lines 87-198)
+│   ├── fault_wifi_kill()
+│   ├── fault_ring_flood()
+│   ├── fault_heap_exhaust()
+│   ├── fault_timer_starvation()
+│   ├── fault_corrupt_frame()
+│   └── fault_nvs_corrupt()
+├── FAULT_MAP (lines 201-208)
+│   └── 故障名到函数的映射
+└── main() (lines 211-258)
+    ├── 参数解析
+    ├── 连接 QEMU
+    ├── 注入故障
+    └── 清理
+```
 
-### 常量定义
+### 4.2 依赖的外部文件
 
-| 常量 | 值 | 用途 |
-|------|-----|------|
-| `CMD_TIMEOUT` | 5.0 | 命令超时（秒） |
-| `RECV_BUFSIZE` | 4096 | 接收缓冲区大小 |
-| `nvs_offset` | 0x9000 | NVS 分区偏移 |
-| `heap_base` | 0x3FC88000 | ESP32-S3 堆基址 |
-| `frame_buf_addr` | 0x3FCA0000 | CSI 帧缓冲区地址 |
-
-### 依赖文件
-
-| 文件 | 路径 | 关系 |
-|------|------|------|
-| ADR-061 | `docs/adr/ADR-061-qemu-esp32s3-firmware-testing.md` | 混沌测试规范 |
-| QEMU 测试脚本 | `scripts/qemu-chaos-test.sh` | 调用方 |
-| 健康检查 | `scripts/check_health.py` | 配套验证工具 |
-
-### 相关脚本
-
-| 脚本 | 功能 |
+| 文件 | 用途 |
 |------|------|
-| `qemu-chaos-test.sh` | 混沌测试编排 |
-| `check_health.py` | 故障后健康检查 |
-| `qemu-esp32s3-test.sh` | 基础 QEMU 测试 |
+| `firmware/esp32-csi-node/main/mock_csi.c` | NMI 处理的 CSI 模拟 |
+| `firmware/esp32-csi-node/main/nvs_config.c` | NVS 配置读取逻辑 |
+| QEMU 闪存镜像 | NVS 损坏的目标文件 |
 
----
-
-## 依赖与外部交互
-
-### Python 依赖
-
-| 模块 | 用途 |
-|------|------|
-| `argparse` | CLI 参数解析 |
-| `socket` | Unix Domain Socket 通信 |
-| `random` | 生成随机损坏数据 |
-| `time` | 延迟注入 |
-| `inspect` | 函数签名检查 |
-
-### QEMU Monitor 命令
-
-| 命令 | 功能 | 使用场景 |
-|------|------|----------|
-| `stop` | 暂停 VM | wifi_kill, heap_exhaust |
-| `cont` | 恢复 VM | wifi_kill, heap_exhaust |
-| `nmi` | 触发 NMI | ring_flood |
-| `xp` | 检查内存 | heap_exhaust, corrupt_frame |
-
-### 外部系统交互
+### 4.3 调用方
 
 ```
-┌─────────────────┐     Unix Socket     ┌─────────────────┐
-│  inject_fault   │ ──────────────────> │  QEMU Monitor   │
-│    (Python)     │  /path/to/qemu.sock │   (QMP Text)    │
-└─────────────────┘                     └─────────────────┘
-        │                                        │
-        │ --flash /path/to/flash.bin             │ stop/cont/nmi/xp
-        ▼                                        ▼
-┌─────────────────┐                     ┌─────────────────┐
-│   Flash Image   │                     │  ESP32-S3       │
-│   (Raw Binary)  │                     │  Emulation      │
-└─────────────────┘                     └─────────────────┘
+qemu-chaos-test.sh (ADR-061 Layer 10)
+    └── inject_fault.py --socket /tmp/qemu.sock --fault wifi_kill
+        └── 注入故障到运行中的 QEMU 实例
 ```
 
 ---
 
-## 风险、边界与改进建议
+## 5. 依赖与外部交互
 
-### 已知风险
+### 5.1 Python 依赖
+
+```python
+import argparse   # CLI 参数
+import os         # 文件操作
+import random     # 随机数据生成
+import socket     # Unix socket
+import sys        # 系统退出
+import time       # 延时
+import inspect    # 函数签名检查
+```
+
+### 5.2 QEMU 依赖
+
+| 组件 | 要求 | 用途 |
+|------|------|------|
+| QEMU Monitor | `-monitor unix:/path/to/qemu.sock,server,nowait` | 控制接口 |
+| NMI 支持 | 必须 | ring_flood 故障 |
+| GDB stub (可选) | `-gdb tcp::1234` | 高级内存操作 |
+
+### 5.3 故障注入架构
+
+```
+┌─────────────────┐
+│ qemu-chaos-test │  (测试编排)
+└────────┬────────┘
+         │ 调用
+         ▼
+┌─────────────────┐
+│ inject_fault.py │  (故障注入)
+└────────┬────────┘
+         │ Unix Socket
+         ▼
+┌─────────────────┐
+│  QEMU Monitor   │
+└────────┬────────┘
+         │
+    ┌────┴────┐
+    ▼         ▼
+┌───────┐  ┌────────┐
+│  VM   │  │ Flash  │
+│ Control│  │  File  │
+└───────┘  └────────┘
+```
+
+---
+
+## 6. 风险、边界与改进建议
+
+### 6.1 已知风险
 
 | 风险 | 影响 | 缓解措施 |
 |------|------|----------|
-| Socket 连接失败 | 无法注入故障 | 清晰的错误退出码 (2) |
-| 连接丢失 | 部分故障注入 | 捕获 BrokenPipeError |
-| Flash 文件未提供 | NVS 损坏失败 | 回退到只读探测 |
-| QEMU 未就绪 | 命令无响应 | 5 秒超时 |
+| QEMU 未运行 | 连接失败 | 清晰的错误消息 |
+| Socket 路径错误 | 连接失败 | 参数验证 |
+| 权限不足 | 闪存文件写入失败 | 文件权限检查 |
+| VM 状态不一致 | 故障注入失败 | 超时处理 |
 
-### 边界条件
+### 6.2 边界条件
 
-1. **Ring Flood 限制**：实际发送可能少于 1000 次（连接丢失时停止）
-2. **NVS 偏移固定**：硬编码 0x9000，需与分区表匹配
-3. **内存地址**：堆基址和帧缓冲区地址针对 ESP32-S3
-4. **QEMU 版本**：需要支持 monitor socket 的 QEMU 版本
+1. **连接超时**: 默认 5 秒
+2. **ring_flood 命令数**: 固定 1000 次
+3. **暂停时长**:
+   - wifi_kill: 2 秒
+   - heap_exhaust: 3 秒
+   - timer_starvation: 0.5 秒
+   - corrupt_frame: 1 秒
+4. **NVS 损坏大小**: 16 字节随机数据
 
-### 改进建议
+### 6.3 限制
 
-1. **故障类型扩展**
-   - 添加 CPU 负载注入（忙循环）
-   - 实现看门狗超时触发
-   - 添加中断风暴模拟
-   - 支持多故障组合注入
+1. **内存写入限制**: 大多数故障仅通过暂停模拟，实际内存写入需要 GDB stub
+2. **单故障注入**: 每次调用仅注入一种故障
+3. **无自动恢复验证**: 不检查固件是否正确恢复
+4. **闪存路径依赖**: NVS 损坏需要知道闪存文件路径
 
-2. **精确控制**
-   - 支持 GDB stub 进行精确内存操作
-   - 添加故障注入时间戳记录
-   - 实现故障序列编排
+### 6.4 改进建议
 
-3. **可观测性**
-   - 集成固件日志解析
-   - 添加故障影响指标收集
-   - 生成故障注入报告
+1. **组合故障**:
+   ```python
+   # 支持故障序列
+   --fault-sequence wifi_kill,timer_starvation,nvs_corrupt
+   ```
 
-4. **自动化集成**
-   - 支持故障注入场景定义文件（YAML）
-   - 集成到 CI/CD 流水线
-   - 添加故障恢复时间测量
+2. **随机故障**:
+   ```python
+   # 随机选择故障类型和参数
+   --fault random --random-count 10
+   ```
 
-5. **安全加固**
-   - 添加故障注入授权检查
-   - 实现故障注入审计日志
-   - 支持只读模式（不实际注入）
+3. **自动恢复检测**:
+   ```python
+   # 添加恢复验证
+   --verify-recovery --recovery-timeout 30
+   ```
 
-6. **多平台支持**
-   - 支持其他 ESP32 型号（C3, S2 等）
-   - 适配不同内存布局
-   - 支持其他模拟器（Renode）
+4. **内存操作增强**:
+   ```python
+   # 集成 GDB 进行真实内存操作
+   --gdb-port 1234 --fault heap_corrupt --address 0x3FC88000
+   ```
+
+5. **日志增强**:
+   ```python
+   # 结构化日志输出
+   --json-output fault_injection.json
+   ```
+
+6. **压力测试模式**:
+   ```python
+   # 连续注入故障
+   --stress-mode --duration 300 --interval 5
+   ```
+
+7. **固件响应检测**:
+   ```python
+   # 通过串口检测固件响应
+   --serial-log /tmp/esp32.log --expect "WiFi reconnected"
+   ```
+
+8. **快照支持**:
+   ```python
+   # 注入前创建快照，失败后恢复
+   --snapshot-before --snapshot-name pre_fault
+   ```
+
+### 6.5 使用示例
+
+```bash
+# WiFi 断连模拟
+python3 scripts/inject_fault.py \
+    --socket /tmp/qemu.sock \
+    --fault wifi_kill
+
+# 环形缓冲区压力测试
+python3 scripts/inject_fault.py \
+    --socket /tmp/qemu.sock \
+    --fault ring_flood
+
+# NVS 损坏（需要闪存文件路径）
+python3 scripts/inject_fault.py \
+    --socket /tmp/qemu.sock \
+    --fault nvs_corrupt \
+    --flash build/flash_image.bin
+
+# 定时器饥饿测试
+python3 scripts/inject_fault.py \
+    --socket /tmp/qemu.sock \
+    --fault timer_starvation \
+    --timeout 10.0
+```
+
+---
+
+## 附录: 故障注入测试矩阵
+
+| 故障 | 固件组件 | 预期行为 | 验证方法 |
+|------|----------|----------|----------|
+| wifi_kill | WiFi 管理器 | 重新连接 | 检查连接状态日志 |
+| ring_flood | CSI 环形缓冲区 | 不溢出/正确处理 | 检查帧处理计数 |
+| heap_exhaust | 内存分配器 | 优雅降级/重启 | 检查错误日志 |
+| timer_starvation | FreeRTOS | 定时器恢复 | 检查任务调度 |
+| corrupt_frame | CSI 处理器 | 丢弃损坏帧 | 检查错误计数 |
+| nvs_corrupt | 配置管理器 | 使用默认值 | 检查配置回退 |
+
+---
+
+## 附录: QEMU 启动参数
+
+```bash
+# 启用 Monitor socket 的 QEMU 启动命令
+qemu-system-xtensa \
+    -machine esp32s3 \
+    -drive file=build/firmware.bin,if=mtd,format=raw \
+    -drive file=build/nvs.bin,if=mtd,format=raw,offset=0x9000 \
+    -serial mon:stdio \
+    -monitor unix:/tmp/qemu.sock,server,nowait \
+    -gdb tcp::1234  # 可选，用于高级内存操作
+```

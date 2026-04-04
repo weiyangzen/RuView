@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:36:06 +0800
+Generated at: 2026-04-05 07:36:11 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -913,7 +913,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] scripts/rf-tomography.js
 - [x] [FILE] scripts/room-fingerprint.js
 - [x] [FILE] scripts/seed_csi_bridge.py
-- [ ] [FILE] scripts/sleep-monitor.js
+- [x] [FILE] scripts/sleep-monitor.js
 - [x] [FILE] scripts/snn-csi-processor.js
 - [x] [FILE] scripts/stress-monitor.js
 - [x] [FILE] scripts/swarm_health.py
@@ -935,13 +935,13 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/app.js
 - [x] [FILE] ui/components/DashboardTab.js
 - [x] [FILE] ui/components/HardwareTab.js
-- [ ] [FILE] ui/components/LiveDemoTab.js
+- [x] [FILE] ui/components/LiveDemoTab.js
 - [ ] [FILE] ui/components/ModelPanel.js
 - [x] [FILE] ui/components/PoseDetectionCanvas.js
-- [ ] [FILE] ui/components/SensingTab.js
+- [x] [FILE] ui/components/SensingTab.js
 - [ ] [FILE] ui/components/SettingsPanel.js
 - [ ] [FILE] ui/components/TabManager.js
-- [ ] [FILE] ui/components/TrainingPanel.js
+- [x] [FILE] ui/components/TrainingPanel.js
 - [ ] [FILE] ui/components/body-model.js
 - [ ] [FILE] ui/components/dashboard-hud.js
 - [ ] [FILE] ui/components/environment.js
@@ -950,9 +950,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/components/signal-viz.js
 - [ ] [FILE] ui/config/api.config.js
 - [ ] [FILE] ui/mobile/.eslintrc.js
-- [ ] [FILE] ui/mobile/App.tsx
+- [x] [FILE] ui/mobile/App.tsx
 - [ ] [FILE] ui/mobile/app.config.ts
-- [ ] [FILE] ui/mobile/app.json
+- [x] [FILE] ui/mobile/app.json
 - [ ] [FILE] ui/mobile/babel.config.js
 - [ ] [FILE] ui/mobile/e2e/.maestro/config.yaml
 - [ ] [FILE] ui/mobile/e2e/live_screen.yaml
