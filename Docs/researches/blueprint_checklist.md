@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:27:24 +0800
+Generated at: 2026-04-05 06:27:29 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -516,7 +516,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-core/src/error.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-core/src/lib.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-core/src/traits.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-core/src/types.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-core/src/types.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-core/src/utils.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-db/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-db/src/lib.rs
@@ -529,7 +529,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/capabilities/default.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/gen/schemas/acl-manifests.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/gen/schemas/capabilities.json
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/gen/schemas/desktop-schema.json
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/gen/schemas/desktop-schema.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/gen/schemas/macOS-schema.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/gen/schemas/windows-schema.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/discovery.rs
