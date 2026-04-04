@@ -2,43 +2,48 @@
 
 ## 场景与职责
 
-本模块实现**入侵检测**，属于 ADR-041 Phase 1 Security（安全类别）模块。主要用于检测未经授权的进入，通过监控 CSI 相位扰动模式识别入侵行为。
+本模块实现**入侵检测**功能，属于 ADR-041 Phase 1 Security 类别模块（Event IDs 200-203）。主要用于安全监控场景，通过CSI相位扰动模式检测未经授权的进入行为。
 
-### 核心应用场景
-- **周界防护**：建筑物、园区边界入侵检测
-- **室内安防**：办公室、仓库、住宅的非法进入检测
-- **关键基础设施**：数据中心、变电站、通信基站的安全监控
-- **临时安保**：活动场地、施工区域的临时安防部署
+### 核心监控目标
+1. **未授权进入检测**：检测从"空"到"占用"的状态转换
+2. **异常运动检测**：识别超出正常人体运动范围的相位速度
+3. **区域定位**：确定入侵发生的子载波区域
+4. **安全级检测**：以低漏报率为优先（允许较高误报率）
 
-### 安全策略
-- **低漏报率优先**：宁可误报也不漏报真正的入侵事件
-- **高灵敏度**：能够检测各种入侵方式（攀爬、挖掘、快速穿越等）
+### 检测原理
+
+| 检测指标 | 原理 | 阈值 |
+|----------|------|------|
+| **相位速度** | 快速移动产生高相位变化率 | > 1.5 rad/frame |
+| **幅度变化** | 入侵导致信号幅度突变 | > 3σ（相对于基线） |
+| **状态转换** | 从安静到扰动的突变 | 综合评分 > 0.8 |
+
+### 性能预算
+- **预算等级**：未明确指定（估计 M: < 5 ms per frame）
+- **帧率**：20 Hz
 
 ---
 
 ## 功能点目的
 
-### 1. 基线校准（Baseline Calibration）
-- **目的**：学习环境背景，建立正常状态的参考基线
-- **时长**：200 帧（10 秒 @ 20Hz）
-- **统计量**：每子载波幅度均值和方差
+### 1. 入侵警报 (EVENT_INTRUSION_ALERT = 200)
+- 当检测到入侵行为时触发
+- 携带扰动评分（0.0-1.0+）
+- 防抖3帧，冷却100帧（5秒）
 
-### 2. 布防/撤防状态管理
-- **目的**：控制检测系统的敏感状态
-- **状态流转**：
-  - Calibrating → Monitoring → Armed → Alert → Armed
+### 2. 入侵区域 (EVENT_INTRUSION_ZONE = 201)
+- 随入侵警报一起触发
+- 指示最可能的发生区域（子载波分组）
+- 用于指导摄像头或安保人员
 
-### 3. 入侵检测（Intrusion Detection）
-- **目的**：检测异常扰动，识别潜在入侵
-- **检测依据**：
-  - 相位速度超过阈值（1.5 rad/帧）
-  - 幅度变化超过阈值（3 倍标准差）
-- **防抖**：3 帧确认
-- **冷却**：100 帧（5 秒）
+### 3. 系统布防 (EVENT_INTRUSION_ARMED = 202)
+- 当系统完成校准并进入布防状态时触发
+- 表示系统已准备好检测入侵
+- 需要100帧（5秒）安静环境
 
-### 4. 区域定位（Zone Localization）
-- **目的**：确定入侵发生的区域，辅助响应
-- **方法**：将子载波分组，找出扰动最大的区域
+### 4. 系统撤防 (EVENT_INTRUSION_DISARMED = 203)
+- 当前实现中未使用（预留）
+- 可用于手动撤防或故障状态
 
 ---
 
@@ -47,39 +52,27 @@
 ### 关键常量定义
 
 ```rust
-const MAX_SC: usize = 32;                     // 最大子载波数
-const INTRUSION_VELOCITY_THRESH: f32 = 1.5;   // 入侵相位速度阈值（rad/帧）
-const AMPLITUDE_CHANGE_THRESH: f32 = 3.0;     // 幅度变化阈值（倍标准差）
-const ARM_FRAMES: u32 = 100;                  // 布防前安静帧数（5秒）
-const DETECT_DEBOUNCE: u8 = 3;                // 检测防抖帧数
-const ALERT_COOLDOWN: u16 = 100;              // 告警冷却（5秒）
-const BASELINE_FRAMES: u32 = 200;             // 基线校准帧数（10秒）
+const MAX_SC: usize = 32;                      // 最大子载波数
+const INTRUSION_VELOCITY_THRESH: f32 = 1.5;    // 入侵相位速度阈值（rad/frame）
+const AMPLITUDE_CHANGE_THRESH: f32 = 3.0;      // 幅度变化阈值（σ倍数）
+const ARM_FRAMES: u32 = 100;                   // 布防所需安静帧数（5秒）
+const DETECT_DEBOUNCE: u8 = 3;                 // 检测防抖帧数
+const ALERT_COOLDOWN: u16 = 100;               // 警报冷却帧数（5秒）
+const BASELINE_FRAMES: u32 = 200;              // 基线校准帧数（10秒）
 ```
-
-### Event ID 分配（200-203 系列）
-
-| Event ID | 常量名 | 含义 | 值编码 |
-|----------|--------|------|--------|
-| 200 | `EVENT_INTRUSION_ALERT` | 入侵告警 | 扰动分数 (0-1) |
-| 201 | `EVENT_INTRUSION_ZONE` | 入侵区域 | 区域编号 |
-| 202 | `EVENT_INTRUSION_ARMED` | 系统布防 | 1.0 |
-| 203 | `EVENT_INTRUSION_DISARMED` | 系统撤防 | 1.0 |
 
 ### 核心数据结构
 
-#### DetectorState 枚举
 ```rust
+/// 检测器状态枚举
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DetectorState {
-    Calibrating,    // 校准基线（学习背景环境）
-    Monitoring,     // 监控但未布防（等待环境稳定）
-    Armed,          // 已布防 - 将触发入侵检测
-    Alert,          // 告警状态 - 入侵已检测
+    Calibrating,     // 校准中（学习环境基线）
+    Monitoring,      // 监控中（等待环境稳定）
+    Armed,           // 已布防（可触发警报）
+    Alert,           // 警报中（入侵已检测）
 }
-```
 
-#### IntrusionDetector 结构
-```rust
 pub struct IntrusionDetector {
     // 基线统计
     baseline_amp: [f32; MAX_SC],      // 每子载波基线幅度
@@ -90,212 +83,205 @@ pub struct IntrusionDetector {
     calib_amp_sq_sum: [f32; MAX_SC],  // 幅度平方累加
     calib_count: u32,                 // 校准帧计数
     
-    // 历史数据
-    prev_phases: [f32; MAX_SC],       // 上一帧相位值
+    // 状态跟踪
+    prev_phases: [f32; MAX_SC],       // 上一帧相位
     phase_init: bool,                 // 相位初始化标志
-    
-    // 状态管理
     state: DetectorState,             // 当前状态
-    quiet_frames: u32,                // 连续安静帧计数
-    detect_frames: u8,                // 连续检测帧计数（防抖）
-    cooldown: u16,                    // 冷却计时器
+    
+    // 防抖与冷却
+    quiet_frames: u32,                // 连续安静帧数
+    detect_frames: u8,                // 连续检测帧数
+    cooldown: u16,                    // 冷却计数器
     
     // 统计
-    alert_count: u32,                 // 总告警次数
+    alert_count: u32,                 // 总警报次数
     frame_count: u32,                 // 帧计数器
 }
 ```
 
-### 状态机转换
+### 状态机
 
 ```
-┌─────────────┐
-│ Calibrating │◄─────────────────────────┐
-└──────┬──────┘                          │
-       │ 200 frames                      │
-       ▼                                  │
-┌─────────────┐     disturbance         │
-│  Monitoring │◄─────────────────────────┤
-└──────┬──────┘                          │
-       │ 100 quiet frames                │
-       ▼                                  │
-┌─────────────┐     detection           │
-│    Armed    │──────────────────────────┤
-└──────┬──────┘                          │
-       │                                  │
-       ▼                                  │
-┌─────────────┐     disturbance subsides │
-│    Alert    │──────────────────────────┘
-└─────────────┘     (50 quiet frames)
+┌─────────────┐    200帧校准完成    ┌─────────────┐
+│ Calibrating │────────────────────►│  Monitoring │
+│   (校准中)   │                    │  (监控中)    │
+└─────────────┘                    └──────┬──────┘
+                                          │
+                         100帧安静环境     │
+                                          ▼
+                                   ┌─────────────┐
+              ┌────────────────────│    Armed    │
+              │    扰动<0.3持续50帧  │   (已布防)   │
+              │                    └──────┬──────┘
+              │                           │
+              │     扰动>=0.8持续3帧       │
+              │                           ▼
+              │                    ┌─────────────┐
+              └────────────────────│    Alert    │
+                                   │  (警报中)    │
+                                   └─────────────┘
 ```
 
 ### 关键处理流程
 
-#### `process_frame()` 主处理流程
+#### process_frame 主流程
 
 ```rust
 pub fn process_frame(
     &mut self,
-    phases: &[f32],           // 每子载波相位值
-    amplitudes: &[f32],       // 每子载波幅度值
+    phases: &[f32],          // 当前帧相位
+    amplitudes: &[f32],      // 当前帧幅度
 ) -> &[(i32, f32)]
 ```
 
-**处理步骤详解（按状态）：**
+**状态处理**：
 
-##### State: Calibrating
-```rust
-DetectorState::Calibrating => {
-    // 累积基线统计
-    for i in 0..n_sc {
-        self.calib_amp_sum[i] += amplitudes[i];
-        self.calib_amp_sq_sum[i] += amplitudes[i] * amplitudes[i];
-    }
-    self.calib_count += 1;
-    
-    // 初始化相位历史
-    if !self.phase_init {
-        for i in 0..n_sc {
-            self.prev_phases[i] = phases[i];
-        }
-        self.phase_init = true;
-    }
-    
-    // 校准完成，计算统计量
-    if self.calib_count >= BASELINE_FRAMES {
-        let n = self.calib_count as f32;
-        for i in 0..n_sc {
-            self.baseline_amp[i] = self.calib_amp_sum[i] / n;
-            let mean_sq = self.calib_amp_sq_sum[i] / n;
-            let mean = self.baseline_amp[i];
-            self.baseline_var[i] = mean_sq - mean * mean;
-            if self.baseline_var[i] < 0.001 {
-                self.baseline_var[i] = 0.001;  // 防止除零
-            }
-        }
-        self.state = DetectorState::Monitoring;
-    }
-}
-```
+1. **Calibrating（校准中）**
+   ```rust
+   DetectorState::Calibrating => {
+       // 累积基线统计
+       for i in 0..n_sc {
+           self.calib_amp_sum[i] += amplitudes[i];
+           self.calib_amp_sq_sum[i] += amplitudes[i] * amplitudes[i];
+       }
+       self.calib_count += 1;
+       
+       // 初始化相位参考
+       if !self.phase_init {
+           for i in 0..n_sc { self.prev_phases[i] = phases[i]; }
+           self.phase_init = true;
+       }
+       
+       // 200帧后转入Monitoring
+       if self.calib_count >= BASELINE_FRAMES {
+           let n = self.calib_count as f32;
+           for i in 0..n_sc {
+               self.baseline_amp[i] = self.calib_amp_sum[i] / n;
+               let mean_sq = self.calib_amp_sq_sum[i] / n;
+               let mean = self.baseline_amp[i];
+               self.baseline_var[i] = mean_sq - mean * mean;
+               if self.baseline_var[i] < 0.001 {
+                   self.baseline_var[i] = 0.001;  // 防止除零
+               }
+           }
+           self.state = DetectorState::Monitoring;
+       }
+   }
+   ```
 
-##### State: Monitoring
-```rust
-DetectorState::Monitoring => {
-    let disturbance = self.compute_disturbance(phases, amplitudes, n_sc);
-    
-    if disturbance < 0.5 {
-        self.quiet_frames += 1;
-    } else {
-        self.quiet_frames = 0;  // 重置安静计数
-    }
-    
-    // 环境稳定后布防
-    if self.quiet_frames >= ARM_FRAMES {
-        self.state = DetectorState::Armed;
-        emit EVENT_INTRUSION_ARMED(1.0);
-    }
-    
-    // 更新相位历史
-    for i in 0..n_sc {
-        self.prev_phases[i] = phases[i];
-    }
-}
-```
+2. **Monitoring（监控中）**
+   ```rust
+   DetectorState::Monitoring => {
+       let disturbance = self.compute_disturbance(phases, amplitudes, n_sc);
+       
+       if disturbance < 0.5 {
+           self.quiet_frames += 1;
+       } else {
+           self.quiet_frames = 0;  // 重置
+       }
+       
+       // 100帧安静后布防
+       if self.quiet_frames >= ARM_FRAMES {
+           self.state = DetectorState::Armed;
+           emit EVENT_INTRUSION_ARMED(1.0);
+       }
+       
+       // 更新相位参考
+       for i in 0..n_sc { self.prev_phases[i] = phases[i]; }
+   }
+   ```
 
-##### State: Armed
-```rust
-DetectorState::Armed => {
-    let disturbance = self.compute_disturbance(phases, amplitudes, n_sc);
-    
-    if disturbance >= 0.8 {
-        self.detect_frames = self.detect_frames.saturating_add(1);
-        
-        if self.detect_frames >= DETECT_DEBOUNCE && self.cooldown == 0 {
-            self.state = DetectorState::Alert;
-            self.alert_count += 1;
-            self.cooldown = ALERT_COOLDOWN;
-            
-            emit EVENT_INTRUSION_ALERT(disturbance);
-            
-            // 定位扰动区域
-            let zone = self.find_disturbed_zone(amplitudes, n_sc);
-            emit EVENT_INTRUSION_ZONE(zone as f32);
-        }
-    } else {
-        self.detect_frames = 0;
-    }
-    
-    for i in 0..n_sc {
-        self.prev_phases[i] = phases[i];
-    }
-}
-```
+3. **Armed（已布防）**
+   ```rust
+   DetectorState::Armed => {
+       let disturbance = self.compute_disturbance(phases, amplitudes, n_sc);
+       
+       if disturbance >= 0.8 {
+           self.detect_frames = self.detect_frames.saturating_add(1);
+           
+           if self.detect_frames >= DETECT_DEBOUNCE && self.cooldown == 0 {
+               self.state = DetectorState::Alert;
+               self.alert_count += 1;
+               self.cooldown = ALERT_COOLDOWN;
+               
+               emit EVENT_INTRUSION_ALERT(disturbance);
+               
+               let zone = self.find_disturbed_zone(amplitudes, n_sc);
+               emit EVENT_INTRUSION_ZONE(zone as f32);
+           }
+       } else {
+           self.detect_frames = 0;
+       }
+       
+       for i in 0..n_sc { self.prev_phases[i] = phases[i]; }
+   }
+   ```
 
-##### State: Alert
-```rust
-DetectorState::Alert => {
-    let disturbance = self.compute_disturbance(phases, amplitudes, n_sc);
-    
-    // 扰动消退后返回布防状态
-    if disturbance < 0.3 {
-        self.quiet_frames += 1;
-        if self.quiet_frames >= ARM_FRAMES / 2 {  // 50 帧
-            self.state = DetectorState::Armed;
-            self.detect_frames = 0;
-            self.quiet_frames = 0;
-        }
-    } else {
-        self.quiet_frames = 0;
-    }
-    
-    for i in 0..n_sc {
-        self.prev_phases[i] = phases[i];
-    }
-}
-```
+4. **Alert（警报中）**
+   ```rust
+   DetectorState::Alert => {
+       let disturbance = self.compute_disturbance(phases, amplitudes, n_sc);
+       
+       // 扰动消退后返回Armed
+       if disturbance < 0.3 {
+           self.quiet_frames += 1;
+           if self.quiet_frames >= ARM_FRAMES / 2 {  // 50帧
+               self.state = DetectorState::Armed;
+               self.detect_frames = 0;
+               self.quiet_frames = 0;
+           }
+       } else {
+           self.quiet_frames = 0;
+       }
+       
+       for i in 0..n_sc { self.prev_phases[i] = phases[i]; }
+   }
+   ```
 
-### 核心算法详解
+### 扰动评分计算
 
-#### 1. 扰动分数计算
 ```rust
 fn compute_disturbance(&self, phases: &[f32], amplitudes: &[f32], n_sc: usize) -> f32 {
     let mut phase_score = 0.0f32;
     let mut amp_score = 0.0f32;
     
     for i in 0..n_sc {
-        // 相位速度（帧间相位差）
+        // 相位速度评分
         let phase_vel = fabsf(phases[i] - self.prev_phases[i]);
-        if phase_vel > INTRUSION_VELOCITY_THRESH {
+        if phase_vel > INTRUSION_VELOCITY_THRESH {  // > 1.5 rad/frame
             phase_score += 1.0;
         }
         
-        // 幅度偏差（相对于基线标准差）
+        // 幅度偏差评分
         let amp_dev = fabsf(amplitudes[i] - self.baseline_amp[i]);
         let sigma = sqrtf(self.baseline_var[i]);
-        if amp_dev > AMPLITUDE_CHANGE_THRESH * sigma {
+        if amp_dev > AMPLITUDE_CHANGE_THRESH * sigma {  // > 3σ
             amp_score += 1.0;
         }
     }
     
     let n = n_sc as f32;
-    // 综合分数：相位扰动权重 0.6，幅度扰动权重 0.4
+    // 综合评分：相位60% + 幅度40%
     (phase_score / n) * 0.6 + (amp_score / n) * 0.4
 }
 ```
 
-#### 2. 扰动区域定位
+### 区域定位
+
 ```rust
 fn find_disturbed_zone(&self, amplitudes: &[f32], n_sc: usize) -> usize {
-    let zone_count = (n_sc / 4).max(1);  // 每区 4 个子载波
+    // 将子载波分为若干区域（每区4个子载波）
+    let zone_count = (n_sc / 4).max(1);
     let subs_per_zone = n_sc / zone_count;
+    
     let mut max_dev = 0.0f32;
     let mut max_zone = 0usize;
     
     for z in 0..zone_count {
         let start = z * subs_per_zone;
         let end = if z == zone_count - 1 { n_sc } else { start + subs_per_zone };
-        let mut zone_dev = 0.0f32;
         
+        let mut zone_dev = 0.0f32;
         for i in start..end {
             zone_dev += fabsf(amplitudes[i] - self.baseline_amp[i]);
         }
@@ -314,27 +300,52 @@ fn find_disturbed_zone(&self, amplitudes: &[f32], n_sc: usize) -> usize {
 
 ## 关键代码路径与文件引用
 
-### 文件位置
-```
-rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/intrusion.rs
+### 本文件内关键路径
+
+| 功能 | 行号范围 | 说明 |
+|------|----------|------|
+| 数学函数导入 | 11-16 | libm fabsf, sqrtf 适配 |
+| 常量定义 | 19-43 | 所有阈值和事件ID |
+| DetectorState 枚举 | 46-56 | 检测器状态 |
+| 结构体定义 | 59-84 | IntrusionDetector |
+| new() | 86-103 | 构造函数 |
+| process_frame() | 106-239 | 主处理逻辑（状态机） |
+| compute_disturbance() | 242-264 | 扰动评分计算 |
+| find_disturbed_zone() | 267-289 | 区域定位 |
+| 辅助方法 | 291-299 | 状态查询 |
+| 单元测试 | 302-379 | 6个测试用例 |
+
+### 事件ID定义
+
+```rust
+pub const EVENT_INTRUSION_ALERT: i32 = 200;
+pub const EVENT_INTRUSION_ZONE: i32 = 201;
+pub const EVENT_INTRUSION_ARMED: i32 = 202;
+pub const EVENT_INTRUSION_DISARMED: i32 = 203;
 ```
 
-### 模块导出
-在 `lib.rs` 中导出：
-```rust
-// ADR-040 flagship modules
-pub mod intrusion;
-```
+### 测试覆盖
 
-### Event Type 注册
-在 `lib.rs` 的 `event_types` 模块中：
-```rust
-// Security (200-299)
-pub const INTRUSION_ALERT: i32 = 200;
-pub const INTRUSION_ZONE: i32 = 201;
-```
+| 测试用例 | 行号 | 验证功能 |
+|----------|------|----------|
+| test_intrusion_init | 306-311 | 初始状态 |
+| test_calibration_phase | 313-324 | 校准流程 |
+| test_arm_after_quiet | 326-343 | 布防流程 |
+| test_intrusion_detection | 345-378 | 入侵检测 |
+
+---
+
+## 依赖与外部交互
+
+### 输入依赖（Host API）
+
+| 参数 | 类型 | 来源 | 说明 |
+|------|------|------|------|
+| phases | &[f32] | csi_get_phase() | 每子载波相位值 |
+| amplitudes | &[f32] | csi_get_amplitude() | 每子载波幅度值 |
 
 ### 数学库依赖
+
 ```rust
 #[cfg(not(feature = "std"))]
 use libm::{fabsf, sqrtf};
@@ -344,26 +355,26 @@ fn sqrtf(x: f32) -> f32 { x.sqrt() }
 fn fabsf(x: f32) -> f32 { x.abs() }
 ```
 
----
+### 模块依赖
 
-## 依赖与外部交互
+- **libm**：no_std 数学函数
+- **no_std 兼容**：可在嵌入式环境运行
 
-### 外部依赖
-- **libm**: 提供 `fabsf` 和 `sqrtf` 函数（no_std 环境）
+### 与 lib.rs 的关系
 
-### 主机 API 输入
+```rust
+// lib.rs 第46行
+pub mod intrusion;
+```
 
-| 参数 | 类型 | 来源 | 说明 |
-|------|------|------|------|
-| `phases` | `&[f32]` | 主机 CSI 处理 | 每子载波相位值 |
-| `amplitudes` | `&[f32]` | 主机 CSI 处理 | 每子载波幅度值 |
+事件ID在 `lib.rs` 的 `event_types` 模块中定义：
+```rust
+// lib.rs 第221-223行
+pub const INTRUSION_ALERT: i32 = 200;
+pub const INTRUSION_ZONE: i32 = 201;
+```
 
-### 与其他模块的关系
-- **独立模块**：不依赖其他 WASM 模块
-- **与 `sec_perimeter_breach` 等的关系**：同属安全类别，但针对不同场景
-
-### 输出事件
-通过 `process_frame()` 返回的事件数组，由主机通过 `csi_emit_event()` 发送。
+注意：`INTRUSION_ARMED` 和 `INTRUSION_DISARMED` 在 `lib.rs` 中未定义，仅在模块内部使用。
 
 ---
 
@@ -371,100 +382,77 @@ fn fabsf(x: f32) -> f32 { x.abs() }
 
 ### 潜在风险
 
-#### 1. 环境变化敏感性
-- **风险**：校准后环境变化（如温度、湿度、物体移动）可能导致基线失效
-- **影响**：可能产生大量误报或漏报
+1. **校准依赖**
+   - 需要200帧（10秒）进行初始校准
+   - 需要额外100帧（5秒）安静环境才能布防
+   - 在繁忙环境中可能难以完成布防
+   - 建议：添加手动校准或预设基线选项
 
-#### 2. 相位缠绕问题
-- **风险**：CSI 相位是周期性的（-π 到 +π），快速运动可能导致相位缠绕
-- **影响**：`phases[i] - self.prev_phases[i]` 可能计算错误
+2. **基线漂移**
+   - 环境变化（温度、湿度）可能导致基线漂移
+   - 当前实现无自适应基线更新
+   - 建议：添加缓慢基线跟踪机制
 
-#### 3. 多径环境复杂性
-- **风险**：复杂多径环境可能导致基线不稳定
-- **影响**：难以区分正常多径变化和真实入侵
+3. **宠物/小动物误报**
+   - 小动物可能触发相位速度阈值
+   - 建议：添加上下限过滤或体型估计
 
-#### 4. 小动物/物体干扰
-- **风险**：小动物、风吹动的物体可能触发检测
-- **影响**：误报率升高
-
-#### 5. 使用 `unsafe` 的静态事件数组
-```rust
-static mut EVENTS: [(i32, f32); 4] = [(0, 0.0); 4];
-```
+4. **unsafe 代码**
+   - 使用 `static mut EVENTS` 返回事件
+   - 风险：潜在的并发问题
 
 ### 边界条件
 
-| 场景 | 行为 |
-|------|------|
-| 子载波数 < 2 | 返回空事件数组 |
-| 校准期间 | 不输出任何事件 |
-| 基线方差 < 0.001 | 设置为 0.001 防止除零 |
-| 冷却期内 | 入侵告警被抑制 |
-| 扰动分数 < 0.8 | 不触发告警 |
-| 告警后扰动 < 0.3 | 开始计算安静帧数 |
-
-### 性能预算
-- **目标**：未明确指定，但应 < 5ms
-- **实际**：纯数值运算，预计 < 0.5ms
+| 边界条件 | 当前行为 | 建议 |
+|----------|----------|------|
+| n_sc < 2 | 返回空数组 | 合理 |
+| variance < 0.001 | 强制设为0.001 | 防止除零 |
+| 持续高扰动 | 触发一次后进入冷却 | 合理 |
+| 快速状态切换 | 需要50帧安静才能恢复 | 合理 |
 
 ### 改进建议
 
-#### 1. 相位解缠绕
-```rust
-fn unwrap_phase(prev: f32, curr: f32) -> f32 {
-    let diff = curr - prev;
-    if diff > PI { curr - 2.0 * PI }
-    else if diff < -PI { curr + 2.0 * PI }
-    else { curr }
-}
-```
+1. **自适应阈值**
+   - 基于环境噪声动态调整阈值
+   - 减少固定阈值带来的误报/漏报
 
-#### 2. 自适应基线更新
-```rust
-pub fn update_baseline(&mut self, alpha: f32) {
-    // 使用 EMA 缓慢更新基线，适应环境变化
-    for i in 0..MAX_SC {
-        self.baseline_amp[i] = alpha * self.baseline_amp[i] 
-                               + (1.0 - alpha) * new_amp;
-    }
-}
-```
+2. **模式识别**
+   - 区分人体入侵、宠物、风吹门等不同模式
+   - 使用简单的模板匹配或机器学习
 
-#### 3. 机器学习分类
-- 训练模型区分人类入侵、小动物、环境噪声
-- 减少误报率
+3. **多区域独立**
+   - 当前仅报告最扰动区域
+   - 建议：支持多区域同时监控和独立警报
 
-#### 4. 多区域独立监控
-```rust
-pub struct MultiZoneDetector {
-    zones: [ZoneDetector; MAX_ZONES],
-    // 每个区域独立校准和检测
-}
-```
+4. **时间模式学习**
+   - 学习正常活动时间（如工作时间有人是正常的）
+   - 仅在异常时间段触发警报
 
-#### 5. 时间模式分析
-- 分析入侵事件的时间模式
-- 区分一次性事件和持续威胁
+5. **视频联动**
+   - 入侵警报触发摄像头转向该区域
+   - 提高取证能力
 
-#### 6. 消除 `unsafe` 代码
-使用返回固定数组的方式。
+6. **移动应用集成**
+   - 实时推送入侵警报
+   - 远程布防/撤防控制
 
-#### 7. 远程布防/撤防接口
-```rust
-pub fn arm(&mut self) { /* 手动布防 */ }
-pub fn disarm(&mut self) { /* 手动撤防 */ }
-```
+### 安全增强
 
-### 测试覆盖
-当前测试包含：
-- 初始化状态验证
-- 校准阶段验证
-- 布防过程验证
-- 入侵检测验证
+1. **防欺骗检测**
+   - 检测可能的信号干扰或欺骗
+   - 确保系统完整性
 
-**建议补充**：
-- 相位缠绕场景测试
-- 环境变化适应性测试
-- 多区域定位精度测试
-- 长时间运行稳定性测试
-- 不同类型入侵方式测试（攀爬、穿越、挖掘）
+2. **冗余验证**
+   - 多传感器交叉验证
+   - 减少单一传感器误报
+
+3. **安全启动**
+   - 校准期间如果有人立即警报
+   - 防止在校准期间潜入
+
+### 性能优化
+
+- 当前实现性能良好
+- 可优化：
+  - 使用SIMD加速扰动计算
+  - 缓存区域边界计算
