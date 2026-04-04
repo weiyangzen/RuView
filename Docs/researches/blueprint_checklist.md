@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:02:45 +0800
+Generated at: 2026-04-05 06:02:53 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -373,7 +373,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_wifi_types.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/freertos/FreeRTOS.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/freertos/task.h
-- [ ] [FILE] firmware/esp32-csi-node/test/stubs/nvs.h
+- [x] [FILE] firmware/esp32-csi-node/test/stubs/nvs.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/nvs_flash.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/sdkconfig.h
 - [x] [FILE] firmware/esp32-hello-world/main/main.c
@@ -400,7 +400,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/.claude-flow/metrics/codebase-map.json
 - [x] [FILE] rust-port/wifi-densepose-rs/.claude-flow/metrics/consolidation.json
 - [x] [FILE] rust-port/wifi-densepose-rs/Cargo.lock
-- [ ] [FILE] rust-port/wifi-densepose-rs/Cargo.toml
+- [x] [FILE] rust-port/wifi-densepose-rs/Cargo.toml
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/Cargo.toml
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/Cargo.toml
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/analyze.rs
