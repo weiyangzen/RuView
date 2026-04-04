@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 04:02:55 +0800
+Generated at: 2026-04-05 04:03:15 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -36,7 +36,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [DIR] firmware/esp32-csi-node
 - [ ] [DIR] firmware/esp32-csi-node/.claude-flow
 - [ ] [DIR] firmware/esp32-csi-node/main
-- [ ] [DIR] firmware/esp32-csi-node/test
+- [x] [DIR] firmware/esp32-csi-node/test
 - [ ] [DIR] firmware/esp32-csi-node/test/stubs
 - [x] [DIR] firmware/esp32-csi-node/test/stubs/freertos
 - [ ] [DIR] firmware/esp32-hello-world
