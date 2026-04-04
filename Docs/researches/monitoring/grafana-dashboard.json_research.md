@@ -1,94 +1,300 @@
-# grafana-dashboard.json 研究文档
+# grafana-dashboard.json 深度研究文档
 
-## 文件信息
-- **路径**: `monitoring/grafana-dashboard.json`
-- **大小**: 13,572 bytes
-- **格式**: JSON (Grafana Dashboard Schema v30)
+## 1. 场景与职责
+
+### 1.1 文件定位
+`grafana-dashboard.json` 是 WiFi-DensePose 监控系统的 Grafana 仪表板配置，提供可视化的系统状态监控界面。
+
+### 1.2 核心职责
+- **可视化监控**：将 Prometheus 指标转换为图形化展示
+- **实时洞察**：30秒自动刷新，提供近实时系统状态
+- **多维分析**：支持命名空间、Pod、实例多维度筛选
+- **告警联动**：展示活跃告警状态
+
+### 1.3 仪表板架构
+```
+Dashboard
+├── System Overview (行)
+│   ├── Application Status (状态面板)
+│   ├── Request Rate (统计面板)
+│   ├── Error Rate (统计面板)
+│   └── Response Time (统计面板)
+├── Application Metrics (行)
+│   ├── HTTP Request Rate (时序图)
+│   └── Response Time Distribution (时序图)
+├── Infrastructure Metrics (行)
+│   ├── CPU Usage (时序图)
+│   ├── Memory Usage (时序图)
+│   └── Network I/O (时序图)
+├── Database Metrics (行)
+│   ├── Database Connections (时序图)
+│   ├── Database Query Performance (时序图)
+│   └── Redis Metrics (时序图)
+├── Kubernetes Metrics (行)
+│   ├── Pod Status (时序图)
+│   └── Node Resource Usage (时序图)
+└── Alerts and Logs (行)
+    └── Active Alerts (表格)
+```
 
 ---
 
-## 一、场景与职责
+## 2. 功能点目的
 
-### 1.1 核心职责
-`grafana-dashboard.json` 是 WiFi-DensePose 应用的 Grafana 监控仪表板配置，提供：
+### 2.1 系统概览面板 (System Overview)
 
-1. **可视化监控**: 将 Prometheus 采集的指标以图表、统计数字、表格形式展示
-2. **多维度过滤**: 支持按命名空间（namespace）、Pod、实例（instance）动态筛选
-3. **实时刷新**: 30 秒自动刷新，展示最新系统状态
-4. **告警集成**: 展示当前活跃的告警状态
+#### Application Status (ID: 2)
+```json
+{
+  "type": "stat",
+  "targets": [{
+    "expr": "up{job=\"wifi-densepose-app\"}"
+  }],
+  "fieldConfig": {
+    "thresholds": {
+      "steps": [
+        {"color": "red", "value": 0},
+        {"color": "green", "value": 1}
+      ]
+    },
+    "mappings": [
+      {"options": {"0": {"text": "Down"}}, "type": "value"},
+      {"options": {"1": {"text": "Up"}}, "type": "value"}
+    ]
+  }
+}
+```
+- **目的**：直观显示应用实例存活状态
+- **视觉设计**：红/绿背景色，文本映射 Up/Down
+- **阈值逻辑**：0=红色(Down)，1=绿色(Up)
 
-### 1.2 应用场景
-- **运维值班**: 实时监控生产环境健康状态
-- **故障排查**: 快速定位性能瓶颈（CPU、内存、响应时间）
-- **容量规划**: 观察资源使用趋势，预测扩容需求
-- **业务监控**: 监控数据处理速率、模型推理延迟等业务指标
+#### Request Rate (ID: 3)
+```json
+{
+  "expr": "sum(rate(http_requests_total{job=\"wifi-densepose-app\"}[5m]))",
+  "fieldConfig": {
+    "unit": "reqps",
+    "thresholds": {
+      "steps": [
+        {"color": "green", "value": 0},
+        {"color": "yellow", "value": 100},
+        {"color": "red", "value": 1000}
+      ]
+    }
+  }
+}
+```
+- **目的**：显示每秒请求数（RPS）
+- **单位**：reqps（requests per second）
+- **阈值**：<100绿色，100-1000黄色，>1000红色
 
-### 1.3 目标用户
-| 用户角色 | 使用场景 |
-|----------|----------|
-| SRE/运维工程师 | 系统健康监控、故障响应 |
-| 开发工程师 | 应用性能分析、问题定位 |
-| 产品经理 | 业务指标监控（数据处理量） |
-| ML 工程师 | 模型推理延迟监控 |
+#### Error Rate (ID: 4)
+```json
+{
+  "expr": "sum(rate(http_requests_total{job=\"wifi-densepose-app\",status=~\"5..\"}[5m])) / sum(rate(http_requests_total{job=\"wifi-densepose-app\"}[5m])) * 100"
+}
+```
+- **目的**：计算 HTTP 5xx 错误率百分比
+- **阈值**：<1%绿色，1-5%黄色，>5%红色
+
+#### Response Time (ID: 5)
+```json
+{
+  "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job=\"wifi-densepose-app\"}[5m])) by (le))"
+}
+```
+- **目的**：显示 P95 响应时间
+- **单位**：秒（s）
+- **阈值**：<0.5s绿色，0.5-1s黄色，>1s红色
+
+### 2.2 应用指标面板 (Application Metrics)
+
+#### HTTP Request Rate (ID: 7)
+```json
+{
+  "type": "graph",
+  "expr": "sum(rate(http_requests_total{job=\"wifi-densepose-app\"}[5m])) by (method, status)",
+  "legendFormat": "{{method}} {{status}}"
+}
+```
+- **目的**：按 HTTP 方法和状态码分解请求量
+- **可视化**：多线时序图
+- **维度**：method (GET/POST), status (200/404/500等)
+
+#### Response Time Distribution (ID: 8)
+```json
+{
+  "targets": [
+    {
+      "expr": "histogram_quantile(0.50, ...)",
+      "legendFormat": "50th percentile"
+    },
+    {
+      "expr": "histogram_quantile(0.95, ...)",
+      "legendFormat": "95th percentile"
+    },
+    {
+      "expr": "histogram_quantile(0.99, ...)",
+      "legendFormat": "99th percentile"
+    }
+  ]
+}
+```
+- **目的**：展示响应时间分布（P50/P95/P99）
+- **用途**：识别长尾延迟问题
+
+### 2.3 基础设施指标 (Infrastructure Metrics)
+
+#### CPU Usage (ID: 10)
+```json
+{
+  "expr": "sum(rate(container_cpu_usage_seconds_total{namespace=~\"$namespace\",pod=~\"$pod\"}[5m])) by (pod) * 100",
+  "yAxes": [{"label": "CPU %", "min": 0, "max": 100}]
+}
+```
+- **目的**：容器 CPU 使用率
+- **变量依赖**：`$namespace`, `$pod` 模板变量
+
+#### Memory Usage (ID: 11)
+```json
+{
+  "expr": "sum(container_memory_working_set_bytes{namespace=~\"$namespace\",pod=~\"$pod\"}) by (pod) / 1024 / 1024",
+  "yAxes": [{"label": "Memory (MB)", "min": 0}]
+}
+```
+- **目的**：容器内存使用（MB）
+- **指标说明**：working_set_bytes 包含缓存，比 rss 更全面
+
+#### Network I/O (ID: 12)
+```json
+{
+  "targets": [
+    {
+      "expr": "sum(rate(container_network_receive_bytes_total...))",
+      "legendFormat": "{{pod}} RX"
+    },
+    {
+      "expr": "sum(rate(container_network_transmit_bytes_total...))",
+      "legendFormat": "{{pod}} TX"
+    }
+  ]
+}
+```
+- **目的**：网络收发流量
+- **单位**：Bytes/sec
+
+### 2.4 数据库指标 (Database Metrics)
+
+#### Database Connections (ID: 14)
+```json
+{
+  "targets": [
+    {
+      "expr": "pg_stat_database_numbackends{datname=\"wifi_densepose\"}",
+      "legendFormat": "Active Connections"
+    },
+    {
+      "expr": "pg_settings_max_connections",
+      "legendFormat": "Max Connections"
+    }
+  ]
+}
+```
+- **目的**：监控数据库连接池使用
+- **对比**：活跃连接 vs 最大连接限制
+
+#### Database Query Performance (ID: 15)
+```json
+{
+  "targets": [
+    {"expr": "rate(pg_stat_database_tup_fetched{datname=\"wifi_densepose\"}[5m])"},
+    {"expr": "rate(pg_stat_database_tup_inserted{datname=\"wifi_densepose\"}[5m])"},
+    {"expr": "rate(pg_stat_database_tup_updated{datname=\"wifi_densepose\"}[5m])"}
+  ]
+}
+```
+- **目的**：数据库操作吞吐量
+- **指标**：Tuple Fetch/Insert/Update 速率
+
+#### Redis Metrics (ID: 16)
+```json
+{
+  "targets": [
+    {
+      "expr": "redis_connected_clients",
+      "legendFormat": "Connected Clients"
+    },
+    {
+      "expr": "rate(redis_total_commands_processed_total[5m])",
+      "legendFormat": "Commands/sec"
+    }
+  ]
+}
+```
+- **目的**：Redis 连接和命令处理速率
+
+### 2.5 Kubernetes 指标 (Kubernetes Metrics)
+
+#### Pod Status (ID: 18)
+```json
+{
+  "expr": "sum(kube_pod_status_phase{namespace=~\"$namespace\"}) by (phase)",
+  "legendFormat": "{{phase}}"
+}
+```
+- **目的**：按阶段统计 Pod 数量
+- **阶段**：Running/Pending/Succeeded/Failed/Unknown
+
+#### Node Resource Usage (ID: 19)
+```json
+{
+  "targets": [
+    {
+      "expr": "(1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m]))) * 100",
+      "legendFormat": "CPU Usage %"
+    },
+    {
+      "expr": "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100",
+      "legendFormat": "Memory Usage %"
+    }
+  ]
+}
+```
+- **目的**：节点级资源使用率
+
+### 2.6 告警面板 (Alerts and Logs)
+
+#### Active Alerts (ID: 21)
+```json
+{
+  "type": "table",
+  "targets": [{
+    "expr": "ALERTS{alertstate=\"firing\"}",
+    "format": "table",
+    "instant": true
+  }],
+  "transformations": [{
+    "id": "organize",
+    "options": {
+      "excludeByName": {"__name__": true, "Time": true},
+      "renameByName": {
+        "alertname": "Alert",
+        "severity": "Severity",
+        "summary": "Summary"
+      }
+    }
+  }]
+}
+```
+- **目的**：展示当前触发的告警
+- **特殊指标**：`ALERTS` 是 Prometheus 内置指标
+- **变换**：字段重命名和隐藏
 
 ---
 
-## 二、功能点目的
+## 3. 具体技术实现
 
-### 2.1 仪表板结构
-
-```
-WiFi-DensePose Monitoring Dashboard
-├── System Overview (Row)
-│   ├── Application Status (Stat) - 应用可用性
-│   ├── Request Rate (Stat) - 请求速率
-│   ├── Error Rate (Stat) - 错误率
-│   └── Response Time (Stat) - 响应时间
-├── Application Metrics (Row)
-│   ├── HTTP Request Rate (Graph) - HTTP 请求趋势
-│   └── Response Time Distribution (Graph) - 响应时间分布
-├── Infrastructure Metrics (Row)
-│   ├── CPU Usage (Graph) - CPU 使用率
-│   ├── Memory Usage (Graph) - 内存使用率
-│   └── Network I/O (Graph) - 网络流量
-├── Database Metrics (Row)
-│   ├── Database Connections (Graph) - 数据库连接
-│   ├── Database Query Performance (Graph) - 查询性能
-│   └── Redis Metrics (Graph) - Redis 指标
-├── Kubernetes Metrics (Row)
-│   ├── Pod Status (Graph) - Pod 状态分布
-│   └── Node Resource Usage (Graph) - 节点资源
-└── Alerts and Logs (Row)
-    └── Active Alerts (Table) - 活跃告警列表
-```
-
-### 2.2 Panel 类型说明
-
-| Panel ID | 标题 | 类型 | 用途 |
-|----------|------|------|------|
-| 1 | System Overview | Row | 分组标题 |
-| 2 | Application Status | Stat | 显示应用 up/down 状态 |
-| 3 | Request Rate | Stat | 显示当前请求速率 |
-| 4 | Error Rate | Stat | 显示错误百分比 |
-| 5 | Response Time | Stat | 显示 P95 响应时间 |
-| 6 | Application Metrics | Row | 分组标题 |
-| 7 | HTTP Request Rate | Graph | 按方法和状态码展示请求趋势 |
-| 8 | Response Time Distribution | Graph | P50/P95/P99 响应时间趋势 |
-| 9 | Infrastructure Metrics | Row | 分组标题 |
-| 10 | CPU Usage | Graph | 各 Pod CPU 使用率 |
-| 11 | Memory Usage | Graph | 各 Pod 内存使用（MB） |
-| 12 | Network I/O | Graph | 网络收发流量 |
-| 13 | Database Metrics | Row | 分组标题 |
-| 14 | Database Connections | Graph | 活跃连接数 vs 最大连接数 |
-| 15 | Database Query Performance | Graph | 数据库操作速率 |
-| 16 | Redis Metrics | Graph | 客户端连接数和命令速率 |
-| 17 | Kubernetes Metrics | Row | 分组标题 |
-| 18 | Pod Status | Graph | 各阶段 Pod 数量 |
-| 19 | Node Resource Usage | Graph | 节点 CPU/内存使用率 |
-| 20 | Alerts and Logs | Row | 分组标题 |
-| 21 | Active Alerts | Table | 当前活跃告警列表 |
-
-### 2.3 变量模板（Templating）
+### 3.1 模板变量 (Templating)
 
 ```json
 {
@@ -98,179 +304,108 @@ WiFi-DensePose Monitoring Dashboard
         "name": "namespace",
         "type": "query",
         "query": "label_values(kube_namespace_info, namespace)",
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*",
         "multi": true,
-        "includeAll": true
+        "datasource": "Prometheus"
       },
       {
         "name": "pod",
         "type": "query",
         "query": "label_values(kube_pod_info{namespace=~\"$namespace\"}, pod)",
-        "multi": true,
-        "includeAll": true
-      },
-      {
-        "name": "instance",
-        "type": "query",
-        "query": "label_values(up, instance)",
-        "multi": true,
-        "includeAll": true
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true
       }
     ]
   }
 }
 ```
 
-**变量用途**:
-- `$namespace`: 选择要监控的 K8s 命名空间
-- `$pod`: 选择特定的 Pod（基于选中的 namespace）
-- `$instance`: 选择特定的实例地址
+#### 变量说明
+| 变量 | 类型 | 查询 | 用途 |
+|------|------|------|------|
+| namespace | query | kube_namespace_info | 筛选 K8s 命名空间 |
+| pod | query | kube_pod_info | 筛选 Pod 名称 |
+| instance | query | up | 筛选实例地址 |
 
----
+#### 级联筛选
+- `pod` 变量依赖 `namespace`：`namespace=~"$namespace"`
+- 实现动态下拉选项联动
 
-## 三、具体技术实现
+### 3.2 面板配置详解
 
-### 3.1 核心 PromQL 查询
-
-#### 3.1.1 应用状态统计 (Panel 2)
-```json
-{
-  "expr": "up{job=\"wifi-densepose-app\"}",
-  "legendFormat": "{{instance}}"
-}
-```
-- **可视化**: Stat 面板，阈值 0=red, 1=green
-- **映射**: 0 → "Down", 1 → "Up"
-
-#### 3.1.2 错误率计算 (Panel 4)
-```json
-{
-  "expr": "sum(rate(http_requests_total{job=\"wifi-densepose-app\",status=~\"5..\"}[5m])) / sum(rate(http_requests_total{job=\"wifi-densepose-app\"}[5m])) * 100",
-  "legendFormat": "Error Rate %"
-}
-```
-- **单位**: percent
-- **阈值**: 0=green, 1=yellow, 5=red
-
-#### 3.1.3 响应时间百分位 (Panel 5)
-```json
-{
-  "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job=\"wifi-densepose-app\"}[5m])) by (le))",
-  "legendFormat": "95th percentile"
-}
-```
-- **单位**: seconds
-- **阈值**: 0=green, 0.5=yellow, 1=red
-
-#### 3.1.4 Pod CPU 使用率 (Panel 10)
-```json
-{
-  "expr": "sum(rate(container_cpu_usage_seconds_total{namespace=~\"$namespace\",pod=~\"$pod\"}[5m])) by (pod) * 100",
-  "legendFormat": "{{pod}}"
-}
-```
-- **单位**: percent
-- **Y 轴范围**: 0-100%
-
-#### 3.1.5 数据库连接 (Panel 14)
-```json
-[
-  {
-    "expr": "pg_stat_database_numbackends{datname=\"wifi_densepose\"}",
-    "legendFormat": "Active Connections"
-  },
-  {
-    "expr": "pg_settings_max_connections",
-    "legendFormat": "Max Connections"
-  }
-]
-```
-- **用途**: 监控连接池使用情况，预防连接耗尽
-
-#### 3.1.6 Pod 状态分布 (Panel 18)
-```json
-{
-  "expr": "sum(kube_pod_status_phase{namespace=~\"$namespace\"}) by (phase)",
-  "legendFormat": "{{phase}}"
-}
-```
-- **Phase 值**: Pending, Running, Succeeded, Failed, Unknown
-
-#### 3.1.7 活跃告警列表 (Panel 21)
-```json
-{
-  "expr": "ALERTS{alertstate=\"firing\"}",
-  "format": "table",
-  "instant": true
-}
-```
-- **转换**: 排除 `__name__`, `Time`, `job` 列
-- **重命名**: alertname → Alert, severity → Severity
-
-### 3.2 布局配置
-
+#### Grid 布局系统
 ```json
 {
   "gridPos": {"h": 8, "w": 6, "x": 0, "y": 1}
 }
 ```
+- **h**: 高度（单位：行）
+- **w**: 宽度（单位：列，总24列）
+- **x**: 水平位置
+- **y**: 垂直位置
 
-**布局参数**:
-- `h`: 高度（单位：行，每行约 30px）
-- `w`: 宽度（单位：列，总宽 24 列）
-- `x`: X 坐标（从左到右）
-- `y`: Y 坐标（从上到下）
-
-**布局策略**:
-- 顶部统计行：4 个面板，每个 6 列宽（6×4=24）
-- 图表行：2 个面板，每个 12 列宽；或 3 个面板，每个 8 列宽
-- 告警表格：全宽 24 列
-
-### 3.3 时间配置
-
+#### 阈值配置
 ```json
 {
-  "time": {
-    "from": "now-1h",
-    "to": "now"
-  },
-  "refresh": "30s",
-  "timezone": "browser"
+  "fieldConfig": {
+    "defaults": {
+      "color": {"mode": "thresholds"},
+      "thresholds": {
+        "mode": "absolute",
+        "steps": [
+          {"color": "green", "value": null},
+          {"color": "yellow", "value": 100},
+          {"color": "red", "value": 1000}
+        ]
+      }
+    }
+  }
 }
 ```
 
-**配置说明**:
-- **默认时间范围**: 最近 1 小时
-- **自动刷新**: 30 秒
-- **时区**: 使用浏览器本地时区
+### 3.3 注释 (Annotations)
+
+```json
+{
+  "annotations": {
+    "list": [{
+      "name": "Deployments",
+      "datasource": "Prometheus",
+      "expr": "increase(kube_deployment_status_observed_generation{namespace=~\"$namespace\"}[1m])",
+      "iconColor": "green",
+      "titleFormat": "Deployment: {{deployment}}"
+    }]
+  }
+}
+```
+- **用途**：在图表上标记部署事件
+- **触发条件**：Deployment 版本变更
 
 ---
 
-## 四、关键代码路径与文件引用
+## 4. 关键代码路径与文件引用
 
-### 4.1 指标来源映射
+### 4.1 指标来源
 
-| 面板 | PromQL 指标 | 来源代码/Exporter |
-|------|-------------|-------------------|
-| Application Status | `up` | Prometheus blackbox probe |
-| Request Rate | `http_requests_total` | `v1/src/api/main.py` (middleware) |
-| Error Rate | `http_requests_total{status=~"5.."}` | `v1/src/api/main.py` (middleware) |
-| Response Time | `http_request_duration_seconds_bucket` | `v1/src/api/main.py` (middleware) |
-| CPU Usage | `container_cpu_usage_seconds_total` | cAdvisor (kubelet) |
-| Memory Usage | `container_memory_working_set_bytes` | cAdvisor (kubelet) |
-| Network I/O | `container_network_*_bytes_total` | cAdvisor (kubelet) |
-| DB Connections | `pg_stat_database_numbackends` | postgres-exporter |
-| Redis Metrics | `redis_connected_clients` | redis-exporter |
-| Pod Status | `kube_pod_status_phase` | kube-state-metrics |
-| Node Resources | `node_cpu_seconds_total` | node-exporter |
-| Active Alerts | `ALERTS` | Prometheus (alerting rules) |
+| 面板 | 指标 | 来源 | 相关代码 |
+|------|------|------|----------|
+| Application Status | up | Prometheus | `v1/src/api/main.py` 健康端点 |
+| Request Rate | http_requests_total | 应用/中间件 | `v1/src/api/main.py` 请求日志中间件 |
+| CPU Usage | container_cpu_* | cAdvisor | K8s 自动收集 |
+| DB Connections | pg_stat_* | postgres_exporter | 数据库自动暴露 |
+| Pod Status | kube_pod_* | kube-state-metrics | K8s API |
 
-### 4.2 应用指标埋点代码
+### 4.2 应用代码关联
 
-**文件**: `v1/src/api/main.py` (lines 223-244)
+#### 请求中间件
 ```python
+# v1/src/api/main.py
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
-    """Log all requests with timing."""
     start_time = asyncio.get_event_loop().time()
     response = await call_next(request)
     process_time = asyncio.get_event_loop().time() - start_time
@@ -280,333 +415,231 @@ async def log_requests(request: Request, call_next):
         f"Status: {response.status_code} - "
         f"Time: {process_time:.3f}s"
     )
-    
-    response.headers["X-Process-Time"] = str(process_time)
-    return response
+    # 此处应添加 Prometheus 指标记录
 ```
 
-**注意**: 当前应用使用标准日志记录请求，但未直接暴露 Prometheus 格式的 `http_requests_total` 和 `http_request_duration_seconds_bucket` 指标。需要通过以下方式之一实现：
+#### 健康检查
+```python
+# v1/src/api/routers/health.py
+@router.get("/live")
+async def liveness_check():
+    return {"status": "alive"}  # 对应 up 指标探测
+```
 
-1. **使用 prometheus-fastapi-instrumentator**
-   ```python
-   from prometheus_fastapi_instrumentator import Instrumentator
-   
-   Instrumentator().instrument(app).expose(app)
-   ```
+### 4.3 Prometheus 配置关联
 
-2. **自定义中间件埋点**
-   ```python
-   from prometheus_client import Counter, Histogram
-   
-   http_requests_total = Counter('http_requests_total', 'Total HTTP requests', ['method', 'status'])
-   http_request_duration_seconds = Histogram('http_request_duration_seconds', 'HTTP request duration')
-   ```
-
-### 4.3 监控配置关联
-
-**文件**: `monitoring/prometheus-config.yml`
 ```yaml
-# WiFi-DensePose Application
-- job_name: 'wifi-densepose-app'
-  kubernetes_sd_configs:
-    - role: pod
-      namespaces:
-        names:
-          - wifi-densepose
-          - wifi-densepose-staging
-  relabel_configs:
-    - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
-      action: keep
-      regex: true
-  scrape_interval: 10s
-  metrics_path: /metrics
+# monitoring/prometheus-config.yml
+scrape_configs:
+  - job_name: 'wifi-densepose-app'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names:
+            - wifi-densepose
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        action: keep
+        regex: true
 ```
-
-### 4.4 告警规则关联
-
-**文件**: `monitoring/alerting-rules.yml`
-```yaml
-- alert: HighErrorRate
-  expr: |
-    (
-      sum(rate(http_requests_total{job="wifi-densepose-app",status=~"5.."}[5m])) /
-      sum(rate(http_requests_total{job="wifi-densepose-app"}[5m]))
-    ) * 100 > 5
-```
-
-**说明**: 告警规则与仪表板使用相同的 PromQL 表达式，确保监控和告警的一致性。
 
 ---
 
-## 五、依赖与外部交互
+## 5. 依赖与外部交互
 
-### 5.1 上游依赖
+### 5.1 外部依赖
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                      Data Sources                               │
-├─────────────────────────────────────────────────────────────────┤
-│  Prometheus              │  http://prometheus:9090              │
-│  (primary datasource)    │  存储所有指标数据                     │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│              Grafana Dashboard (this file)                      │
-│                    Visualization Layer                          │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### 5.2 外部交互
-
-| 组件 | 交互方式 | 用途 |
+| 组件 | 版本要求 | 用途 |
 |------|----------|------|
-| Prometheus | HTTP API (`/api/v1/query`, `/api/v1/query_range`) | 查询指标数据 |
-| Alertmanager | N/A (通过 Prometheus 集成) | 告警状态展示 |
-| Browser | WebSocket (实时更新) | 自动刷新仪表板 |
+| Grafana | >=8.0 | 仪表板渲染 |
+| Prometheus | >=2.30 | 数据源 |
+| Prometheus Data Source | - | Grafana 数据源插件 |
 
-### 5.3 导入配置
+### 5.2 数据源配置
 
-**方式 1: 通过 Grafana UI 导入**
-1. 登录 Grafana → Create → Import
-2. 上传 `grafana-dashboard.json` 文件
-3. 选择 Prometheus 数据源
-
-**方式 2: 通过 Grafana API**
-```bash
-curl -X POST \
-  http://admin:admin@localhost:3000/api/dashboards/db \
-  -H 'Content-Type: application/json' \
-  -d @monitoring/grafana-dashboard.json
+```json
+{
+  "datasource": "Prometheus"
+}
 ```
+- 假设 Grafana 中已配置名为 "Prometheus" 的数据源
+- 实际部署时需要确保数据源名称匹配
 
-**方式 3: 通过 Kubernetes ConfigMap**
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: grafana-dashboards
-  labels:
-    grafana_dashboard: "1"
-data:
-  wifi-densepose.json: |
-    { ... dashboard JSON ... }
-```
+### 5.3 指标依赖矩阵
+
+| 面板组 | 依赖 Exporter | 必需性 |
+|--------|---------------|--------|
+| System Overview | 应用内置 | 必需 |
+| Infrastructure | cAdvisor | 必需 |
+| Database | postgres_exporter | 可选 |
+| Redis | redis_exporter | 可选 |
+| Kubernetes | kube-state-metrics | 必需 |
 
 ---
 
-## 六、风险、边界与改进建议
+## 6. 风险、边界与改进建议
 
 ### 6.1 当前风险
 
-#### 6.1.1 指标缺失风险
-| 面板 | 依赖指标 | 状态 |
-|------|----------|------|
-| Request Rate | `http_requests_total` | **未实现** - 应用未暴露该指标 |
-| Error Rate | `http_requests_total{status=~"5.."}` | **未实现** |
-| Response Time | `http_request_duration_seconds_bucket` | **未实现** |
-| DB Query Performance | `pg_stat_database_tup_*` | 依赖 postgres-exporter |
-| Redis Metrics | `redis_*` | 依赖 redis-exporter |
+#### 6.1.1 指标缺失
+- **http_requests_total** 和 **http_request_duration_seconds_bucket** 在代码中未找到 Prometheus 客户端实现
+- **影响**：Request Rate、Error Rate、Response Time 面板显示为空
 
-**影响**: 核心应用监控面板无法显示数据，只能看到基础设施指标。
+#### 6.1.2 硬编码数据源
+```json
+"datasource": "Prometheus"
+```
+- 如果 Grafana 中数据源名称不同，所有面板无法工作
 
-#### 6.1.2 数据源配置风险
+#### 6.1.3 缺少单位转换
+- Network I/O 使用 bytes/sec，大流量时数值过大难以阅读
+- **建议**：使用 KB/s 或 MB/s
+
+#### 6.1.4 无告警阈值可视化
+- 面板阈值与 alerting-rules.yml 中的阈值不一致
+- **风险**：监控显示绿色但实际已触发告警
+
+### 6.2 边界条件
+
+#### 6.2.1 变量无值时
+- 如果命名空间没有 Pod，`pod` 变量为空列表
+- **表现**：部分面板显示 "No data"
+
+#### 6.2.2 多实例聚合
+- 当前查询使用 `sum()` 聚合，可能掩盖单实例问题
+- **建议**：添加实例级别面板
+
+#### 6.2.3 时间范围
+- 默认时间范围 `now-1h`，可能错过长期趋势
+- **建议**：添加7天/30天视图链接
+
+### 6.3 改进建议
+
+#### 6.3.1 短期改进
+
+1. **添加 Prometheus 指标暴露**
+```python
+# v1/src/api/main.py
+from prometheus_client import Counter, Histogram, generate_latest
+
+http_requests_total = Counter(
+    'http_requests_total',
+    'Total HTTP requests',
+    ['method', 'status']
+)
+
+http_request_duration_seconds = Histogram(
+    'http_request_duration_seconds',
+    'HTTP request duration',
+    ['method', 'path']
+)
+
+@app.middleware("http")
+async def prometheus_metrics(request: Request, call_next):
+    start = time.time()
+    response = await call_next(request)
+    duration = time.time() - start
+    
+    http_requests_total.labels(
+        method=request.method,
+        status=response.status_code
+    ).inc()
+    
+    http_request_duration_seconds.labels(
+        method=request.method,
+        path=request.url.path
+    ).observe(duration)
+    
+    return response
+
+@app.get("/metrics")
+async def metrics():
+    return Response(generate_latest())
+```
+
+2. **使用变量数据源**
 ```json
 {
+  "templating": {
+    "list": [{
+      "name": "datasource",
+      "type": "datasource",
+      "query": "prometheus"
+    }]
+  }
+}
+```
+
+3. **优化网络单位**
+```json
+{
+  "fieldConfig": {
+    "defaults": {
+      "unit": "Bps"  // Grafana 自动转换为 KB/s, MB/s
+    }
+  }
+}
+```
+
+#### 6.3.2 中期改进
+
+1. **添加业务指标面板**
+```json
+{
+  "title": "CSI Processing Rate",
+  "targets": [{
+    "expr": "rate(wifi_densepose_csi_processed_total[5m])"
+  }]
+}
+```
+
+2. **添加 SLO 面板**
+```json
+{
+  "title": "Error Rate vs SLO",
   "targets": [
     {
-      "expr": "...",
-      "datasource": "Prometheus"
+      "expr": "sum(rate(http_requests_total{status=~\"5..\"}[5m])) / sum(rate(http_requests_total[5m]))",
+      "legendFormat": "Actual Error Rate"
+    },
+    {
+      "expr": "0.001",  // 99.9% SLO
+      "legendFormat": "SLO Threshold"
     }
   ]
 }
 ```
-- 硬编码数据源名称为 `"Prometheus"`
-- 如果 Grafana 中配置的数据源名称不同，所有查询将失败
 
-#### 6.1.3 性能风险
-| 面板 | 查询 | 潜在问题 |
-|------|------|----------|
-| HTTP Request Rate | `sum(rate(...[5m])) by (method, status)` | 高基数标签（method × status）可能导致查询缓慢 |
-| Active Alerts | `ALERTS{alertstate="firing"}` | 告警数量过多时表格渲染缓慢 |
+3. **添加日志关联**
+```json
+{
+  "links": [{
+    "title": "View Logs",
+    "url": "/explore?orgId=1&left=${__url_time_range}&pane-type=logs&query={app=\"wifi-densepose\"}"
+  }]
+}
+```
 
-### 6.2 边界条件
+#### 6.3.3 长期改进
 
-#### 6.2.1 时间范围边界
-- **最小有效范围**: 大于 Prometheus `scrape_interval` (10s)
-- **推荐范围**: 1h-24h 用于实时监控，7d-30d 用于趋势分析
-- **最大范围**: 受 Prometheus `retention.time` (15d) 限制
+1. **统一阈值管理**
+   - 创建共享阈值配置
+   - 告警规则和仪表板使用相同阈值
 
-#### 6.2.2 变量选择边界
-- **namespace**: 选择 `".*"` (All) 时查询范围过大
-- **pod**: 多选所有 Pod 时，图表线条过多难以阅读
+2. **添加追踪关联**
+   - 集成 Jaeger/Tempo
+   - 从指标跳转到分布式追踪
 
-### 6.3 改进建议
-
-#### 6.3.1 高优先级（立即实施）
-
-1. **实现应用指标暴露**
-   ```python
-   # v1/src/api/main.py
-   from prometheus_client import Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST
-   from fastapi import Response
-   
-   # 定义指标
-   http_requests_total = Counter(
-       'http_requests_total',
-       'Total HTTP requests',
-       ['method', 'status', 'path']
-   )
-   
-   http_request_duration_seconds = Histogram(
-       'http_request_duration_seconds',
-       'HTTP request duration',
-       ['method', 'path'],
-       buckets=[0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
-   )
-   
-   # 中间件记录指标
-   @app.middleware("http")
-   async def metrics_middleware(request: Request, call_next):
-       start_time = time.time()
-       response = await call_next(request)
-       duration = time.time() - start_time
-       
-       http_requests_total.labels(
-           method=request.method,
-           status=response.status_code,
-           path=request.url.path
-       ).inc()
-       
-       http_request_duration_seconds.labels(
-           method=request.method,
-           path=request.url.path
-       ).observe(duration)
-       
-       return response
-   
-   # 暴露 /metrics 端点
-   @app.get("/metrics")
-   async def metrics():
-       return Response(
-           content=generate_latest(),
-           media_type=CONTENT_TYPE_LATEST
-       )
-   ```
-
-2. **使用变量数据源**
-   ```json
-   {
-     "templating": {
-       "list": [
-         {
-           "name": "datasource",
-           "type": "datasource",
-           "query": "prometheus"
-         }
-       ]
-     }
-   }
-   ```
-   然后在所有面板中使用 `"datasource": "${datasource}"`。
-
-3. **添加业务指标面板**
-   ```json
-   {
-     "id": 22,
-     "title": "Data Processing Rate",
-     "type": "graph",
-     "targets": [
-       {
-         "expr": "rate(wifi_densepose_data_processed_total[5m])",
-         "legendFormat": "Data points/sec"
-       }
-     ]
-   }
-   ```
-
-#### 6.3.2 中优先级（近期实施）
-
-1. **添加日志面板**
-   ```json
-   {
-     "id": 23,
-     "title": "Application Logs",
-     "type": "logs",
-     "datasource": "Loki",
-     "targets": [
-       {
-         "expr": "{app=\"wifi-densepose\"} |= \"$search\""
-       }
-     ]
-   }
-   ```
-
-2. **添加链路追踪面板**
-   ```json
-   {
-     "id": 24,
-     "title": "Request Traces",
-     "type": "traces",
-     "datasource": "Tempo",
-     "targets": [
-       {
-         "query": "{service.name=\"wifi-densepose\"}"
-       }
-     ]
-   }
-   ```
-
-3. **优化查询性能**
-   - 对高基数查询添加 recording rules
-   ```yaml
-   # recording-rules.yml
-   - record: job:http_requests_total:rate5m
-     expr: sum(rate(http_requests_total[5m])) by (job, method, status)
-   ```
-
-4. **添加异常检测面板**
-   ```json
-   {
-     "id": 25,
-     "title": "Anomaly Detection",
-     "type": "graph",
-     "targets": [
-       {
-         "expr": "abs(rate(http_requests_total[5m]) - avg_over_time(rate(http_requests_total[5m])[1h:])) > 2 * stddev_over_time(rate(http_requests_total[5m])[1h:])"
-       }
-     ]
-   }
-   ```
-
-#### 6.3.3 低优先级（长期规划）
-
-1. **添加自定义插件**
-   - 开发 WiFi-DensePose 专用的 Grafana 面板插件
-   - 可视化 CSI 数据热力图
-   - 3D 姿态估计结果展示
-
-2. **添加告警管理面板**
-   - 集成 Alertmanager 数据源
-   - 支持告警静默和确认
-
-3. **实现仪表板即代码**
-   ```json
-   // 使用 Grafonnet 库生成
-   local grafana = import 'grafonnet/grafana.libsonnet';
-   local dashboard = grafana.dashboard;
-   
-   dashboard.new('WiFi-DensePose')
-     .addPanel(...)
-   ```
+3. **机器学习预测**
+   - 集成 Grafana ML 插件
+   - 预测资源使用趋势
 
 ### 6.4 验证清单
 
-- [ ] 确认所有 PromQL 查询在 Prometheus 控制台可正常执行
-- [ ] 验证数据源名称与 Grafana 配置匹配
-- [ ] 测试变量筛选器功能（namespace、pod、instance）
-- [ ] 验证自动刷新功能（30s）
-- [ ] 测试不同时间范围下的图表渲染
-- [ ] 验证阈值和颜色映射正确性
-- [ ] 确认移动端访问体验
-- [ ] 测试导出为 PDF/PNG 功能
+- [ ] 应用代码实现 Prometheus 指标暴露
+- [ ] Grafana 数据源名称与配置匹配
+- [ ] 所有面板显示有效数据
+- [ ] 模板变量级联筛选正常
+- [ ] 阈值与告警规则一致
+- [ ] 移动端显示正常
+- [ ] 导出/导入功能测试
