@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:40:02 +0800
+Generated at: 2026-04-05 06:40:07 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -600,12 +600,12 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/benches/detection_bench.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/alerting/dispatcher.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/alerting/generator.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/alerting/mod.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/alerting/generator.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/alerting/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/alerting/triage_service.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/api/dto.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/api/error.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/api/handlers.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/api/handlers.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/api/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/api/state.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/api/websocket.rs
@@ -616,15 +616,15 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/movement.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/pipeline.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/domain/alert.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/domain/coordinates.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/domain/disaster_event.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/domain/coordinates.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/domain/disaster_event.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/domain/events.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/domain/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/domain/scan_zone.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/domain/survivor.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/domain/triage.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/domain/vital_signs.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/integration/csi_receiver.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/integration/csi_receiver.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/integration/hardware_adapter.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/integration/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/integration/neural_adapter.rs

@@ -1,308 +1,274 @@
-# _metadata.json 研究文档
-
-## 文件信息
-- **路径**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/_metadata.json`
-- **大小**: 1,496 bytes
-- **类型**: Vite 依赖优化元数据文件 (JSON)
-- **生成工具**: Vite 依赖预编译器
-
----
+# Vite 依赖优化元数据 (_metadata.json) 研究文档
 
 ## 场景与职责
 
-该文件是 Vite 构建工具在依赖预编译过程中生成的元数据文件，记录依赖优化的配置和状态信息。在 RuView Desktop UI 中承担以下职责：
+本文件是 Vite 依赖优化（Dependency Pre-bundling）生成的元数据文件，位于 `.vite/deps/` 目录下。记录了预构建过程的配置哈希、文件映射关系和 chunk 依赖图，用于缓存管理和增量构建。
 
-1. **依赖缓存标识**: 通过哈希值标识当前依赖缓存的有效性
-2. **优化配置记录**: 记录哪些依赖被优化及优化方式
-3. **增量构建支持**: 支持 Vite 的增量构建和缓存失效检测
-4. **调试信息**: 提供依赖优化的调试和诊断信息
-
-该文件由 Vite 自动生成和维护，通常不应手动修改。
-
----
+**核心职责**：
+- 标识预构建缓存版本（hash）
+- 记录原始模块到预构建文件的映射
+- 追踪 chunk 文件依赖关系
+- 支持 Vite 的增量重建决策
 
 ## 功能点目的
 
-### 1. 缓存标识字段
+### 1. 缓存标识
 
 | 字段 | 值 | 用途 |
 |------|-----|------|
-| `hash` | `"6d7d2bc8"` | 依赖内容的整体哈希，用于缓存键 |
-| `configHash` | `"85bee8b1"` | Vite 配置的哈希，配置变更时失效缓存 |
-| `lockfileHash` | `"c11f8b2c"` | 锁文件(package-lock.json/yarn.lock)哈希 |
-| `browserHash` | `"17d61b64"` | 浏览器环境哈希 |
+| `hash` | `6d7d2bc8` | 本次预构建的唯一标识 |
+| `configHash` | `85bee8b1` | Vite 配置的哈希 |
+| `lockfileHash` | `c11f8b2c` | 包管理器 lockfile 哈希 |
+| `browserHash` | `17d61b64` | 浏览器环境哈希 |
 
-### 2. 优化依赖记录 (`optimized`)
+### 2. 优化模块映射（optimized）
 
-记录被 Vite 预编译的依赖模块：
+记录每个被优化的 npm 包如何映射到预构建文件：
 
-| 模块名 | 源路径 | 输出文件 | 文件哈希 | 需互操作 |
-|--------|--------|----------|----------|----------|
-| `react/jsx-dev-runtime` | `../../node_modules/react/jsx-dev-runtime.js` | `react_jsx-dev-runtime.js` | `e6f80dbe` | `true` |
-| `react` | `../../node_modules/react/index.js` | `react.js` | `44e03674` | `true` |
-| `react-dom/client` | `../../node_modules/react-dom/client.js` | `react-dom_client.js` | `b0a4bf1a` | `true` |
-| `@tauri-apps/api/core` | `../../node_modules/@tauri-apps/api/core.js` | `@tauri-apps_api_core.js` | `c0acaaf2` | `false` |
-| `@tauri-apps/plugin-dialog` | `../../node_modules/@tauri-apps/plugin-dialog/dist-js/index.js` | `@tauri-apps_plugin-dialog.js` | `615805d9` | `false` |
-| `@tauri-apps/api/event` | `../../node_modules/@tauri-apps/api/event.js` | `@tauri-apps_api_event.js` | `5c1fbd95` | `false` |
+```json
+"@tauri-apps/api/core": {
+  "src": "../../node_modules/@tauri-apps/api/core.js",
+  "file": "@tauri-apps_api_core.js",
+  "fileHash": "c0acaaf2",
+  "needsInterop": false
+}
+```
 
-### 3. 代码分块记录 (`chunks`)
+| 字段 | 说明 |
+|------|------|
+| `src` | 原始源文件相对路径 |
+| `file` | 预构建输出文件名 |
+| `fileHash` | 文件内容哈希 |
+| `needsInterop` | 是否需要 CommonJS 互操作包装 |
 
-记录生成的共享代码块：
+### 3. Chunk 映射（chunks）
 
-| 分块 ID | 文件路径 | 用途 |
-|---------|----------|------|
-| `chunk-JCH2SJW3` | `chunk-JCH2SJW3.js` | React 核心运行时 (~77KB) |
-| `chunk-YQTFE5VL` | `chunk-YQTFE5VL.js` | Tauri 核心 API (~6KB) |
-| `chunk-BUSYA2B4` | `chunk-BUSYA2B4.js` | CommonJS 兼容层 (~236B) |
+记录共享 chunk 文件：
 
----
+```json
+"chunks": {
+  "chunk-JCH2SJW3": { "file": "chunk-JCH2SJW3.js" },  // React 核心
+  "chunk-YQTFE5VL": { "file": "chunk-YQTFE5VL.js" },  // Tauri 核心
+  "chunk-BUSYA2B4": { "file": "chunk-BUSYA2B4.js" }   // CommonJS 辅助
+}
+```
 
 ## 具体技术实现
 
-### 数据结构
+### 预构建决策流程
 
-```typescript
-interface ViteDepsMetadata {
-  // 缓存标识
-  hash: string;           // deps 目录内容哈希
-  configHash: string;     // vite.config.ts 哈希
-  lockfileHash: string;   // package-lock.json 哈希
-  browserHash: string;    // 浏览器目标哈希
-  
-  // 优化的依赖
-  optimized: Record<string, OptimizedDepInfo>;
-  
-  // 共享代码块
-  chunks: Record<string, ChunkInfo>;
-}
-
-interface OptimizedDepInfo {
-  src: string;           // 源文件相对路径
-  file: string;          // 输出文件名
-  fileHash: string;      // 文件内容哈希
-  needsInterop: boolean; // 是否需要 CommonJS 互操作
-}
-
-interface ChunkInfo {
-  file: string;          // 代码块文件名
-}
+```
+启动 Vite 开发服务器
+    ↓
+读取 package.json 依赖
+    ↓
+检查 node_modules/.vite/deps/_metadata.json
+    ↓
+对比哈希值（configHash, lockfileHash）
+    ↓
+├─ 哈希匹配 → 使用缓存
+└─ 哈希不匹配 → 重新预构建
 ```
 
-### 关键流程
+### 文件映射解析
 
-#### 依赖优化流程
-```
-1. Vite 启动时扫描 package.json 依赖
-   ↓
-2. 检查 node_modules/.vite/deps/_metadata.json 是否存在
-   ↓
-3. 计算当前配置和依赖的哈希
-   ↓
-4. 与 metadata.json 中的哈希对比
-   ↓
-5. 若哈希匹配，使用缓存；否则重新预编译
-   ↓
-6. 更新 metadata.json
+当代码中导入 `@tauri-apps/api/core` 时：
+
+```javascript
+// 源码中的导入
+import { invoke } from "@tauri-apps/api/core";
+
+// Vite 解析过程
+1. 查找 _metadata.json 中的 optimized 映射
+2. 找到匹配项："@tauri-apps/api/core"
+3. 重定向到：/.vite/deps/@tauri-apps_api_core.js
+4. 浏览器加载预构建文件
 ```
 
-#### 缓存失效检测
-```typescript
-// 伪代码
-function isCacheValid(metadata: ViteDepsMetadata): boolean {
-  return (
-    metadata.hash === computeDepsHash() &&
-    metadata.configHash === computeConfigHash() &&
-    metadata.lockfileHash === computeLockfileHash() &&
-    metadata.browserHash === computeBrowserHash()
-  );
-}
+### 依赖关系图
+
 ```
+@tauri-apps_api_core.js
+└── chunk-YQTFE5VL.js (Tauri 核心实现)
+    └── chunk-BUSYA2B4.js (CommonJS 辅助)
 
-### 互操作标志 (`needsInterop`)
+@tauri-apps_api_event.js
+└── chunk-YQTFE5VL.js
+    └── chunk-BUSYA2B4.js
 
-| 值 | 含义 | 示例 |
-|-----|------|------|
-| `true` | 需要 CommonJS 互操作转换 | React（CJS 构建） |
-| `false` | 原生 ES Module，无需转换 | Tauri API（原生 ESM） |
+@tauri-apps_plugin-dialog.js
+└── chunk-YQTFE5VL.js
+    └── chunk-BUSYA2B4.js
 
-转换内容包括：
-- `default` 导出包装
-- `__esModule` 标记注入
-- 命名导出提取
-
----
+react.js
+└── chunk-JCH2SJW3.js (React 核心)
+    └── chunk-BUSYA2B4.js
+```
 
 ## 关键代码路径与文件引用
 
-### 当前文件
-```json
-{
-  "hash": "6d7d2bc8",
-  "configHash": "85bee8b1",
-  "lockfileHash": "c11f8b2c",
-  "browserHash": "17d61b64",
-  "optimized": {
-    "react/jsx-dev-runtime": {
-      "src": "../../node_modules/react/jsx-dev-runtime.js",
-      "file": "react_jsx-dev-runtime.js",
-      "fileHash": "e6f80dbe",
-      "needsInterop": true
-    },
-    // ... 其他依赖
-  },
-  "chunks": {
-    "chunk-JCH2SJW3": { "file": "chunk-JCH2SJW3.js" },
-    "chunk-YQTFE5VL": { "file": "chunk-YQTFE5VL.js" },
-    "chunk-BUSYA2B4": { "file": "chunk-BUSYA2B4.js" }
-  }
-}
+### 生成方（由谁生成）
+
+```
+Vite 构建工具
+├── 开发服务器启动时自动生成
+├── 位置：node_modules/.vite/deps/（开发模式）
+└── 位置：.vite/deps/（本项目自定义配置）
 ```
 
-### 生成位置
-- **开发模式**: `node_modules/.vite/deps/`
-- **当前位置**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/`
+### 消费方（被谁使用）
 
-### 相关配置
+```
+Vite 开发服务器
+├── 模块解析时读取映射
+├── 决定是否需要重新预构建
+└── 生成 import map 给浏览器
 
-**vite.config.ts**:
-```typescript
-export default defineConfig({
-  // 依赖优化配置（可选）
-  optimizeDeps: {
-    include: ["@tauri-apps/api", "@tauri-apps/plugin-dialog"],
-    exclude: [],
-    force: false,  // 强制重新优化
-  },
-});
+浏览器
+├── 通过 /@id/xxx 路径请求模块
+└── Vite 根据 metadata 返回对应文件
 ```
 
 ### 关联文件
 
-| 文件 | 关系 |
-|------|------|
-| `chunk-JCH2SJW3.js` | React 运行时，被 `react.js` 和 `react-dom_client.js` 依赖 |
-| `chunk-YQTFE5VL.js` | Tauri 核心，被所有 `@tauri-apps/*` 模块依赖 |
-| `chunk-BUSYA2B4.js` | CommonJS 辅助，被需要互操作的模块依赖 |
-
----
+```
+.vite/deps/
+├── _metadata.json          # 本文件：元数据
+├── @tauri-apps_api_core.js # Tauri 核心 API
+├── @tauri-apps_api_event.js # Tauri 事件 API
+├── @tauri-apps_plugin-dialog.js # Tauri 对话框插件
+├── react.js                # React
+├── react-dom_client.js     # React DOM
+├── react_jsx-dev-runtime.js # JSX 运行时
+├── chunk-JCH2SJW3.js       # React 核心 chunk
+├── chunk-YQTFE5VL.js       # Tauri 核心 chunk
+├── chunk-BUSYA2B4.js       # CommonJS 辅助 chunk
+└── package.json            # ES 模块标记
+```
 
 ## 依赖与外部交互
 
-### 生成依赖
-- **Vite**: ^6.0.0（根据 package.json）
-- **esbuild**: Vite 内置，用于依赖预编译
-- **Node.js**: 文件系统操作和哈希计算
+### 构建时依赖
 
-### 输入来源
-- `package.json` - 依赖列表
-- `package-lock.json` - 精确版本锁定
-- `vite.config.ts` - 构建配置
-- `node_modules/` - 实际依赖文件
+| 依赖 | 版本 | 用途 |
+|------|------|------|
+| `vite` | ^6.0.0 | 构建工具，生成预构建缓存 |
+| `@tauri-apps/api` | ^2.0.0 | 被优化的包 |
+| `@tauri-apps/plugin-dialog` | ^2.6.0 | 被优化的包 |
+| `react` | ^18.3.1 | 被优化的包 |
+| `react-dom` | ^18.3.1 | 被优化的包 |
 
-### 消费方
-- **Vite Dev Server** - 提供优化后的依赖
-- **浏览器** - 加载预编译的 ESM 模块
+### 配置影响
 
----
+```typescript
+// vite.config.ts 中影响预构建的配置
+export default defineConfig({
+  optimizeDeps: {
+    include: ['@tauri-apps/api/core'],  // 强制包含
+    exclude: ['some-pkg'],               // 排除
+    force: true,                         // 强制重新构建
+  }
+});
+```
 
 ## 风险、边界与改进建议
 
 ### 风险点
 
-1. **缓存不一致**
-   - 手动修改 node_modules 后缓存可能失效
-   - 解决方案: 删除 `.vite` 目录或设置 `optimizeDeps.force: true`
+1. **缓存失效问题**
+   - 手动修改预构建文件会被 Vite 覆盖
+   - 升级依赖后需要清理缓存
+   - 团队协作时可能因缓存不一致导致问题
 
-2. **版本控制污染**
-   - 该文件不应提交到版本控制
-   - 当前 `.gitignore` 应排除 `.vite/` 目录
+2. **路径硬编码**
+   - `src` 字段使用相对路径 `../../node_modules/...`
+   - 如果项目结构改变，映射会失效
 
-3. **跨平台兼容性**
-   - 路径分隔符在不同平台可能不一致
-   - Vite 已处理，但手动复制时需注意
+3. **哈希冲突**
+   - 虽然概率极低，但哈希碰撞可能导致错误缓存
 
-4. **磁盘空间**
-   - 预编译文件占用额外磁盘空间
-   - 大型项目可能生成大量缓存
+### 边界条件
 
-### 边界情况
-
-1. **依赖新增/删除**
-   - 新增依赖会自动触发重新优化
-   - 删除依赖后旧缓存文件不会被自动清理
-
-2. **配置变更**
-   - `configHash` 变化会触发全量重新优化
-   - 频繁修改 vite.config.ts 会影响开发体验
-
-3. **并发访问**
-   - 多个 Vite 进程同时写入可能导致冲突
-   - Vite 使用文件锁避免此问题
+| 场景 | 行为 |
+|------|------|
+| 删除 `.vite` 目录 | 下次启动重新预构建 |
+| 修改 vite.config.ts | configHash 变化，重新预构建 |
+| 更新 package-lock.json | lockfileHash 变化，重新预构建 |
+| 添加新依赖 | 新依赖被加入下次预构建 |
 
 ### 改进建议
 
-1. **Git 忽略配置**
-   ```gitignore
-   # .gitignore
-   # Vite 依赖缓存
-   .vite/
-   node_modules/.vite/
+1. **缓存清理脚本**
+   ```json
+   // package.json
+   "scripts": {
+     "clean": "rm -rf .vite node_modules/.vite",
+     "clean:dev": "rm -rf .vite && npm run dev"
+   }
    ```
 
-2. **CI/CD 优化**
+2. **版本控制**
+   - `.vite` 目录应加入 `.gitignore`
+   - 当前项目已正确处理（检查 .gitignore）
+
+3. **CI/CD 优化**
    ```yaml
-   # 缓存 Vite 依赖优化结果
+   # 在 CI 中缓存预构建结果
    - name: Cache Vite deps
      uses: actions/cache@v3
      with:
-       path: |
-         node_modules/.vite
-       key: vite-deps-${{ hashFiles('package-lock.json') }}-${{ hashFiles('vite.config.ts') }}
+       path: .vite
+       key: vite-${{ hashFiles('package-lock.json') }}
    ```
 
-3. **调试配置**
-   ```typescript
-   // vite.config.ts
-   export default defineConfig({
-     optimizeDeps: {
-       // 开发时禁用优化以调试原始代码
-       disabled: process.env.DEBUG_DEPS === "true",
-       // 或强制重新优化
-       force: process.env.FRESH_DEPS === "true",
-     },
-   });
-   ```
-
-4. **依赖优化调优**
-   ```typescript
-   export default defineConfig({
-     optimizeDeps: {
-       // 预编译特定依赖（加速冷启动）
-       include: [
-         "react",
-         "react-dom/client",
-         "@tauri-apps/api/core",
-         "@tauri-apps/plugin-dialog",
-       ],
-       // 排除某些依赖（如需要动态加载的）
-       exclude: [
-         // "large-dynamic-imported-lib"
-       ],
-       // 自定义 esbuild 选项
-       esbuildOptions: {
-         target: "esnext",
-       },
-     },
-   });
-   ```
-
-5. **监控和清理**
+4. **调试技巧**
    ```bash
-   # package.json scripts
-   {
-     "scripts": {
-       "clean:vite": "rm -rf node_modules/.vite",
-       "clean:all": "rm -rf node_modules && npm install"
-     }
-   }
+   # 强制重新预构建
+   npx vite --force
+   
+   # 查看详细日志
+   npx vite --debug
    ```
+
+5. **性能监控**
+   - 监控预构建时间
+   - 大型项目考虑拆分预构建配置
+
+### 相关配置
+
+```typescript
+// vite.config.ts 完整配置参考
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+
+export default defineConfig({
+  plugins: [react()],
+  optimizeDeps: {
+    // 预构建配置
+    include: [
+      '@tauri-apps/api/core',
+      '@tauri-apps/api/event',
+      '@tauri-apps/plugin-dialog',
+    ],
+    // 排除某些包（如果它们有原生依赖问题）
+    exclude: [],
+    // 强制 ES 模块转换
+    esbuildOptions: {
+      target: 'esnext',
+    },
+  },
+  build: {
+    // 生产构建也使用类似优化
+    commonjsOptions: {
+      transformMixedEsModules: true,
+    },
+  },
+});
+```
+
+### 相关文件
+
+- `vite.config.ts` - Vite 配置，影响预构建行为
+- `package.json` - 定义依赖版本
+- `package-lock.json` - 影响 lockfileHash
+- 所有 `.vite/deps/*.js` 文件 - 预构建输出
