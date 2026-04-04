@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:30:24 +0800
+Generated at: 2026-04-05 07:30:30 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -845,7 +845,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/frame.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/mod.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/registry.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/result.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/result.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/error.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/lib.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/attention_weighter.rs
@@ -870,7 +870,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_ii.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_iii.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_iv.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_v.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_v.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_vi.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/types.rs
 - [x] [FILE] scripts/apnea-detector.js
@@ -911,16 +911,16 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] scripts/rf-scan-multifreq.js
 - [x] [FILE] scripts/rf-scan.js
 - [x] [FILE] scripts/rf-tomography.js
-- [ ] [FILE] scripts/room-fingerprint.js
+- [x] [FILE] scripts/room-fingerprint.js
 - [ ] [FILE] scripts/seed_csi_bridge.py
 - [ ] [FILE] scripts/sleep-monitor.js
 - [x] [FILE] scripts/snn-csi-processor.js
 - [x] [FILE] scripts/stress-monitor.js
-- [ ] [FILE] scripts/swarm_health.py
+- [x] [FILE] scripts/swarm_health.py
 - [x] [FILE] scripts/swarm_presets/ci_matrix.yaml
 - [x] [FILE] scripts/swarm_presets/heterogeneous.yaml
 - [x] [FILE] scripts/swarm_presets/large_mesh.yaml
-- [ ] [FILE] scripts/swarm_presets/line_relay.yaml
+- [x] [FILE] scripts/swarm_presets/line_relay.yaml
 - [ ] [FILE] scripts/swarm_presets/ring_fault.yaml
 - [ ] [FILE] scripts/swarm_presets/smoke.yaml
 - [ ] [FILE] scripts/swarm_presets/standard.yaml
