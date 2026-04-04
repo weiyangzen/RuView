@@ -1,42 +1,41 @@
 # ui/utils 目录深度研究报告
 
-**研究范围**: `ui/utils/` 目录下的所有代码文件  
-**研究目标**: 深入理解工具模块的实现原理、使用场景、依赖关系及潜在改进点  
-**执行器**: kimi (k2p5)  
-**研究时间**: 2026-04-05
+> 研究范围：`/home/sansha/Github/RuView/ui/utils`
+> 研究对象：backend-detector.js, mock-server.js, pose-renderer.js
+> 执行器：kimi (k2p5)
+> 生成时间：2026-04-05
 
 ---
 
 ## 1. 场景与职责
 
-### 1.1 目录定位
+### 1.1 整体定位
 
-`ui/utils/` 是 WiFi-DensePose UI 项目的核心工具模块目录，位于前端应用架构的底层支撑层。该目录包含三个关键工具模块：
+`ui/utils` 目录是 WiFi DensePose UI 的**核心工具层**，提供三类关键能力：
 
-| 文件 | 职责定位 | 架构层级 |
-|------|----------|----------|
-| `backend-detector.js` | 后端可用性检测与自动降级决策 | 基础设施层 |
-| `mock-server.js` | 开发/测试环境的 API 与 WebSocket 模拟 | 开发支撑层 |
-| `pose-renderer.js` | 人体姿态数据的 Canvas 可视化渲染 | 可视化层 |
+| 模块 | 职责 | 使用场景 |
+|------|------|----------|
+| `backend-detector.js` | 后端可用性检测与自动降级 | 应用启动时检测后端状态，决定使用真实后端还是 Mock 数据 |
+| `mock-server.js` | 前端 Mock 服务器 | 开发/测试阶段无后端时提供模拟 API 和 WebSocket 数据 |
+| `pose-renderer.js` | 姿态渲染引擎 | 将姿态数据（关键点、骨骼、热力图等）渲染到 Canvas |
 
-### 1.2 核心使用场景
+### 1.2 架构位置
 
-#### 场景一：后端服务自动发现与降级
 ```
-用户打开 UI → backendDetector.checkBackendAvailability() 
-→ 检测 /health/live 端点 → 决策使用真实后端或 Mock 服务器
-```
-
-#### 场景二：离线开发与演示
-```
-开发者无后端环境 → mockServer.start() 
-→ 拦截所有 fetch/WebSocket → 返回模拟数据
-```
-
-#### 场景三：姿态数据实时可视化
-```
-WebSocket 接收 pose_data → PoseRenderer.render() 
-→ Canvas 绘制骨架/关键点/热力图
+ui/
+├── app.js (入口，调用 backendDetector)
+├── components/
+│   └── PoseDetectionCanvas.js (调用 PoseRenderer)
+├── services/
+│   ├── api.service.js (调用 backendDetector)
+│   ├── websocket.service.js (调用 backendDetector)
+│   └── pose.service.js (姿态数据处理)
+├── utils/
+│   ├── backend-detector.js  ← 本研究对象
+│   ├── mock-server.js       ← 本研究对象
+│   └── pose-renderer.js     ← 本研究对象
+└── tests/
+    └── integration-test.html (调用 mockServer, backendDetector)
 ```
 
 ---
@@ -45,55 +44,66 @@ WebSocket 接收 pose_data → PoseRenderer.render()
 
 ### 2.1 BackendDetector - 后端检测器
 
-**核心功能**:
-- **健康检查**: 定期检测后端 `/health/live` 端点可用性
-- **缓存策略**: 30秒缓存窗口避免频繁探测
-- **自动降级**: 后端不可用时自动切换到 Mock 模式
-- **配置感知**: 支持显式启用/禁用 Mock 模式
+**核心目的**：实现"零配置"的后端自动发现与降级机制
 
-**关键配置参数**:
+**功能列表**：
+1. **健康检查** (`checkBackendAvailability`): 轮询 `/health/live` 端点，带 3s 超时
+2. **Mock 决策** (`shouldUseMockServer`): 根据配置和检测结果决定是否使用 Mock
+3. **URL 路由** (`getBaseUrl`): 返回实际使用的 base URL（真实后端或当前 origin）
+4. **缓存机制**: 30 秒缓存避免频繁检查
+5. **强制刷新** (`forceCheck`): 清除缓存立即重新检测
+
+**配置控制** (来自 `ui/config/api.config.js`):
 ```javascript
-{
-  checkInterval: 30000,  // 健康检查缓存时间
-  timeout: 3000,         // 单次检查超时时间
-  sensingOnlyMode: false // 仅感知模式标志
+MOCK_SERVER: {
+  ENABLED: false,      // 显式启用 Mock
+  AUTO_DETECT: false,  // 自动检测（当前禁用）
 }
 ```
 
-### 2.2 MockServer - 模拟服务器
+### 2.2 MockServer - Mock 服务器
 
-**核心功能**:
-- **请求拦截**: 通过替换 `window.fetch` 拦截 HTTP 请求
-- **WebSocket 模拟**: 通过继承 `EventTarget` 模拟 WebSocket 行为
-- **数据生成**: 随机生成符合 COCO 格式的姿态数据
-- **延迟模拟**: 50-150ms 随机网络延迟
+**核心目的**：在无后端环境下提供完整的 API 和 WebSocket 模拟
 
-**支持的端点**:
-| 方法 | 路径 | 用途 |
-|------|------|------|
-| GET | `/health/*` | 健康检查系列端点 |
-| GET | `/api/v1/info` | API 信息 |
-| GET | `/api/v1/pose/current` | 当前姿态数据 |
-| GET | `/api/v1/pose/zones/summary` | 区域统计 |
-| POST | `/api/v1/stream/start` | 启动流 |
-| WS | `/api/v1/stream/pose` | 姿态数据流 |
+**功能列表**：
+1. **HTTP 拦截**: 拦截 `window.fetch`，返回模拟响应
+2. **WebSocket 拦截**: 替换 `window.WebSocket` 为 Mock 实现
+3. **动态数据生成**: 
+   - 模拟人体姿态数据（COCO 格式 17 个关键点）
+   - 随机生成系统指标（CPU、内存、磁盘）
+   - 模拟区域统计、流状态等
+4. **延迟模拟**: 50-150ms 随机延迟模拟网络
+5. **错误模拟**: 支持模拟服务器错误和慢响应
+
+**端点覆盖** (代码行 12-146):
+- Health: `/health/health`, `/health/ready`, `/health/live`, `/health/version`
+- Info: `/`, `/api/v1/info`, `/api/v1/status`
+- Pose: `/api/v1/pose/current`, `/api/v1/pose/zones/summary`, `/api/v1/pose/stats`
+- Stream: `/api/v1/stream/status`, `/api/v1/stream/start`, `/api/v1/stream/stop`
 
 ### 2.3 PoseRenderer - 姿态渲染器
 
-**核心功能**:
-- **多模式渲染**: skeleton/keypoints/heatmap/dense 四种模式
-- **COCO 格式支持**: 17个关键点的标准人体姿态格式
-- **平滑处理**: 基于 Lerp 算法的关键点抖动抑制
-- **性能监控**: FPS 计算与渲染耗时统计
+**核心目的**：高性能 Canvas 2D 姿态可视化
 
-**渲染模式对比**:
-
-| 模式 | 描述 | 适用场景 |
-|------|------|----------|
-| `skeleton` | 骨架连线 + 关键点 | 标准姿态可视化 |
-| `keypoints` | 仅关键点（大圆点） | 关键点位姿分析 |
-| `heatmap` | 高斯热力图叠加 | 置信度分布观察 |
-| `dense` | 身体区域填充 | 密集姿态分割 |
+**功能列表**：
+1. **多模式渲染**:
+   - `skeleton`: 骨骼连线 + 关键点（默认）
+   - `keypoints`: 仅关键点（大点+标签）
+   - `heatmap`: 高斯热力图
+   - `dense`: 身体区域填充（多边形）
+2. **视觉效果**:
+   - 关键点发光效果（confidence > 0.8）
+   - 骨骼渐变色彩
+   - 置信度阈值过滤
+   - 区域统计显示
+3. **性能优化**:
+   - 关键点平滑（lerp，alpha=0.25）
+   - FPS 限制（30fps）
+   - 渲染时间统计
+4. **调试工具**:
+   - 调试信息 overlay（帧率、处理时间等）
+   - 测试图形渲染
+   - 帧导出（PNG/JPEG）
 
 ---
 
@@ -101,413 +111,179 @@ WebSocket 接收 pose_data → PoseRenderer.render()
 
 ### 3.1 BackendDetector 实现细节
 
-#### 健康检查流程
+**缓存策略**:
 ```javascript
-// 伪代码表示核心逻辑
-async checkBackendAvailability() {
-  // 1. 缓存检查
-  if (缓存有效) return 缓存结果;
-  
-  // 2. 发起探测请求
-  const controller = new AbortController();
-  setTimeout(() => controller.abort(), 3000);
-  
-  try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/health/live`, {
-      signal: controller.signal
-    });
-    // 3. 更新缓存
-    this.isBackendAvailable = response.ok;
-    this.lastCheck = Date.now();
-    return response.ok;
-  } catch (error) {
-    // 4. 超时或网络错误
-    this.isBackendAvailable = false;
-    return false;
-  }
-}
+// 行 8-9
+this.checkInterval = 30000; // 30 秒缓存
+this.lastCheck = 0;         // 上次检查时间戳
 ```
 
-#### 决策逻辑
+**AbortController 超时控制**:
 ```javascript
-async shouldUseMockServer() {
-  // 优先级1: 显式配置
-  if (API_CONFIG.MOCK_SERVER.ENABLED) return true;
-  
-  // 优先级2: 禁用自动检测
-  if (!API_CONFIG.MOCK_SERVER.AUTO_DETECT) return false;
-  
-  // 优先级3: 后端可用性检测
-  return !(await this.checkBackendAvailability());
-}
+// 行 26-27
+const controller = new AbortController();
+const timeoutId = setTimeout(() => controller.abort(), 3000);
+```
+
+**决策逻辑** (行 63-86):
+```
+if (MOCK_SERVER.ENABLED === true) → 使用 Mock
+if (MOCK_SERVER.AUTO_DETECT === false) → 使用真实后端
+否则 → 检测后端可用性 → 决定使用哪个
 ```
 
 ### 3.2 MockServer 实现细节
 
-#### Fetch 拦截机制
+**Fetch 拦截机制** (行 235-269):
 ```javascript
 interceptFetch() {
   this.originalFetch = window.fetch;
-  
-  window.fetch = async (url, options = {}) => {
-    if (!this.isRunning) return this.originalFetch(url, options);
-    
-    const key = `${method.toUpperCase()} ${path}`;
-    if (this.endpoints.has(key)) {
-      // 模拟网络延迟
-      await delay(Math.random() * 100 + 50);
-      
-      const handler = this.endpoints.get(key);
-      const data = handler(options);
-      return new Response(JSON.stringify(data), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      });
-    }
-    
-    // 未匹配端点透传
-    return this.originalFetch(url, options);
+  window.fetch = async (url, options) => {
+    // 1. 解析 method 和 path
+    // 2. 查找匹配的 mock endpoint
+    // 3. 模拟延迟 (50-150ms)
+    // 4. 返回 Response 对象
+    // 5. 无匹配时回退到 originalFetch
   };
 }
 ```
 
-#### WebSocket 模拟实现
-```javascript
-// 关键设计: 继承 EventTarget 模拟标准 WebSocket API
-class MockWebSocket extends EventTarget {
-  constructor(url, protocols) {
-    super();
-    this.url = url;
-    this.readyState = WebSocket.CONNECTING;
-    
-    // 异步模拟连接建立
-    setTimeout(() => {
-      this.readyState = WebSocket.OPEN;
-      this.dispatchEvent(new Event('open'));
-      this.startMockData(); // 启动数据推送
-    }, 100);
-  }
-  
-  startMockData() {
-    if (this.url.includes('/stream/pose')) {
-      // 姿态流: 每秒推送随机姿态数据
-      this.poseInterval = setInterval(() => {
-        const persons = mockServer.generateMockPersons(
-          Math.floor(Math.random() * 3)
-        );
-        this.dispatchEvent(new MessageEvent('message', {
-          data: JSON.stringify({
-            type: 'pose_data',
-            timestamp: new Date().toISOString(),
-            data: { pose: { persons } }
-          })
-        }));
-      }, 1000);
-    }
-  }
-}
-```
+**WebSocket Mock 实现** (行 280-396):
+- 继承 `EventTarget` 实现标准 WebSocket API
+- 模拟连接建立（100ms 延迟）
+- 定时发送姿态数据（pose stream: 1s 间隔）
+- 支持 ping/pong 心跳
 
-#### COCO 关键点生成算法
+**COCO 关键点生成** (行 168-206):
 ```javascript
-generateMockKeypoints() {
-  const centerX = Math.random() * 600 + 100;
-  const centerY = Math.random() * 400 + 100;
-  
-  // COCO 17关键点偏移量（相对于中心点）
-  const offsets = [
-    [0, -80],      // nose (0)
-    [-10, -90],    // left_eye (1)
-    [10, -90],     // right_eye (2)
-    [-20, -85],    // left_ear (3)
-    [20, -85],     // right_ear (4)
-    [-40, -40],    // left_shoulder (5)
-    [40, -40],     // right_shoulder (6)
-    [-60, 10],     // left_elbow (7)
-    [60, 10],      // right_elbow (8)
-    [-65, 60],     // left_wrist (9)
-    [65, 60],      // right_wrist (10)
-    [-20, 60],     // left_hip (11)
-    [20, 60],      // right_hip (12)
-    [-25, 120],    // left_knee (13)
-    [25, 120],     // right_knee (14)
-    [-25, 180],    // left_ankle (15)
-    [25, 180]      // right_ankle (16)
-  ];
-  
-  return offsets.map(([dx, dy]) => ({
-    x: centerX + dx + (Math.random() - 0.5) * 10,  // 添加随机抖动
-    y: centerY + dy + (Math.random() - 0.5) * 10,
-    confidence: Math.random() * 0.3 + 0.7  // 0.7-1.0 置信度
-  }));
-}
+// 17 个关键点，基于中心点 + 偏移量 + 随机抖动
+const offsets = [
+  [0, -80],     // nose
+  [-10, -90],   // left_eye
+  // ... 共 17 个
+];
 ```
 
 ### 3.3 PoseRenderer 实现细节
 
-#### 骨架连接定义（COCO 格式）
+**COCO 骨骼连接定义** (行 52-57):
 ```javascript
-// 0-indexed 关键点索引对
 this.skeletonConnections = [
-  // 头部
-  [15, 13], [13, 11], [16, 14], [14, 12], [11, 12],
-  // 躯干
-  [5, 11], [6, 12], [5, 6],
-  // 手臂
-  [5, 7], [6, 8], [7, 9], [8, 10],
-  // 腿部
-  [11, 13], [12, 14], [13, 15], [14, 16]
+  [15, 13], [13, 11], [16, 14], [14, 12], [11, 12], // 头部/躯干
+  [5, 11], [6, 12], [5, 6],                         // 躯干
+  [5, 7], [6, 8], [7, 9], [8, 10],                 // 手臂
+  [11, 13], [12, 14], [13, 15], [14, 16]           // 腿部
 ];
 ```
 
-#### 关键点平滑算法（Lerp）
+**关键点平滑算法** (行 59-98):
 ```javascript
-_getSmoothedKeypoints(personIdx, keypoints) {
-  if (!this.config.enableSmoothing) return keypoints;
-  
-  let prev = this._smoothedKeypoints.get(personIdx);
-  if (!prev || prev.length !== keypoints.length) {
-    // 初始化或重置
-    this._smoothedKeypoints.set(personIdx, 
-      keypoints.map(kp => ({ x: kp.x, y: kp.y, ... }))
-    );
-    return keypoints;
-  }
-  
-  const alpha = this._lerpAlpha; // 默认 0.25
-  const smoothed = keypoints.map((kp, i) => ({
-    ...kp,
-    x: this._lerp(prev[i].x, kp.x, alpha),  // x' = x_old + (x_new - x_old) * alpha
-    y: this._lerp(prev[i].y, kp.y, alpha),
-  }));
-  
-  // 更新存储
-  this._smoothedKeypoints.set(personIdx, smoothed.map(...));
-  return smoothed;
-}
-
+// 使用 lerp (线性插值) 减少抖动
 _lerp(current, target, alpha) {
   return current + (target - current) * alpha;
 }
+// alpha = 0.25，平衡响应速度和稳定性
 ```
 
-#### 坐标缩放逻辑
+**坐标缩放逻辑** (行 592-612):
 ```javascript
-// 支持像素坐标(>1)和归一化坐标(0-1)两种输入
 scaleX(x) {
   if (x > 1) {
-    // 假设原始图像宽度 800px
+    // 像素坐标（假设原始 800px）→ 缩放到 canvas 宽度
     return (x / 800) * this.canvas.width;
   } else {
+    // 归一化坐标 (0-1) → 直接乘以 canvas 宽度
     return x * this.canvas.width;
   }
 }
-
-scaleY(y) {
-  if (y > 1) {
-    // 假设原始图像高度 600px
-    return (y / 600) * this.canvas.height;
-  } else {
-    return y * this.canvas.height;
-  }
-}
 ```
 
-#### 热力图渲染实现
-```javascript
-renderHeatmapMode(poseData, metadata) {
-  persons.forEach((person, personIdx) => {
-    const hue = (personIdx * 60) % 360; // 每人不同色相
-    
-    person.keypoints.forEach((kp) => {
-      if (kp.confidence <= threshold) return;
-      
-      const cx = this.scaleX(kp.x);
-      const cy = this.scaleY(kp.y);
-      const radius = 30 + kp.confidence * 20;
-      
-      // 径向渐变实现高斯效果
-      const grad = this.ctx.createRadialGradient(
-        cx, cy, 0, cx, cy, radius
-      );
-      grad.addColorStop(0, `hsla(${hue}, 100%, 55%, ${kp.confidence * 0.7})`);
-      grad.addColorStop(0.5, `hsla(${hue}, 100%, 45%, ${kp.confidence * 0.3})`);
-      grad.addColorStop(1, `hsla(${hue}, 100%, 40%, 0)`);
-      
-      this.ctx.fillStyle = grad;
-      this.ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
-    });
-  });
-}
-```
+**热力图渲染** (行 246-285):
+- 使用 `createRadialGradient` 创建径向渐变
+- HSLA 色彩空间，按 person 索引分配不同色相
+- 透明度基于关键点置信度
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 模块依赖图
+### 4.1 调用关系图
 
 ```
-ui/utils/
-├── backend-detector.js
-│   └── 依赖: ../config/api.config.js
-│   └── 被依赖:
-│       ├── app.js (初始化检测)
-│       ├── services/api.service.js (URL 路由)
-│       └── services/websocket.service.js (WS 路由)
+app.js
+├── import { backendDetector } from './utils/backend-detector.js'
+├── await backendDetector.shouldUseMockServer()
+├── if (useMock) await import('./utils/mock-server.js'); mockServer.start()
 │
-├── mock-server.js
-│   └── 依赖: 无外部依赖
-│   └── 被依赖:
-│       ├── app.js (条件启动)
-│       └── tests/integration-test.html (测试用)
+services/api.service.js
+├── import { backendDetector } from '../utils/backend-detector.js'
+├── await backendDetector.getBaseUrl() → 替换请求 URL
 │
-└── pose-renderer.js
-    └── 依赖: 无外部依赖
-    └── 被依赖:
-        └── components/PoseDetectionCanvas.js (核心渲染)
+services/websocket.service.js
+├── import { backendDetector } from '../utils/backend-detector.js'
+├── await backendDetector.shouldUseMockServer() → 决定 WS URL
+│
+components/PoseDetectionCanvas.js
+├── import { PoseRenderer } from '../utils/pose-renderer.js'
+├── this.renderer = new PoseRenderer(canvas, options)
+├── this.renderer.render(poseData, metadata)
+│
+ui/tests/integration-test.html
+├── import { mockServer } from '../utils/mock-server.js'
+├── import { backendDetector } from '../utils/backend-detector.js'
+├── window.toggleMockMode() → mockServer.start()/stop()
 ```
 
-### 4.2 关键调用链
+### 4.2 关键文件引用表
 
-#### 链 A: 应用初始化时的后端检测
-```
-app.js:21 init()
-  → app.js:47 initializeServices()
-    → app.js:58 backendDetector.shouldUseMockServer()
-      → backend-detector.js:63 shouldUseMockServer()
-        → backend-detector.js:77 checkBackendAvailability()
-          → backend-detector.js:29 fetch(`${API_CONFIG.BASE_URL}/health/live`)
-    → app.js:63 import('./utils/mock-server.js') [条件加载]
-      → mock-server.js:215 mockServer.start()
-```
+| 源文件 | 引用目标 | 引用方式 | 用途 |
+|--------|----------|----------|------|
+| `app.js:12` | `backend-detector.js` | ES6 import | 初始化检测 |
+| `app.js:63` | `mock-server.js` | 动态 import | 按需启动 Mock |
+| `services/api.service.js:4` | `backend-detector.js` | ES6 import | API 请求路由 |
+| `services/websocket.service.js:4` | `backend-detector.js` | ES6 import | WS 连接路由 |
+| `components/PoseDetectionCanvas.js:3` | `pose-renderer.js` | ES6 import | 姿态渲染 |
+| `tests/integration-test.html:377` | `mock-server.js` | ES6 import | 测试 Mock 切换 |
+| `tests/integration-test.html:380` | `backend-detector.js` | ES6 import | 后端状态检查 |
 
-#### 链 B: API 请求路由决策
-```
-services/api.service.js:68 request()
-  → api.service.js:76 backendDetector.getBaseUrl()
-    → backend-detector.js:89 getBaseUrl()
-      → backend-detector.js:90 shouldUseMockServer()
-  → api.service.js:81 fetch(finalUrl, ...)
-    [若 Mock 启用，请求被 mock-server.js:238 拦截]
-```
+### 4.3 配置依赖
 
-#### 链 C: 姿态数据渲染流程
-```
-components/PoseDetectionCanvas.js:515 renderPoseData()
-  → pose-renderer.js:117 render()
-    → pose-renderer.js:135 switch(mode)
-      → pose-renderer.js:177 renderSkeletonMode()
-        → pose-renderer.js:191 _getSmoothedKeypoints() [平滑]
-        → pose-renderer.js:351 renderSkeleton() [画线]
-        → pose-renderer.js:401 renderKeypoints() [画点]
-```
-
-### 4.3 配置项汇总
-
-#### API 配置 (api.config.js)
-```javascript
-API_CONFIG: {
-  BASE_URL: window.location.origin,  // 自动检测
-  MOCK_SERVER: {
-    ENABLED: false,      // 显式启用 Mock
-    AUTO_DETECT: false   // 自动检测后端
-  },
-  WS_CONFIG: {
-    RECONNECT_DELAY: 5000,
-    MAX_RECONNECT_ATTEMPTS: 5
-  }
-}
-```
-
-#### PoseRenderer 默认配置
-```javascript
-{
-  mode: 'skeleton',
-  showKeypoints: true,
-  showSkeleton: true,
-  showBoundingBox: false,
-  showConfidence: true,
-  confidenceThreshold: 0.3,
-  keypointConfidenceThreshold: 0.1,
-  enableSmoothing: true,
-  maxFps: 30,
-  skeletonColor: '#00ff00',
-  keypointColor: '#ff0000',
-  keypointRadius: 4,
-  skeletonWidth: 2
-}
-```
+**api.config.js** (被 backend-detector.js 导入):
+- `API_CONFIG.BASE_URL`: 后端基础 URL
+- `API_CONFIG.MOCK_SERVER.ENABLED`: 显式启用 Mock
+- `API_CONFIG.MOCK_SERVER.AUTO_DETECT`: 自动检测开关
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 外部依赖
+### 5.1 模块依赖
 
-| 依赖类型 | 具体依赖 | 用途 |
-|----------|----------|------|
-| 浏览器 API | `fetch` | HTTP 请求（被 Mock 替换） |
-| 浏览器 API | `WebSocket` | WebSocket 连接（被 Mock 替换） |
-| 浏览器 API | `Canvas 2D Context` | 姿态渲染 |
-| 浏览器 API | `AbortController` | 请求超时控制 |
-| 浏览器 API | `ResizeObserver` | Canvas 自适应大小 |
-| 浏览器 API | `performance.now()` | 性能计时 |
-| 项目模块 | `api.config.js` | 后端地址配置 |
+```
+backend-detector.js
+└── import { API_CONFIG } from '../config/api.config.js'
 
-### 5.2 对外暴露接口
+mock-server.js
+└── 无外部依赖（纯浏览器 API）
 
-#### BackendDetector 暴露
-```javascript
-export class BackendDetector {
-  async checkBackendAvailability() // 检测后端可用性
-  async shouldUseMockServer()      // 决策是否使用 Mock
-  async getBaseUrl()               // 获取当前基础 URL
-  forceCheck()                     // 强制刷新检测
-}
-export const backendDetector = new BackendDetector(); // 单例
+pose-renderer.js
+└── 无外部依赖（纯浏览器 Canvas API）
 ```
 
-#### MockServer 暴露
-```javascript
-export class MockServer {
-  start()                          // 启动模拟服务器
-  stop()                           // 停止模拟服务器
-  addEndpoint(method, path, handler)      // 添加自定义端点
-  addCustomResponse(method, path, response)
-  simulateError(method, path, status, message)
-  addSlowEndpoint(method, path, handler, delay)
-  generateMockPersons(count)       // 生成模拟人物数据
-  generateMockKeypoints()          // 生成模拟关键点
-}
-export const mockServer = new MockServer(); // 单例
-```
+### 5.2 浏览器 API 使用
 
-#### PoseRenderer 暴露
-```javascript
-export class PoseRenderer {
-  constructor(canvas, options)
-  render(poseData, metadata)       // 主渲染方法
-  setMode(mode)                    // 切换渲染模式
-  updateConfig(newConfig)          // 更新配置
-  resize(width, height)            // 调整画布大小
-  exportFrame(format)              // 导出帧为图片
-  getPerformanceMetrics()          // 获取性能指标
-  renderTestShape()                // 渲染测试图形
-}
-
-export const PoseRendererUtils = {
-  createDefaultConfig()            // 创建默认配置
-  validatePoseData(poseData)       // 验证姿态数据格式
-}
-```
+| 模块 | 使用的浏览器 API |
+|------|------------------|
+| `backend-detector.js` | `fetch`, `AbortController`, `Date.now`, `console` |
+| `mock-server.js` | `window.fetch`, `window.WebSocket`, `EventTarget`, `MessageEvent`, `CloseEvent`, `Response`, `URL`, `setTimeout`, `setInterval`, `Math.random` |
+| `pose-renderer.js` | `HTMLCanvasElement.getContext('2d')`, `CanvasRenderingContext2D`, `performance.now`, `requestAnimationFrame`（通过 PoseDetectionCanvas 间接） |
 
 ### 5.3 数据格式契约
 
-#### Pose 数据输入格式（COCO）
+**姿态数据格式** (pose-renderer.js 期望的输入):
 ```typescript
 interface PoseData {
-  timestamp: string;           // ISO 8601
+  timestamp: string;
   frame_id: string;
   persons: Person[];
   zone_summary?: Record<string, number>;
@@ -517,18 +293,35 @@ interface PoseData {
 
 interface Person {
   person_id: string;
-  confidence: number;          // 0-1
+  confidence: number;
   bbox?: { x, y, width, height };
-  keypoints: Keypoint[];       // 长度 17 (COCO)
+  keypoints: Keypoint[];
   zone_id?: string;
-  activity?: string;
 }
 
 interface Keypoint {
-  x: number;                   // 像素坐标或归一化
+  x: number;        // 像素坐标或归一化 (0-1)
   y: number;
-  confidence: number;          // 0-1
+  confidence: number;
   name?: string;
+}
+```
+
+**WebSocket 消息格式** (mock-server.js 生成):
+```typescript
+interface PoseStreamMessage {
+  type: 'pose_data';
+  timestamp: string;
+  zone_id: string;
+  data: {
+    pose: { persons: Person[] };
+    confidence: number;
+    activity: string;
+  };
+  metadata: {
+    frame_id: string;
+    processing_time_ms: number;
+  };
 }
 ```
 
@@ -538,175 +331,112 @@ interface Keypoint {
 
 ### 6.1 已知风险
 
-#### 风险 1: MockServer 全局状态污染
-**问题**: MockServer 通过替换 `window.fetch` 和 `window.WebSocket` 实现拦截，若未正确 `stop()` 会导致：
-- 页面其他功能异常
-- 内存泄漏（定时器未清理）
+#### backend-detector.js
+| 风险 | 严重程度 | 说明 |
+|------|----------|------|
+| 硬编码超时 | 中 | 3s 超时和 30s 缓存间隔不可配置 |
+| 无重试机制 | 低 | 后端暂时不可用时立即判定为不可用 |
+| 竞态条件 | 低 | 并发调用 `checkBackendAvailability` 可能导致重复请求 |
 
-**代码位置**: `mock-server.js:235-276`, `mock-server.js:280-396`
+#### mock-server.js
+| 风险 | 严重程度 | 说明 |
+|------|----------|------|
+| 全局状态污染 | 中 | 直接修改 `window.fetch` 和 `window.WebSocket`，忘记调用 `stop()` 会导致后续请求被拦截 |
+| 内存泄漏 | 中 | WebSocket 定时器（`poseInterval`, `eventInterval`）在连接关闭时可能未清理（行 342, 372） |
+| 循环引用 | 低 | `startMockData` 中引用外部 `mockServer` 变量（行 345） |
 
-**缓解措施**: 
-```javascript
-// app.js 中已实施的条件加载
-if (useMock) {
-  const { mockServer } = await import('./utils/mock-server.js');
-  mockServer.start();
-}
-// 页面卸载时清理
-window.addEventListener('beforeunload', () => {
-  mockServer.stop();
-});
-```
-
-#### 风险 2: BackendDetector 缓存过期问题
-**问题**: `checkInterval = 30000` 的缓存机制可能导致：
-- 后端恢复后 30 秒内仍使用 Mock
-- 后端故障后 30 秒内仍尝试连接
-
-**代码位置**: `backend-detector.js:9`, `backend-detector.js:18`
-
-#### 风险 3: PoseRenderer 内存泄漏
-**问题**: `_smoothedKeypoints` Map 持续累积人员数据，长时间运行后：
-- 人员频繁切换时历史数据不清理
-- 可能导致内存持续增长
-
-**代码位置**: `pose-renderer.js:61`, `pose-renderer.js:74-98`
-
-#### 风险 4: 坐标缩放硬编码
-**问题**: `scaleX/scaleY` 中硬编码了 800x600 的参考分辨率：
-```javascript
-if (x > 1) {
-  return (x / 800) * this.canvas.width;  // 硬编码 800
-}
-```
-若后端返回不同分辨率数据，渲染将错位。
-
-**代码位置**: `pose-renderer.js:592-612`
+#### pose-renderer.js
+| 风险 | 严重程度 | 说明 |
+|------|----------|------|
+| 内存泄漏 | 中 | `_smoothedKeypoints` Map 只增不减，人员频繁切换时内存持续增长 |
+| 无边界检查 | 低 | `scaleX/scaleY` 假设输入在合理范围内，异常值可能导致绘制到可视区域外 |
+| 高 DPI 不支持 | 中 | 未处理 `devicePixelRatio`，在 Retina 屏幕上显示模糊 |
 
 ### 6.2 边界条件
 
-| 边界场景 | 当前行为 | 潜在问题 |
-|----------|----------|----------|
-| 空姿态数据 | 显示 "No pose data available" | 正常 |
-| 单个人员 | 正常渲染 | 正常 |
-| 超过 10 个人员 | 全部渲染（无限制） | 性能下降 |
-| 关键点置信度全低于阈值 | 不渲染任何内容 | 用户困惑 |
-| Canvas 尺寸为 0 | 渲染异常 | 需前置检查 |
-| WebSocket 消息格式错误 | 抛出异常，通知订阅者 | 正常处理 |
+**backend-detector.js**:
+- 浏览器环境：依赖 `window.location.origin`，Node.js 环境会失败
+- CORS 限制：健康检查请求受同源策略限制
+- 网络切换：WiFi/4G 切换时不会自动重新检测
+
+**mock-server.js**:
+- 并发连接：未限制同时打开的 Mock WebSocket 数量
+- 大数据包：未测试超大 JSON 消息的序列化性能
+- 浏览器兼容性：使用现代 Web API（AbortController、Response），IE 不支持
+
+**pose-renderer.js**:
+- Canvas 尺寸：未设置最大尺寸限制，超大 Canvas 可能导致 GPU 内存溢出
+- 人员数量：未限制同时渲染人数，100+ 人员时性能急剧下降
+- 帧率：依赖调用方控制，自身无帧率限制逻辑
 
 ### 6.3 改进建议
 
-#### 建议 1: 添加人员离开清理机制
+#### 短期（立即实施）
+
+1. **修复 mock-server.js 内存泄漏**
 ```javascript
-// 在 PoseRenderer 中添加
-renderSkeletonMode(poseData, metadata) {
-  const currentPersonIds = new Set(poseData.persons.map((_, i) => i));
-  
-  // 清理已离开人员的平滑数据
-  for (const [personIdx] of this._smoothedKeypoints) {
-    if (!currentPersonIds.has(personIdx)) {
-      this._smoothedKeypoints.delete(personIdx);
-    }
-  }
-  // ... 原有逻辑
+// 在 close() 方法中添加清理
+close(code = 1000, reason = '') {
+  // ... 现有代码 ...
+  if (this.poseInterval) clearInterval(this.poseInterval);
+  if (this.eventInterval) clearInterval(this.eventInterval);
 }
 ```
 
-#### 建议 2: 动态分辨率配置
+2. **添加 pose-renderer.js 内存清理**
 ```javascript
-// 在 PoseRenderer 配置中添加
-this.config = {
-  referenceResolution: { width: 800, height: 600 },
-  // ... 其他配置
-};
-
-scaleX(x) {
-  if (x > 1) {
-    return (x / this.config.referenceResolution.width) * this.canvas.width;
-  }
-  return x * this.canvas.width;
+// 添加 cleanup 方法
+ cleanupPerson(personIdx) {
+  this._smoothedKeypoints.delete(personIdx);
 }
 ```
 
-#### 建议 3: BackendDetector 添加事件通知
+3. **backend-detector.js 配置化**
 ```javascript
-class BackendDetector extends EventTarget {
-  async checkBackendAvailability() {
-    const previous = this.isBackendAvailable;
-    // ... 检测逻辑
-    if (previous !== this.isBackendAvailable) {
-      this.dispatchEvent(new CustomEvent('availabilityChange', {
-        detail: { available: this.isBackendAvailable }
-      }));
-    }
-  }
+constructor(options = {}) {
+  this.checkInterval = options.checkInterval || 30000;
+  this.timeout = options.timeout || 3000;
 }
 ```
 
-#### 建议 4: MockServer 添加请求日志
+#### 中期（后续迭代）
+
+1. **高 DPI 支持**
 ```javascript
-interceptFetch() {
-  window.fetch = async (url, options = {}) => {
-    console.log(`[MockServer] ${options.method || 'GET'} ${url}`);
-    // ... 原有逻辑
-  };
-}
+// 初始化时检测 devicePixelRatio
+const dpr = window.devicePixelRatio || 1;
+this.canvas.width = width * dpr;
+this.canvas.height = height * dpr;
+this.ctx.scale(dpr, dpr);
 ```
 
-#### 建议 5: PoseRenderer 添加 WebGL 渲染模式
-当前 Canvas 2D 渲染在大量人员时性能受限，可考虑：
-- 添加 WebGL 渲染器选项
-- 使用 GPU 加速关键点绘制
-- 批量渲染减少 draw call
+2. **Web Worker 渲染**
+- 将 pose-renderer.js 改造为 OffscreenCanvas + Web Worker 模式
+- 避免主线程阻塞，提升 FPS
 
-### 6.4 测试覆盖建议
+3. **Mock Server 持久化**
+- 支持录制真实后端响应并回放
+- 支持场景脚本（按时间线触发特定事件）
 
-| 测试类型 | 测试场景 | 优先级 |
-|----------|----------|--------|
-| 单元测试 | BackendDetector 缓存逻辑 | 高 |
-| 单元测试 | MockServer 端点匹配 | 高 |
-| 单元测试 | PoseRenderer 各模式渲染 | 高 |
-| 集成测试 | 后端故障→Mock 切换流程 | 高 |
-| 性能测试 | 10+ 人员实时渲染 FPS | 中 |
-| 边界测试 | 空数据/异常数据渲染 | 中 |
+#### 长期（架构层面）
+
+1. **统一渲染引擎**
+- 评估 WebGL/Three.js 替代 Canvas 2D
+- 支持 3D 姿态可视化
+
+2. **后端检测增强**
+- 实现服务端推送（SSE/WebSocket）通知后端状态变化
+- 支持多后端负载均衡
 
 ---
 
-## 7. 附录
+## 附录：代码统计
 
-### 7.1 文件清单
-
-```
-ui/utils/
-├── backend-detector.js    (102 lines)
-├── mock-server.js         (427 lines)
-└── pose-renderer.js       (753 lines)
-```
-
-### 7.2 相关文件引用
-
-```
-调用方:
-- ui/app.js
-- ui/services/api.service.js
-- ui/services/websocket.service.js
-- ui/components/PoseDetectionCanvas.js
-- ui/tests/integration-test.html
-
-配置依赖:
-- ui/config/api.config.js
-
-服务依赖:
-- ui/services/pose.service.js
-```
-
-### 7.3 版本历史参考
-
-根据代码注释和实现风格，该目录代码经历了以下演进：
-- 初始实现：基础 Mock 功能
-- 迭代增强：添加 WebSocket 模拟
-- 功能完善：添加关键点平滑算法
-- 配置优化：添加 `AUTO_DETECT` 配置选项（当前为 false）
+| 文件 | 行数 | 导出 | 类/函数 |
+|------|------|------|---------|
+| `backend-detector.js` | 102 | `BackendDetector` (类), `backendDetector` (单例) | 6 个方法 |
+| `mock-server.js` | 427 | `MockServer` (类), `mockServer` (单例) | 15+ 个方法 |
+| `pose-renderer.js` | 753 | `PoseRenderer` (类), `PoseRendererUtils` (工具对象) | 30+ 个方法 |
 
 ---
 

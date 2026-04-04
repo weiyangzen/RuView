@@ -1,607 +1,706 @@
-# UI/tests 目录深度研究报告
+# UI Tests 目录深度研究文档
+
+**研究范围**: `/home/sansha/Github/RuView/ui/tests/`  
+**研究时间**: 2026-04-05  
+**执行器**: kimi (k2p5)
+
+---
 
 ## 1. 场景与职责
 
 ### 1.1 目录定位
-`ui/tests/` 目录是 WiFi DensePose 项目前端测试套件的核心载体，负责为整个 UI 层提供自动化测试能力。该目录位于 `ui/` 模块下，与 `components/`、`services/`、`config/`、`utils/` 等核心模块平行，是项目质量保障体系的重要组成部分。
+
+`ui/tests/` 是 WiFi DensePose 项目前端测试基础设施的核心目录，负责为模块化 UI 架构提供完整的测试覆盖。该目录位于 UI 层的最底层支持设施，与 `ui/config/`、`ui/services/`、`ui/components/`、`ui/utils/` 形成完整的测试-实现闭环。
 
 ### 1.2 核心职责
 
-| 职责维度 | 具体描述 |
-|---------|---------|
-| **单元测试** | 对 API 配置、服务层、UI 组件进行独立单元测试 |
-| **集成测试** | 验证多服务协同工作、模块间交互的正确性 |
-| **Mock 测试** | 提供 Mock 服务器能力，支持无后端环境下的前端开发测试 |
-| **回归测试** | 通过自动化测试套件防止代码回归 |
-| **开发辅助** | 为开发者提供实时的组件功能验证界面 |
+| 职责维度 | 描述 |
+|---------|------|
+| **单元测试** | 对 API 配置、服务层、UI 组件进行隔离测试 |
+| **集成测试** | 验证服务间协作、端到端数据流 |
+| **Mock 支持** | 提供无后端依赖的测试能力 |
+| **回归防护** | 防止代码变更破坏现有功能 |
+| **开发辅助** | 为开发者提供实时测试反馈界面 |
 
 ### 1.3 使用场景
 
-1. **开发阶段**：开发者在实现新功能时，通过测试页面验证组件行为
-2. **CI/CD 阶段**：作为自动化测试的一部分，在构建流程中执行
-3. **调试阶段**：通过集成测试页面与 Mock 服务器诊断问题
-4. **无后端开发**：当后端服务不可用时，使用 Mock 模式继续前端开发
+1. **开发阶段**: 开发者在 `test-runner.html` 中运行测试验证代码变更
+2. **CI/CD 阶段**: 自动化测试套件验证构建质量
+3. **调试阶段**: `integration-test.html` 提供交互式后端连通性测试
+4. **无后端开发**: Mock Server 支持纯前端开发流程
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 文件功能矩阵
+### 2.1 测试框架 (test-runner.js)
 
-| 文件 | 类型 | 核心功能 |
-|-----|------|---------|
-| `test-runner.js` | ES Module | 核心测试框架，提供测试注册、执行、断言、报告功能 |
-| `test-runner.html` | HTML | 单元测试与集成测试的可视化运行界面 |
-| `integration-test.html` | HTML | 全功能集成测试页面，包含 Mock 服务器控制面板 |
+#### 2.1.1 TestRunner 类
 
-### 2.2 test-runner.js 功能详解
+**目的**: 提供轻量级、零依赖的浏览器端测试运行器
 
-#### 2.2.1 TestRunner 类架构
+**核心能力**:
+- 测试注册与分类管理
+- 异步测试执行
+- 断言库实现
+- 实时结果展示
+- 分类批量执行
 
-```
-TestRunner
-├── 测试管理
-│   ├── test(name, category, fn)     # 注册测试用例
-│   ├── runAllTests()                # 执行全部测试
-│   ├── runTestsByCategory(category) # 按类别执行
-│   └── runSingleTest(test)          # 执行单个测试
-├── 断言库
-│   ├── assert(condition, message)
-│   ├── assertEqual(actual, expected)
-│   ├── assertNotEqual(actual, unexpected)
-│   ├── assertThrows(fn)
-│   └── assertRejects(promise)
-├── 结果统计
-│   ├── results: {total, passed, failed, pending}
-│   ├── output: 日志数组
-│   └── updateSummary()              # 更新 UI 统计
-└── UI 渲染
-    ├── updateTestDisplay(test)      # 更新单个测试显示
-    └── log(message)                 # 输出日志到界面
+**设计决策**:
+```javascript
+// 采用单例模式，避免测试状态冲突
+const testRunner = new TestRunner();
+
+// 测试用例结构
+{
+  name: "测试名称",
+  category: "apiConfig",  // 支持分类执行
+  fn: testFn,             // 异步测试函数
+  status: 'pending'       // pending/pass/fail
+}
 ```
 
-#### 2.2.2 测试分类体系
+#### 2.1.2 断言方法
 
-| 分类标识 | 测试目标 | 用例数量 |
-|---------|---------|---------|
-| `apiConfig` | API 配置模块 | 4 个 |
-| `apiService` | API 服务层 | 4 个 |
-| `websocketService` | WebSocket 服务 | 3 个 |
-| `poseService` | 姿态检测服务 | 3 个 |
-| `healthService` | 健康检查服务 | 3 个 |
-| `uiComponent` | UI 组件（TabManager） | 5 个 |
-| `integration` | 集成测试 | 3 个 |
+| 方法 | 用途 |
+|-----|------|
+| `assert(condition, message)` | 基础布尔断言 |
+| `assertEqual(actual, expected)` | 严格相等比较 |
+| `assertNotEqual(actual, unexpected)` | 不等断言 |
+| `assertThrows(fn)` | 异常抛出断言 |
+| `assertRejects(promise)` | Promise 拒绝断言 |
 
-**总计：25 个测试用例**
+### 2.2 测试分类体系
 
-### 2.3 integration-test.html 功能详解
+```
+apiConfig         - API 配置测试 (URL 构建、端点定义)
+apiService        - API 服务测试 (HTTP 方法、拦截器、认证)
+websocketService  - WebSocket 服务测试 (连接管理、ID 生成)
+poseService       - 姿态服务测试 (订阅模式、数据更新)
+healthService     - 健康服务测试 (状态检查、订阅)
+uiComponent       - UI 组件测试 (TabManager 行为)
+integration       - 跨服务集成测试
+```
 
-#### 2.3.1 测试控制面板功能
+### 2.3 集成测试界面 (integration-test.html)
 
-| 功能按钮 | 对应函数 | 用途 |
-|---------|---------|------|
-| Toggle Mock Mode | `toggleMockMode()` | 启用/禁用 Mock 服务器 |
-| Check Backend Status | `checkBackendStatus()` | 检测真实后端可用性 |
-| Test Health API | `testHealthAPI()` | 测试健康检查端点 |
-| Test Pose API | `testPoseAPI()` | 测试姿态检测端点 |
-| Test WebSocket | `testWebSocketStream()` | 测试 WebSocket 流 |
-| Full Integration Test | `testFullIntegration()` | 执行完整集成测试 |
-| Simulate Errors | `simulateErrors()` | 模拟服务端错误 |
+**目的**: 提供交互式后端连通性验证工具
+
+**测试功能**:
+- Mock 模式切换 (`toggleMockMode`)
+- 后端状态检查 (`checkBackendStatus`)
+- Health API 测试 (`testHealthAPI`)
+- Pose API 测试 (`testPoseAPI`)
+- WebSocket 流测试 (`testWebSocketStream`)
+- 全量集成测试 (`testFullIntegration`)
+- 错误模拟 (`simulateErrors`)
+
+### 2.4 Mock 服务器支持
+
+**依赖**: `ui/utils/mock-server.js`
+
+**Mock 能力**:
+- 拦截 `window.fetch` 请求
+- 拦截 `window.WebSocket` 连接
+- 生成模拟姿态数据 (COCO 格式关键点)
+- 模拟网络延迟 (50-150ms)
+- 错误场景注入
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 测试框架实现机制
+### 3.1 关键流程
 
-#### 3.1.1 测试注册与执行流程
+#### 3.1.1 测试执行流程
 
-```javascript
-// 1. 测试注册阶段
-testRunner.test('API_CONFIG contains required endpoints', 'apiConfig', () => {
-  testRunner.assert(API_CONFIG.ENDPOINTS, 'ENDPOINTS should exist');
-  // ...
-});
-
-// 2. 测试执行阶段（异步串行执行）
-async runAllTests() {
-  for (const test of this.tests) {
-    await this.runSingleTest(test);  // 串行执行，避免副作用干扰
-  }
-}
-
-// 3. 单个测试执行
-async runSingleTest(test) {
-  const startTime = Date.now();
-  try {
-    await test.fn();  // 执行测试函数
-    test.status = 'pass';
-  } catch (error) {
-    test.status = 'fail';
-    test.error = error.message;
-  }
-}
+```
+runAllTests()
+  ├── clearResults()              # 重置状态
+  ├── for each test:
+  │     ├── runSingleTest(test)
+  │     │     ├── log start
+  │     │     ├── await test.fn() # 执行测试
+  │     │     ├── update status   # pass/fail
+  │     │     └── updateTestDisplay()
+  │     └── results.total++
+  ├── updateSummary()             # 更新统计
+  └── log completion
 ```
 
-#### 3.1.2 断言实现原理
+#### 3.1.2 Mock Server 拦截流程
 
-```javascript
-// 基础断言 - 条件判断
-assert(condition, message) {
-  if (!condition) {
-    throw new Error(message || 'Assertion failed');
-  }
-}
-
-// 相等断言 - 严格相等比较
-assertEqual(actual, expected, message) {
-  if (actual !== expected) {
-    throw new Error(message || `Expected ${expected}, got ${actual}`);
-  }
-}
-
-// 异常断言 - 验证函数抛出异常
-assertThrows(fn, message) {
-  try {
-    fn();
-    throw new Error(message || 'Expected function to throw');
-  } catch (error) {
-    // Expected - 捕获到异常表示测试通过
-  }
-}
+```
+MockServer.start()
+  ├── interceptFetch()
+  │     └── window.fetch = async (url, options)
+  │           ├── 提取 method + pathname
+  │           ├── 匹配 endpoints Map
+  │           ├── 模拟网络延迟
+  │           └── 返回 Response
+  └── interceptWebSocket()
+        └── window.WebSocket = class MockWebSocket
+              ├── 模拟连接建立
+              ├── startMockData()
+              │     └── setInterval 发送 pose_data
+              └── 处理 ping/pong
 ```
 
-### 3.2 Mock 服务器技术实现
+#### 3.1.3 后端检测流程
 
-#### 3.2.1 请求拦截机制
-
-```javascript
-// 保存原始 fetch
-this.originalFetch = window.fetch;
-
-// 替换为 Mock 实现
-window.fetch = async (url, options = {}) => {
-  const method = options.method || 'GET';
-  const path = new URL(url, window.location.origin).pathname;
-  const key = `${method.toUpperCase()} ${path}`;
-  
-  if (this.endpoints.has(key)) {
-    const handler = this.endpoints.get(key);
-    const delay = Math.random() * 100 + 50;  // 50-150ms 模拟延迟
-    
-    await new Promise(resolve => setTimeout(resolve, delay));
-    const data = handler(options);
-    
-    return new Response(JSON.stringify(data), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' }
-    });
-  }
-  
-  // 未匹配到 Mock 端点，回退到真实请求
-  return this.originalFetch(url, options);
-};
+```
+BackendDetector.checkBackendAvailability()
+  ├── 检查缓存 (30s 有效期)
+  ├── fetch('/health/live', {signal: AbortSignal.timeout(3000)})
+  ├── 更新 isBackendAvailable
+  └── 返回 boolean
 ```
 
-#### 3.2.2 WebSocket Mock 实现
+### 3.2 数据结构
+
+#### 3.2.1 测试结果结构
 
 ```javascript
-// 继承 EventTarget 实现标准 WebSocket 接口
-class MockWebSocket extends EventTarget {
-  constructor(url, protocols) {
-    super();
-    this.url = url;
-    this.readyState = WebSocket.CONNECTING;
-    
-    // 模拟异步连接建立
-    setTimeout(() => {
-      this.readyState = WebSocket.OPEN;
-      this.dispatchEvent(new Event('open'));
-      this.startMockData();  // 启动模拟数据流
-    }, 100);
-  }
-  
-  // 模拟周期性姿态数据推送
-  startMockData() {
-    if (this.url.includes('/stream/pose')) {
-      this.poseInterval = setInterval(() => {
-        this.dispatchEvent(new MessageEvent('message', {
-          data: JSON.stringify({
-            type: 'pose_data',
-            timestamp: new Date().toISOString(),
-            zone_id: 'zone_1',
-            data: { pose: { persons: [...] } }
-          })
-        }));
-      }, 1000);
-    }
-  }
-}
-```
-
-### 3.3 关键数据结构
-
-#### 3.3.1 测试结果数据结构
-
-```javascript
+// TestRunner.results
 {
-  // 统计信息
-  results: {
-    total: 25,    // 总测试数
-    passed: 23,   // 通过数
-    failed: 2,    // 失败数
-    pending: 0    // 待执行数
-  },
-  
-  // 单个测试结构
-  tests: [{
-    name: 'API_CONFIG contains required endpoints',
-    category: 'apiConfig',
-    fn: Function,      // 测试函数
-    status: 'pass',    // pending | pass | fail
-    error: undefined   // 失败时的错误信息
-  }],
-  
-  // 日志输出
-  output: ['Starting test suite...', 'Running: ...', '  ✓ PASS (12ms)']
+  total: 0,    // 总执行数
+  passed: 0,   // 通过数
+  failed: 0,   // 失败数
+  pending: 0   // 等待中
+}
+
+// 单个测试结构
+{
+  name: "API_CONFIG contains required endpoints",
+  category: "apiConfig",
+  fn: Function,
+  status: "pass",  // pending/pass/fail
+  error: undefined // 失败时的错误信息
 }
 ```
 
-#### 3.3.2 Mock 端点注册表
+#### 3.2.2 Mock 数据结构
 
 ```javascript
-// 端点键值对存储
-endpoints: Map {
-  'GET /health/health' => Function,
-  'GET /api/v1/pose/current' => Function,
-  'POST /api/v1/stream/start' => Function,
-  // ...
+// Mock Pose Data (COCO format)
+{
+  person_id: "person_0",
+  confidence: 0.85,
+  bbox: { x, y, width, height },
+  keypoints: [
+    { x, y, confidence },  // 17 个关键点
+    ...
+  ],
+  zone_id: "zone1"
+}
+
+// WebSocket Message Format
+{
+  type: "pose_data",
+  timestamp: "2026-04-05T05:00:00Z",
+  zone_id: "zone_1",
+  data: {
+    pose: { persons: [...] },
+    confidence: 0.85,
+    activity: "standing"
+  },
+  metadata: {
+    frame_id: "frame_123",
+    processing_time_ms: 15
+  }
 }
 ```
 
-### 3.4 测试覆盖的 API 端点
+### 3.3 协议与接口
 
-| 端点 | 方法 | Mock 响应 |
-|-----|------|----------|
-| `/health/health` | GET | 系统健康状态（含组件状态、系统指标） |
-| `/health/ready` | GET | 就绪检查（数据库、硬件、推理引擎） |
-| `/health/live` | GET | 存活检查 |
-| `/health/version` | GET | 版本信息 |
-| `/api/v1/info` | GET | API 信息（功能特性、区域、路由器） |
-| `/api/v1/status` | GET | 服务状态、流统计 |
-| `/api/v1/pose/current` | GET | 当前姿态数据（含随机生成的人员） |
-| `/api/v1/pose/zones/summary` | GET | 区域占用摘要 |
-| `/api/v1/pose/stats` | GET | 检测统计 |
-| `/api/v1/stream/status` | GET | 流状态 |
-| `/api/v1/stream/start` | POST | 启动流 |
-| `/api/v1/stream/stop` | POST | 停止流 |
+#### 3.3.1 测试与服务的依赖接口
+
+```javascript
+// API_CONFIG (来自 config/api.config.js)
+API_CONFIG.ENDPOINTS.POSE.CURRENT      // /api/v1/pose/current
+API_CONFIG.ENDPOINTS.HEALTH.SYSTEM     // /health/health
+API_CONFIG.ENDPOINTS.STREAM.WS_POSE    // /api/v1/stream/pose
+
+// apiService (来自 services/api.service.js)
+apiService.setAuthToken(token)
+apiService.getHeaders()
+apiService.requestInterceptors[]
+apiService.responseInterceptors[]
+
+// wsService (来自 services/websocket.service.js)
+wsService.connect(endpoint, params, handlers)
+wsService.generateId()
+wsService.getActiveConnections()
+
+// poseService (来自 services/pose.service.js)
+poseService.subscribeToPoseUpdates(callback)
+poseService.poseSubscribers[]
+poseService.notifyPoseSubscribers(data)
+
+// healthService (来自 services/health.service.js)
+healthService.subscribeToHealth(callback)
+healthService.healthSubscribers[]
+healthService.lastHealthStatus
+
+// TabManager (来自 components/TabManager.js)
+new TabManager(container)
+tabManager.init()
+tabManager.switchTab(tabElement)
+tabManager.onTabChange(callback)
+```
+
+#### 3.3.2 Mock Server 接口
+
+```javascript
+// MockServer 公共 API
+mockServer.start()
+mockServer.stop()
+mockServer.addEndpoint(method, path, handler)
+mockServer.simulateError(method, path, status, message)
+mockServer.addSlowEndpoint(method, path, handler, delay)
+mockServer.generateMockPersons(count)
+mockServer.generateMockKeypoints()
+```
+
+### 3.4 命令与操作
+
+#### 3.4.1 测试执行命令
+
+```javascript
+// 运行所有测试
+testRunner.runAllTests()
+
+// 按分类运行
+testRunner.runTestsByCategory('apiConfig')
+
+// 单个测试
+testRunner.runSingleTest(test)
+
+// 清除结果
+testRunner.clearResults()
+```
+
+#### 3.4.2 集成测试操作
+
+```javascript
+// 切换 Mock 模式
+window.toggleMockMode()
+
+// 检查后端状态
+window.checkBackendStatus()
+
+// API 测试
+window.testHealthAPI()      // GET /health/health
+window.testPoseAPI()        // GET /api/v1/pose/current
+window.testWebSocketStream() // WebSocket /api/v1/stream/pose
+
+// 全量测试
+window.testFullIntegration()
+
+// 错误模拟
+window.simulateErrors()
+```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 测试执行流程图
+### 4.1 文件组织结构
 
 ```
-test-runner.html
-    │
-    ├── 加载 test-runner.js (type="module")
-    │       │
-    │       ├── 导入依赖模块
-    │       │   ├── ../config/api.config.js
-    │       │   ├── ../services/api.service.js
-    │       │   ├── ../services/websocket.service.js
-    │       │   ├── ../services/pose.service.js
-    │       │   ├── ../services/health.service.js
-    │       │   └── ../components/TabManager.js
-    │       │
-    │       ├── 实例化 TestRunner
-    │       ├── 注册 25 个测试用例
-    │       └── DOMContentLoaded 时绑定事件
-    │
-    └── 用户交互
-            │
-            ├── 点击 "Run All Tests"
-            │   └── testRunner.runAllTests()
-            │
-            ├── 点击 "Run Unit Tests"
-            │   └── 循环执行 apiConfig, apiService, websocketService,
-            │       poseService, healthService, uiComponent 类别
-            │
-            ├── 点击 "Run Integration Tests"
-            │   └── testRunner.runTestsByCategory('integration')
-            │
-            └── 点击 "Clear Results"
-                └── testRunner.clearResults()
+ui/tests/
+├── test-runner.html       # 测试运行器界面 (228 行)
+├── test-runner.js         # 核心测试框架 (476 行)
+└── integration-test.html  # 集成测试界面 (578 行)
 ```
 
-### 4.2 集成测试页面流程
+### 4.2 依赖关系图
 
 ```
+test-runner.js
+  ├── ../config/api.config.js
+  │     └── API_CONFIG, buildApiUrl, buildWsUrl
+  ├── ../services/api.service.js
+  │     └── apiService (ApiService 单例)
+  ├── ../services/websocket.service.js
+  │     └── wsService (WebSocketService 单例)
+  ├── ../services/pose.service.js
+  │     └── poseService (PoseService 单例)
+  ├── ../services/health.service.js
+  │     └── healthService (HealthService 单例)
+  └── ../components/TabManager.js
+        └── TabManager 类
+
 integration-test.html
-    │
-    ├── 加载 ../style.css
-    │
-    ├── 内联模块脚本
-    │   ├── 导入 ../utils/mock-server.js
-    │   ├── 导入 ../app.js (WiFiDensePoseApp)
-    │   ├── 导入 ../config/api.config.js
-    │   └── 导入 ../utils/backend-detector.js
-    │
-    ├── DOMContentLoaded
-    │   ├── 执行 checkBackendStatus() - 检测后端
-    │   └── 初始化 WiFiDensePoseApp
-    │
-    └── 测试控制面板交互
-            ├── toggleMockMode() - 切换 Mock 模式
-            ├── testHealthAPI() - 测试 /health/health
-            ├── testPoseAPI() - 测试 /api/v1/pose/current
-            ├── testWebSocketStream() - 测试 ws://.../stream/pose
-            ├── testFullIntegration() - 完整测试流程
-            └── simulateErrors() - 模拟错误响应
+  ├── ../style.css
+  ├── ../utils/mock-server.js
+  │     └── mockServer (MockServer 单例)
+  ├── ../app.js
+  │     └── WiFiDensePoseApp
+  ├── ../config/api.config.js
+  └── ../utils/backend-detector.js
+        └── backendDetector (BackendDetector 单例)
 ```
 
-### 4.3 核心代码引用关系
+### 4.3 关键代码路径
+
+#### 4.3.1 测试注册路径
 
 ```
-ui/tests/test-runner.js
-├── 导入链
-│   ├── ../config/api.config.js
-│   │   └── 导出: API_CONFIG, buildApiUrl, buildWsUrl
-│   │
-│   ├── ../services/api.service.js
-│   │   └── 导出: apiService (ApiService 单例)
-│   │       └── 依赖: API_CONFIG, backendDetector
-│   │
-│   ├── ../services/websocket.service.js
-│   │   └── 导出: wsService (WebSocketService 单例)
-│   │       └── 依赖: API_CONFIG, backendDetector
-│   │
-│   ├── ../services/pose.service.js
-│   │   └── 导出: poseService (PoseService 单例)
-│   │       └── 依赖: API_CONFIG, apiService, wsService
-│   │
-│   ├── ../services/health.service.js
-│   │   └── 导出: healthService (HealthService 单例)
-│   │       └── 依赖: API_CONFIG, apiService
-│   │
-│   └── ../components/TabManager.js
-│       └── 导出: TabManager 类
-│
-└── 测试执行时
-    ├── 调用 apiService.setAuthToken()
-    ├── 调用 apiService.getHeaders()
-    ├── 调用 wsService.generateId()
-    ├── 调用 poseService.subscribeToPoseUpdates()
-    ├── 调用 healthService.subscribeToHealth()
-    └── 调用 TabManager 实例方法
+test-runner.js:207-443
+  └── testRunner.test(name, category, fn)
+       └── this.tests.push({ name, category, fn, status: 'pending' })
 ```
+
+#### 4.3.2 测试执行路径
+
+```
+test-runner.js:61-83
+  └── runSingleTest(test)
+       ├── Date.now() 计时
+       ├── await test.fn() 执行
+       ├── status = 'pass' / 'fail'
+       └── updateTestDisplay(test) UI 更新
+```
+
+#### 4.3.3 Mock 拦截路径
+
+```
+ui/utils/mock-server.js:235-269
+  └── interceptFetch()
+       └── window.fetch = async (url, options)
+            ├── new URL(url).pathname 提取路径
+            ├── this.endpoints.get(`${method} ${path}`) 查找处理器
+            ├── await delay 模拟延迟
+            └── return new Response(JSON.stringify(data))
+```
+
+#### 4.3.4 WebSocket Mock 路径
+
+```
+ui/utils/mock-server.js:280-396
+  └── interceptWebSocket()
+       └── class MockWebSocket extends EventTarget
+            ├── setTimeout 模拟连接
+            ├── startMockData() 启动数据流
+            │     └── setInterval 1000ms 发送 pose_data
+            └── send(data) 处理 ping/pong
+```
+
+### 4.4 测试覆盖矩阵
+
+| 测试 ID | 名称 | 分类 | 测试目标 | 行号 |
+|--------|------|------|---------|------|
+| T001 | API_CONFIG contains required endpoints | apiConfig | ENDPOINTS 结构 | 208-213 |
+| T002 | buildApiUrl constructs correct URLs | apiConfig | URL 构建 | 215-220 |
+| T003 | buildApiUrl handles path parameters | apiConfig | 路径参数替换 | 222-226 |
+| T004 | buildWsUrl constructs WebSocket URLs | apiConfig | WS URL 构建 | 228-233 |
+| T005 | apiService has required methods | apiService | HTTP 方法存在 | 236-241 |
+| T006 | apiService can set auth token | apiService | 认证设置 | 243-247 |
+| T007 | apiService builds correct headers | apiService | 请求头构建 | 249-255 |
+| T008 | apiService handles interceptors | apiService | 拦截器机制 | 257-273 |
+| T009 | wsService has required methods | websocketService | WS 方法存在 | 276-281 |
+| T010 | wsService generates unique connection IDs | websocketService | ID 生成 | 283-288 |
+| T011 | wsService manages connection state | websocketService | 连接状态 | 290-293 |
+| T012 | poseService has required methods | poseService | 方法存在 | 296-301 |
+| T013 | poseService subscription management | poseService | 订阅管理 | 303-314 |
+| T014 | poseService handles pose updates | poseService | 数据通知 | 316-327 |
+| T015 | healthService has required methods | healthService | 方法存在 | 330-335 |
+| T016 | healthService subscription management | healthService | 订阅管理 | 337-348 |
+| T017 | healthService status checking | healthService | 状态检查 | 350-360 |
+| T018 | TabManager can be instantiated | uiComponent | 实例化 | 363-367 |
+| T019 | TabManager initializes tabs | uiComponent | 初始化 | 369-376 |
+| T020 | TabManager handles tab switching | uiComponent | 标签切换 | 378-395 |
+| T021 | TabManager can enable/disable tabs | uiComponent | 启用/禁用 | 397-406 |
+| T022 | TabManager can show/hide tabs | uiComponent | 显示/隐藏 | 408-416 |
+| T023 | Services can be imported together | integration | 模块导入 | 419-424 |
+| T024 | Services maintain separate state | integration | 状态隔离 | 426-436 |
+| T025 | Configuration is consistent | integration | 配置一致性 | 438-443 |
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 直接依赖模块
+### 5.1 直接依赖
 
-| 依赖路径 | 类型 | 用途 |
+| 依赖文件 | 路径 | 用途 |
 |---------|------|------|
-| `../config/api.config.js` | 配置 | API 端点定义、URL 构建函数 |
-| `../services/api.service.js` | 服务 | HTTP 请求封装、拦截器管理 |
-| `../services/websocket.service.js` | 服务 | WebSocket 连接管理、心跳、重连 |
-| `../services/pose.service.js` | 服务 | 姿态数据获取、流管理 |
-| `../services/health.service.js` | 服务 | 健康检查、监控 |
-| `../components/TabManager.js` | 组件 | 标签页管理组件 |
-| `../utils/mock-server.js` | 工具 | Mock 服务器（仅 integration-test.html） |
-| `../utils/backend-detector.js` | 工具 | 后端可用性检测 |
-| `../app.js` | 应用 | WiFiDensePoseApp 主类 |
+| api.config.js | ../config/api.config.js | API 配置常量 |
+| api.service.js | ../services/api.service.js | HTTP 请求服务 |
+| websocket.service.js | ../services/websocket.service.js | WebSocket 管理 |
+| pose.service.js | ../services/pose.service.js | 姿态数据服务 |
+| health.service.js | ../services/health.service.js | 健康检查服务 |
+| TabManager.js | ../components/TabManager.js | 标签页组件 |
+| mock-server.js | ../utils/mock-server.js | Mock 服务器 |
+| backend-detector.js | ../utils/backend-detector.js | 后端检测 |
+| app.js | ../app.js | 主应用类 |
 
-### 5.2 运行时依赖（浏览器 API）
+### 5.2 运行时依赖
 
-| API | 用途 |
-|-----|------|
-| `fetch` | HTTP 请求（被 Mock 拦截） |
-| `WebSocket` | WebSocket 连接（被 Mock 拦截） |
-| `document` | DOM 操作、事件监听 |
-| `window` | 全局状态、location 获取 |
-| `localStorage` | 潜在的配置持久化 |
-| `performance.now()` | 测试耗时测量 |
-
-### 5.3 被调用方（谁在使用 tests）
-
-```
-调用方分析:
-├── 开发者
-│   ├── 手动打开 test-runner.html 执行测试
-│   └── 手动打开 integration-test.html 进行集成测试
-│
-├── 开发服务器
-│   └── 可能通过脚本启动测试页面
-│
-└── CI/CD 流程（潜在）
-    └── 可通过 Puppeteer/Playwright 加载 test-runner.html 执行自动化测试
-```
-
-### 5.4 配置依赖
+#### 5.2.1 浏览器 API
 
 ```javascript
-// API_CONFIG 关键配置项
-{
-  BASE_URL: window.location.origin,  // 自动检测
-  MOCK_SERVER: {
-    ENABLED: false,      // 默认禁用 Mock
-    AUTO_DETECT: false   // 自动检测关闭
-  },
-  ENDPOINTS: {
-    HEALTH: { SYSTEM: '/health/health', ... },
-    POSE: { CURRENT: '/api/v1/pose/current', ... },
-    STREAM: { WS_POSE: '/api/v1/stream/pose', ... }
-  },
-  WS_CONFIG: {
-    RECONNECT_DELAY: 5000,
-    MAX_RECONNECT_ATTEMPTS: 5,
-    PING_INTERVAL: 30000
-  }
-}
+// DOM API
+document.getElementById()
+document.createElement()
+document.querySelectorAll()
+document.addEventListener('DOMContentLoaded')
+
+// Fetch API
+window.fetch()
+
+// WebSocket API
+window.WebSocket
+
+// URL API
+window.location.origin
+window.location.protocol
+window.location.host
+new URL()
+URLSearchParams
+
+// Console API
+console.log()
+console.error()
+console.warn()
+console.info()
+console.debug()
+
+// Performance API
+performance.now()
+
+// Event API
+Event
+MessageEvent
+CloseEvent
+EventTarget
 ```
+
+### 5.3 配置依赖
+
+```javascript
+// API_CONFIG 关键配置
+API_CONFIG.BASE_URL              // 动态检测 window.location.origin
+API_CONFIG.MOCK_SERVER.ENABLED   // Mock 开关
+API_CONFIG.MOCK_SERVER.AUTO_DETECT // 自动检测开关
+API_CONFIG.WS_CONFIG.RECONNECT_DELAY // 5000ms
+API_CONFIG.WS_CONFIG.MAX_RECONNECT_ATTEMPTS // 5
+```
+
+### 5.4 外部服务依赖
+
+| 服务端点 | 方法 | 用途 | 测试中的 Mock |
+|---------|------|------|--------------|
+| /health/live | GET | 后端存活检测 | ✅ |
+| /health/health | GET | 系统健康状态 | ✅ |
+| /health/ready | GET | 就绪检查 | ✅ |
+| /health/version | GET | 版本信息 | ✅ |
+| /api/v1/info | GET | API 信息 | ✅ |
+| /api/v1/status | GET | 服务状态 | ✅ |
+| /api/v1/pose/current | GET | 当前姿态 | ✅ |
+| /api/v1/pose/zones/summary | GET | 区域摘要 | ✅ |
+| /api/v1/pose/stats | GET | 统计数据 | ✅ |
+| /api/v1/stream/pose | WS | 姿态流 | ✅ |
+| /api/v1/stream/events | WS | 事件流 | ✅ |
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 当前风险点
+### 6.1 当前风险
 
-#### 6.1.1 高风险
+#### 6.1.1 测试覆盖率风险
 
-| 风险 | 描述 | 影响 |
-|-----|------|------|
-| **无自动化 CI 集成** | 测试仅能通过浏览器手动运行 | 无法阻止回归问题进入主分支 |
-| **Mock 与真实后端差异** | Mock 数据格式可能与真实后端不一致 | 测试通过但生产环境出错 |
-| **测试间状态污染** | 测试按类别执行时共享全局状态 | 测试顺序可能影响结果 |
+| 风险项 | 严重程度 | 描述 |
+|-------|---------|------|
+| 无视觉回归测试 | 中 | 缺少 UI 截图对比测试 |
+| 无性能基准测试 | 中 | 缺少 FPS、内存占用测试 |
+| 无跨浏览器测试 | 中 | 仅在 Chrome 验证 |
+| 无 E2E 测试 | 高 | 缺少真实用户流程测试 |
+| 测试数据硬编码 | 低 | Mock 数据使用随机数 |
 
-#### 6.1.2 中风险
+#### 6.1.2 代码质量风险
 
-| 风险 | 描述 | 影响 |
-|-----|------|------|
-| **缺少覆盖率报告** | 无法量化测试覆盖程度 | 难以评估测试充分性 |
-| **异步测试无超时控制** | `runSingleTest` 无超时机制 | 测试可能无限挂起 |
-| **DOM 依赖硬编码** | 测试 HTML 元素 ID 硬编码 | 重构 UI 时测试易损坏 |
+```javascript
+// 风险: 测试间状态污染 (test-runner.js:243-247)
+apiService.setAuthToken('test-token-123');
+// 后续测试可能受此 token 影响
 
-### 6.2 边界条件
+// 风险: 全局状态修改 (test-runner.js:303-314)
+poseService.subscribeToPoseUpdates(() => {});
+// 订阅未在测试后清理
+
+// 风险: Mock 状态残留 (mock-server.js)
+// mockServer 是单例，测试间可能相互影响
+```
+
+#### 6.1.3 依赖风险
+
+| 风险 | 影响 |
+|-----|------|
+| 服务层重构 | 测试用例需要同步更新 |
+| API 端点变更 | Mock 端点需要同步 |
+| 配置结构变更 | 配置测试会失败 |
+
+### 6.2 边界情况
 
 #### 6.2.1 已处理的边界
 
 ```javascript
-// 1. WebSocket 连接状态边界
-if (connection.status !== 'connected') {
-  throw new Error(`Connection ${connectionId} is not connected`);
+// 1. 网络超时 (backend-detector.js:27)
+const timeoutId = setTimeout(() => controller.abort(), 3000);
+
+// 2. 连接重试 (websocket.service.js:18)
+reconnectDelays: [1000, 2000, 4000, 8000, 16000, 30000]
+
+// 3. 消息验证 (pose.service.js:279-285)
+if (this.config.enableValidation) {
+  const validationResult = this.validatePoseMessage(data);
 }
 
-// 2. 后端不可用时的静默处理
-this.getSystemHealth().catch(() => {
-  this._backendUnavailable = true;  // 标记后端不可用，停止轮询
-});
-
-// 3. 重连次数限制
-shouldReconnect(url) {
-  const attempts = this.reconnectAttempts.get(url) || 0;
-  return attempts < this.config.maxReconnectAttempts;
-}
+// 4. 订阅清理 (pose.service.js:259-264)
+return () => {
+  const index = this.poseSubscribers.indexOf(callback);
+  if (index > -1) this.poseSubscribers.splice(index, 1);
+};
 ```
 
 #### 6.2.2 未处理的边界
 
-1. **网络异常恢复测试**：未测试网络断开后恢复的场景
-2. **大数据量测试**：未测试大量人员检测时的性能
-3. **浏览器兼容性**：测试框架依赖现代 ES Module，旧浏览器不支持
-4. **并发测试执行**：当前测试串行执行，未验证并发场景
+```javascript
+// 1. 测试超时机制缺失
+// 当前没有测试级别的超时控制
+
+// 2. 并发测试执行未验证
+// 多个测试同时修改 poseService 状态可能冲突
+
+// 3. 内存泄漏检测缺失
+// 大量测试运行后 DOM 引用可能累积
+
+// 4. 跨域场景未测试
+// CORS 错误处理路径未覆盖
+```
 
 ### 6.3 改进建议
 
-#### 6.3.1 高优先级改进
-
-| 建议 | 实施方案 | 预期收益 |
-|-----|---------|---------|
-| **接入 CI/CD** | 使用 Puppeteer 在 GitHub Actions 中运行测试 | 防止回归，保障代码质量 |
-| **添加测试超时** | 为 `runSingleTest` 添加 5 秒超时 | 防止测试挂起 |
-| **状态隔离** | 每个测试前重置服务状态 | 消除测试间干扰 |
-
-#### 6.3.2 中优先级改进
+#### 6.3.1 短期改进 (1-2 周)
 
 ```javascript
-// 建议：添加测试超时机制
-async runSingleTest(test) {
-  const TIMEOUT = 5000;
-  const timeoutPromise = new Promise((_, reject) => {
-    setTimeout(() => reject(new Error('Test timeout')), TIMEOUT);
-  });
-  
-  try {
-    await Promise.race([test.fn(), timeoutPromise]);
-    test.status = 'pass';
-  } catch (error) {
-    test.status = 'fail';
-    test.error = error.message;
+// 1. 添加测试隔离机制
+class TestRunner {
+  async runSingleTest(test) {
+    // 保存原始状态
+    const originalToken = apiService.authToken;
+    const originalSubscribers = [...poseService.poseSubscribers];
+    
+    try {
+      await test.fn();
+    } finally {
+      // 恢复原始状态
+      apiService.setAuthToken(originalToken);
+      poseService.poseSubscribers = originalSubscribers;
+    }
   }
 }
 
-// 建议：添加覆盖率报告
-// 使用 Istanbul.js 或 c8 生成覆盖率报告
-// 在 CI 中设置覆盖率阈值（如 80%）
+// 2. 添加测试超时
+async runSingleTest(test) {
+  const timeoutMs = 5000;
+  const timeoutPromise = new Promise((_, reject) => 
+    setTimeout(() => reject(new Error('Test timeout')), timeoutMs)
+  );
+  
+  await Promise.race([test.fn(), timeoutPromise]);
+}
+
+// 3. 添加覆盖率报告
+// 使用 Istanbul.js 生成覆盖率数据
 ```
 
-#### 6.3.3 低优先级改进
+#### 6.3.2 中期改进 (1 个月)
 
-| 建议 | 说明 |
-|-----|------|
-| **可视化测试报告** | 生成 HTML 测试报告，包含趋势图表 |
-| **性能基准测试** | 添加 FPS、内存使用等性能指标测试 |
-| **快照测试** | 对 UI 组件进行视觉回归测试 |
-| **模糊测试** | 对 API 输入进行随机数据测试 |
+1. **引入 Playwright/Cypress E2E 测试**
+   - 覆盖完整的用户操作流程
+   - 跨浏览器测试能力
+   - 可视化回归测试
 
-### 6.4 技术债务
+2. **性能测试套件**
+   ```javascript
+   testRunner.test('Pose stream maintains 30 FPS', 'performance', async () => {
+     const fps = await measureFpsDuringStream();
+     testRunner.assert(fps >= 30, `FPS ${fps} below threshold`);
+   });
+   ```
 
-| 债务项 | 严重程度 | 说明 |
-|-------|---------|------|
-| 全局状态依赖 | 中 | `window.app`, `window.mockServer` 全局暴露 |
-| 硬编码选择器 | 低 | `#testOutput`, `#totalTests` 等 ID 硬编码 |
-| 缺乏类型定义 | 低 | 无 TypeScript 类型，IDE 提示有限 |
-| 测试数据固定 | 低 | Mock 数据使用随机数，结果不可重现 |
+3. **契约测试**
+   - 验证前后端 API 契约一致性
+   - 使用 OpenAPI 规范进行验证
+
+#### 6.3.3 长期改进 (3 个月)
+
+1. **测试数据工厂**
+   ```javascript
+   // 使用 faker.js 生成更真实的测试数据
+   const mockPerson = PersonFactory.create({
+     confidence: 0.85,
+     keypointCount: 17
+   });
+   ```
+
+2. **可视化测试报告**
+   - 集成 Allure 报告
+   - 测试历史趋势分析
+   - 失败测试截图
+
+3. **自动化测试流水线**
+   ```yaml
+   # .github/workflows/ui-test.yml
+   - name: Run UI Tests
+     run: |
+       npm run test:unit
+       npm run test:integration
+       npm run test:e2e
+   ```
+
+### 6.4 技术债务追踪
+
+| 债务项 | 优先级 | 预估工作量 |
+|-------|-------|-----------|
+| 测试状态隔离 | 高 | 4h |
+| 超时机制 | 高 | 2h |
+| Mock 数据工厂化 | 中 | 8h |
+| E2E 测试框架 | 中 | 16h |
+| 性能基准测试 | 低 | 8h |
+| 覆盖率报告 | 低 | 4h |
 
 ---
 
 ## 7. 附录
 
-### 7.1 测试用例清单
+### 7.1 代码统计
 
-#### API Configuration Tests (4)
-1. API_CONFIG contains required endpoints
-2. buildApiUrl constructs correct URLs
-3. buildApiUrl handles path parameters
-4. buildWsUrl constructs WebSocket URLs
+| 文件 | 行数 | 功能 |
+|-----|------|------|
+| test-runner.js | 476 | 测试框架核心 |
+| test-runner.html | 228 | 测试界面 |
+| integration-test.html | 578 | 集成测试界面 |
+| **总计** | **1282** | |
 
-#### API Service Tests (4)
-1. apiService has required methods
-2. apiService can set auth token
-3. apiService builds correct headers
-4. apiService handles interceptors
+### 7.2 测试用例统计
 
-#### WebSocket Service Tests (3)
-1. wsService has required methods
-2. wsService generates unique connection IDs
-3. wsService manages connection state
+| 分类 | 用例数 | 占比 |
+|-----|-------|------|
+| apiConfig | 4 | 16% |
+| apiService | 4 | 16% |
+| websocketService | 3 | 12% |
+| poseService | 3 | 12% |
+| healthService | 3 | 12% |
+| uiComponent | 5 | 20% |
+| integration | 3 | 12% |
+| **总计** | **25** | **100%** |
 
-#### Pose Service Tests (3)
-1. poseService has required methods
-2. poseService subscription management
-3. poseService handles pose updates
+### 7.3 相关文档
 
-#### Health Service Tests (3)
-1. healthService has required methods
-2. healthService subscription management
-3. healthService status checking
-
-#### UI Component Tests (5)
-1. TabManager can be instantiated
-2. TabManager initializes tabs
-3. TabManager handles tab switching
-4. TabManager can enable/disable tabs
-5. TabManager can show/hide tabs
-
-#### Integration Tests (3)
-1. Services can be imported together
-2. Services maintain separate state
-3. Configuration is consistent across services
-
-### 7.2 文件变更历史
-
-| 文件 | 行数 | 最后修改 | 主要功能 |
-|-----|------|---------|---------|
-| test-runner.js | 476 | 2025-04-04 | 核心测试框架 |
-| test-runner.html | 228 | 2025-04-04 | 测试运行界面 |
-| integration-test.html | 578 | 2025-04-04 | 集成测试页面 |
-
----
-
-*文档生成时间: 2026-04-05*
-*研究范围: ui/tests/ 目录及其直接依赖*
-*执行器: kimi (k2p5)*
+- `/home/sansha/Github/RuView/ui/README.md` - UI 模块说明
+- `/home/sansha/Github/RuView/ui/TEST_REPORT.md` - 测试报告
+- `/home/sansha/Github/RuView/CLAUDE.md` - 项目架构文档
