@@ -1,8 +1,9 @@
-# v1/src/sensing 目录深度研究文档
+# v1/src/sensing 深度研究文档
 
-**研究范围**: `v1/src/sensing/` 目录及其依赖关系  
-**研究执行器**: kimi (k2p5)  
-**生成时间**: 2026-04-05
+> **研究范围**: `/home/sansha/Github/RuView/v1/src/sensing/`  
+> **研究目标**: 商品WiFi RSSI感知模块 (ADR-013)  
+> **执行器**: kimi (k2p5)  
+> **生成时间**: 2026-04-05
 
 ---
 
@@ -10,135 +11,224 @@
 
 ### 1.1 模块定位
 
-`sensing` 模块是 WiFi-DensePose 项目的**商品级 WiFi 感知子系统**（Commodity WiFi Sensing），对应架构决策记录 ADR-013。该模块利用标准 WiFi 硬件的 RSSI（接收信号强度指示）指标实现人体存在检测和运动分类，无需专用 CSI（信道状态信息）硬件。
+`sensing` 模块是 WiFi-DensePose 项目的**商品WiFi感知子系统**，实现基于标准WiFi硬件的RSSI（接收信号强度指示）人体存在检测与运动分类。该模块是 ADR-013 架构决策记录的具体实现，旨在无需专用CSI硬件的情况下提供基础感知能力。
 
 ### 1.2 核心职责
 
-| 职责域 | 说明 |
-|--------|------|
-| **数据采集** | 从多平台 WiFi 接口收集 RSSI 数据（Linux/Windows/macOS/ESP32） |
-| **特征提取** | 从 RSSI 时间序列提取时域/频域特征 |
-| **运动分类** | 基于规则分类人体存在状态：缺席/静止/活动 |
-| **后端抽象** | 提供统一的后端接口协议，支持能力查询 |
-| **实时流** | WebSocket 服务器向 UI 实时广播感知结果 |
+| 职责 | 描述 |
+|------|------|
+| **数据采集** | 从Linux/Windows/macOS平台的WiFi接口采集RSSI数据 |
+| **特征提取** | 从RSSI时间序列提取时域统计特征和频域谱特征 |
+| **存在检测** | 基于方差阈值检测是否有人存在 |
+| **运动分类** | 将运动状态分类为：缺席(ABSENT)/静止(PRESENT_STILL)/活跃(ACTIVE) |
+| **WebSocket服务** | 提供实时感知数据流服务给前端UI |
+| **ESP32 CSI支持** | 通过UDP接收ESP32的CSI数据并解析(ADR-018) |
 
-### 1.3 与 CSI 感知的关系
+### 1.3 架构层级
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                    WiFi-DensePose 系统                      │
-├─────────────────────────────────────────────────────────────┤
-│  高保真感知 (CSI)          │  商品级感知 (RSSI)             │
-│  ─────────────────         │  ─────────────────             │
-│  • CSI 硬件提取器          │  • RSSI 采集器                 │
-│  • DensePose 姿态估计      │  • 特征提取器                  │
-│  • 呼吸/位置/姿态检测      │  • 存在/运动检测               │
-│  • v1/src/hardware/        │  • v1/src/sensing/  ← 本模块   │
-└─────────────────────────────────────────────────────────────┘
+│                    WebSocket Server (ws_server.py)           │
+│  ┌─────────────┐    ┌──────────────┐    ┌──────────────┐   │
+│  │ ESP32 UDP   │    │ Platform     │    │ Simulated    │   │
+│  │ Collector   │    │ Collectors   │    │ Collector    │   │
+│  └──────┬──────┘    └──────┬───────┘    └──────┬───────┘   │
+└─────────┼──────────────────┼───────────────────┼───────────┘
+          │                  │                   │
+          └──────────────────┴───────────────────┘
+                             │
+                    ┌────────▼────────┐
+                    │  RingBuffer     │  ← 线程安全环形缓冲区
+                    └────────┬────────┘
+                             │
+                    ┌────────▼────────┐
+                    │ FeatureExtractor│  ← 时域/频域特征提取
+                    └────────┬────────┘
+                             │
+                    ┌────────▼────────┐
+                    │   Classifier    │  ← 存在/运动分类
+                    └────────┬────────┘
+                             │
+                    ┌────────▼────────┐
+                    │ SensingResult   │  ← 感知结果输出
+                    └─────────────────┘
 ```
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 功能矩阵
+### 2.1 数据采集层 (rssi_collector.py)
 
-| 功能组件 | 源文件 | 核心目的 | 能力等级 |
-|----------|--------|----------|----------|
-| **RSSI 采集器** | `rssi_collector.py` | 多平台 RSSI 数据收集与缓冲 | PRESENCE, MOTION |
-| **特征提取器** | `feature_extractor.py` | 时域统计 + 频域谱分析 + 变点检测 | PRESENCE, MOTION |
-| **分类器** | `classifier.py` | 规则-based 运动状态分类 | PRESENCE, MOTION |
-| **后端接口** | `backend.py` | 统一后端协议与能力管理 | PRESENCE, MOTION |
-| **WebSocket 服务** | `ws_server.py` | 实时数据流与可视化 | PRESENCE, MOTION |
-| **macOS 工具** | `mac_wifi.swift` | CoreWLAN 桥接工具 | PRESENCE, MOTION |
+#### 2.1.1 LinuxWifiCollector
+- **目的**: 在Linux系统上通过 `/proc/net/wireless` 和 `iw` 命令采集真实RSSI数据
+- **数据源**:
+  - `/proc/net/wireless`: RSSI、噪声、链路质量
+  - `iw dev <iface> station dump`: TX/RX字节数、重试计数
+- **采样率**: 可配置，默认10Hz
+- **平台限制**: 需要Linux无线子系统，在Docker/WSL/无头服务器上可能不可用
 
-### 2.2 能力枚举
+#### 2.1.2 WindowsWifiCollector
+- **目的**: 在Windows系统上通过 `netsh wlan show interfaces` 采集RSSI
+- **数据源**: netsh命令输出（RSSI dBm、信号质量百分比）
+- **采样率限制**: 默认2Hz（netsh命令执行慢，约200-400ms/次）
+- **特点**: 噪声底通过估算获得，TX/RX字节为合成计数器
+
+#### 2.1.3 MacosWifiCollector
+- **目的**: 在macOS上通过CoreWLAN框架采集RSSI
+- **实现方式**: 调用Swift编译的辅助程序 `mac_wifi.swift`
+- **数据源**: CoreWLAN的 `CWWiFiClient.shared().interface()`
+- **输出格式**: JSON行，包含timestamp、rssi、noise、tx_rate
+
+#### 2.1.4 SimulatedCollector
+- **目的**: 用于测试和开发的确定性模拟数据生成器
+- **信号组成**:
+  - 基线RSSI（默认-50 dBm）
+  - 可选正弦分量（频率/幅度可配置，默认0.3Hz呼吸频率）
+  - 可选阶跃变化（用于变点检测测试）
+  - 确定性高斯噪声（种子化PRNG）
+
+#### 2.1.5 create_collector 工厂函数 (ADR-049)
+- **目的**: 自动检测平台并创建最合适的采集器
+- **优先级**: ESP32 UDP > Linux > Windows > macOS > Simulated
+- **特性**: 永不抛出异常，总是返回可用的采集器
+
+### 2.2 特征提取层 (feature_extractor.py)
+
+#### 2.2.1 时域特征
+| 特征 | 计算方法 | 用途 |
+|------|----------|------|
+| mean | `np.mean(rssi)` | 平均信号强度 |
+| variance | `np.var(rssi, ddof=1)` | **存在检测核心指标** |
+| std | `np.std(rssi, ddof=1)` | 信号波动程度 |
+| skewness | `scipy.stats.skew` | 分布偏态 |
+| kurtosis | `scipy.stats.kurtosis` | 分布峰态 |
+| range | `np.ptp(rssi)` | 峰峰值 |
+| iqr | `np.percentile([75,25])` | 四分位距 |
+
+#### 2.2.2 频域特征
+| 特征 | 计算方法 | 用途 |
+|------|----------|------|
+| dominant_freq_hz | FFT峰值频率 | 主要运动频率 |
+| breathing_band_power | 0.1-0.5Hz带功率 | 呼吸检测 |
+| motion_band_power | 0.5-3.0Hz带功率 | **运动检测核心指标** |
+| total_spectral_power | 全频谱功率 | 信号总能量 |
+
+**FFT处理流程**:
+1. 去直流（减去均值）
+2. 应用Hann窗减少频谱泄漏
+3. 计算实数FFT (`scipy.fft.rfft`)
+4. 计算功率谱密度 (PSD)
+5. 提取指定频带功率
+
+#### 2.2.3 变点检测 (CUSUM)
+- **算法**: CUSUM (Cumulative Sum) 累积和变点检测
+- **用途**: 检测RSSI信号的突然变化（如人进入/离开房间）
+- **参数**:
+  - `cusum_threshold`: 检测阈值（标准差倍数，默认3.0）
+  - `cusum_drift`: 漂移允许量（标准差倍数，默认0.5）
+- **实现**: 同时检测正向和负向偏移
+
+### 2.3 分类层 (classifier.py)
+
+#### 2.3.1 分类规则
 
 ```python
-class Capability(Enum):
-    PRESENCE = auto()      # ✓ 支持：人体存在检测
-    MOTION = auto()        # ✓ 支持：运动级别分类
-    RESPIRATION = auto()   # ✗ 不支持：需要 CSI
-    LOCATION = auto()      # ✗ 不支持：需要 CSI
-    POSE = auto()          # ✗ 不支持：需要 DensePose
+if variance < presence_variance_threshold:
+    level = ABSENT                    # 无人
+elif motion_band_power >= motion_energy_threshold:
+    level = ACTIVE                    # 有人且运动
+else:
+    level = PRESENT_STILL             # 有人但静止
 ```
 
-### 2.3 分类规则
+#### 2.3.2 置信度计算
+置信度由三部分加权组成（总和[0,1]）：
 
-| 运动级别 | 判定条件 | 典型场景 |
-|----------|----------|----------|
-| `ABSENT` | 方差 < 存在阈值 | 房间无人 |
-| `PRESENT_STILL` | 方差 ≥ 阈值 且 运动能量 < 阈值 | 有人静坐 |
-| `ACTIVE` | 方差 ≥ 阈值 且 运动能量 ≥ 阈值 | 有人走动 |
+| 成分 | 权重 | 计算方式 |
+|------|------|----------|
+| Base | 60% | 方差与阈值的比值 |
+| Spectral | 20% | 相关频带能量与阈值比值 |
+| Agreement | 20% | 多接收器结果一致性 |
+
+#### 2.3.3 阈值配置
+- `presence_variance_threshold`: 0.5 dBm²（存在检测阈值）
+- `motion_energy_threshold`: 0.1（运动能量阈值）
+
+### 2.4 后端接口层 (backend.py)
+
+#### 2.4.1 Capability 枚举
+定义了5级感知能力：
+- `PRESENCE`: 存在检测（商品WiFi支持）
+- `MOTION`: 运动分类（商品WiFi支持）
+- `RESPIRATION`: 呼吸检测（需要CSI硬件）
+- `LOCATION`: 定位（需要CSI硬件）
+- `POSE`: 姿态估计（需要CSI硬件+DensePose）
+
+#### 2.4.2 CommodityBackend
+- 将采集器、提取器、分类器组合成完整管道
+- 支持的能力: `{PRESENCE, MOTION}`
+- 提供 `get_result()` 一站式获取分类结果
+
+### 2.5 WebSocket服务层 (ws_server.py)
+
+#### 2.5.1 功能
+- 提供 `ws://localhost:8765` WebSocket端点
+- 每500ms广播一次感知更新
+- 支持信号场可视化数据生成
+
+#### 2.5.2 数据源优先级
+1. ESP32 UDP端口5005（ADR-018二进制帧）
+2. Windows WiFi（netsh）
+3. Linux WiFi（/proc/net/wireless）
+4. 模拟采集器（回退）
+
+#### 2.5.3 ESP32 UDP采集器
+- **协议**: ADR-018二进制格式
+- **头部结构**: magic(4) + node_id(1) + n_ant(1) + n_sc(2) + freq(4) + seq(4) + rssi(1) + noise(1) + reserved(2) = 20字节
+- **Magic**: 0xC5110001
+- **I/Q数据**: 头部后紧跟n_ant*n_sc个I/Q对（每个1字节有符号）
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 数据流架构
+### 3.1 关键数据结构
 
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│                         感知数据流水线                               │
-├─────────────────────────────────────────────────────────────────────┤
-│                                                                     │
-│  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐          │
-│  │   Collector  │───→│  Extractor   │───→│  Classifier  │          │
-│  │  (RSSI 采集)  │    │ (特征提取)   │    │  (分类决策)  │          │
-│  └──────────────┘    └──────────────┘    └──────────────┘          │
-│         │                   │                   │                  │
-│         ▼                   ▼                   ▼                  │
-│  ┌──────────────────────────────────────────────────────────┐     │
-│  │              CommodityBackend (后端封装)                  │     │
-│  └──────────────────────────────────────────────────────────┘     │
-│                              │                                      │
-│                              ▼                                      │
-│  ┌──────────────────────────────────────────────────────────┐     │
-│  │         SensingWebSocketServer (WebSocket 服务)           │     │
-│  │                   ws://localhost:8765                    │     │
-│  └──────────────────────────────────────────────────────────┘     │
-│                                                                     │
-└─────────────────────────────────────────────────────────────────────┘
-```
-
-### 3.2 关键数据结构
-
-#### 3.2.1 WifiSample (原始样本)
-
+#### 3.1.1 WifiSample (rssi_collector.py:34)
 ```python
 @dataclass(frozen=True)
 class WifiSample:
-    timestamp: float          # UNIX 时间戳 (秒)
-    rssi_dbm: float           # 信号强度 (dBm)
-    noise_dbm: float          # 噪声基底 (dBm)
+    timestamp: float          # UNIX epoch秒
+    rssi_dbm: float           # 接收信号强度 (dBm)
+    noise_dbm: float          # 噪声底 (dBm)
     link_quality: float       # 链路质量 0-1
-    tx_bytes: int             # 累计发送字节
-    rx_bytes: int             # 累计接收字节
-    retry_count: int          # 重试计数
-    interface: str            # 接口名称
+    tx_bytes: int             # 累积发送字节
+    rx_bytes: int             # 累积接收字节
+    retry_count: int          # 累积重试计数
+    interface: str            # WiFi接口名
 ```
 
-#### 3.2.2 RssiFeatures (提取特征)
-
+#### 3.1.2 RssiFeatures (feature_extractor.py:29)
 ```python
 @dataclass
 class RssiFeatures:
-    # 时域特征
-    mean: float = 0.0              # 均值
-    variance: float = 0.0          # 方差 (存在检测关键)
-    std: float = 0.0               # 标准差
-    skewness: float = 0.0          # 偏度
-    kurtosis: float = 0.0          # 峰度
-    range: float = 0.0             # 极差
-    iqr: float = 0.0               # 四分位距
+    # 时域
+    mean: float = 0.0
+    variance: float = 0.0
+    std: float = 0.0
+    skewness: float = 0.0
+    kurtosis: float = 0.0
+    range: float = 0.0
+    iqr: float = 0.0
     
-    # 频域特征
-    dominant_freq_hz: float = 0.0       # 主导频率
-    breathing_band_power: float = 0.0   # 呼吸带能量 (0.1-0.5 Hz)
-    motion_band_power: float = 0.0      # 运动带能量 (0.5-3.0 Hz)
-    total_spectral_power: float = 0.0   # 总谱功率
+    # 频域
+    dominant_freq_hz: float = 0.0
+    breathing_band_power: float = 0.0   # 0.1-0.5 Hz
+    motion_band_power: float = 0.0      # 0.5-3.0 Hz
+    total_spectral_power: float = 0.0
     
-    # 变点检测
+    # 变点
     change_points: List[int] = field(default_factory=list)
     n_change_points: int = 0
     
@@ -148,165 +238,58 @@ class RssiFeatures:
     sample_rate_hz: float = 0.0
 ```
 
-#### 3.2.3 SensingResult (分类结果)
-
+#### 3.1.3 SensingResult (classifier.py:34)
 ```python
 @dataclass
 class SensingResult:
-    motion_level: MotionLevel     # 运动级别枚举
-    confidence: float             # 置信度 0.0-1.0
-    presence_detected: bool       # 存在检测结果
-    rssi_variance: float          # RSSI 方差
-    motion_band_energy: float     # 运动带能量
-    breathing_band_energy: float  # 呼吸带能量
-    n_change_points: int          # 变点数量
-    details: str = ""             # 详细说明
+    motion_level: MotionLevel         # ABSENT/PRESENT_STILL/ACTIVE
+    confidence: float                 # 0.0-1.0
+    presence_detected: bool
+    rssi_variance: float
+    motion_band_energy: float
+    breathing_band_energy: float
+    n_change_points: int
+    details: str = ""                 # 人类可读详情
 ```
 
-### 3.3 关键算法实现
+### 3.2 关键流程
 
-#### 3.3.1 CUSUM 变点检测
-
-```python
-def cusum_detect(
-    signal: NDArray[np.float64],
-    target: float,        # 目标均值
-    threshold: float,     # 检测阈值
-    drift: float,         # 漂移容限
-) -> List[int]:
-    """
-    累积和变点检测算法
-    检测信号均值的突变（上升/下降）
-    """
-    s_pos = 0.0  # 正向累积统计量
-    s_neg = 0.0  # 负向累积统计量
-    change_points = []
-    
-    for i, value in enumerate(signal):
-        deviation = value - target
-        s_pos = max(0.0, s_pos + deviation - drift)
-        s_neg = max(0.0, s_neg - deviation - drift)
-        
-        if s_pos > threshold or s_neg > threshold:
-            change_points.append(i)
-            s_pos = 0.0  # 重置
-            s_neg = 0.0
-    
-    return change_points
+#### 3.2.1 数据采集流程
+```
+start() → _sample_loop() → _read_sample() → _buffer.append()
+                              ↓
+                    ┌─────────┴─────────┐
+                    ↓                   ↓
+            _read_proc_wireless()  _read_iw_station()
+            (/proc/net/wireless)   (iw dev station dump)
 ```
 
-**默认参数**:
-- `cusum_threshold = 3.0` (标准差倍数)
-- `cusum_drift = 0.5` (标准差倍数)
-
-#### 3.3.2 频域特征提取
-
-```python
-def _compute_frequency_domain(rssi, sample_rate, features):
-    # 1. 去直流 (零均值化)
-    signal = rssi - np.mean(rssi)
-    
-    # 2. 应用 Hann 窗减少频谱泄漏
-    window = np.hanning(len(rssi))
-    windowed = signal * window
-    
-    # 3. 实数 FFT
-    fft_vals = scipy_fft.rfft(windowed)
-    freqs = scipy_fft.rfftfreq(n, d=1.0/sample_rate)
-    
-    # 4. 功率谱密度
-    psd = (np.abs(fft_vals) ** 2) / n
-    
-    # 5. 带功率计算
-    features.breathing_band_power = _band_power(freqs, psd, 0.1, 0.5)
-    features.motion_band_power = _band_power(freqs, psd, 0.5, 3.0)
+#### 3.2.2 特征提取流程
+```
+extract(samples) → _trim_to_window() → 
+    ├─ _compute_time_domain(rssi, features)
+    ├─ _compute_frequency_domain(rssi, sample_rate, features)
+    └─ _compute_change_points(rssi, features)
 ```
 
-#### 3.3.3 置信度计算
-
-```python
-def _compute_confidence(variance, motion_energy, breathing_energy, level, other_results):
-    # 基础置信度 (60%): 方差与阈值的偏离程度
-    if level == MotionLevel.ABSENT:
-        base = max(0.0, 1.0 - variance / threshold)
-    else:
-        base = min(1.0, variance / threshold)
-    
-    # 频谱置信度 (20%): 对应频带能量
-    if level == MotionLevel.ACTIVE:
-        spectral = min(1.0, motion_energy / threshold)
-    elif level == MotionLevel.PRESENT_STILL:
-        spectral = min(1.0, breathing_energy / threshold)
-    else:
-        spectral = 1.0
-    
-    # 跨接收器一致性 (20%): 多接收器结果匹配度
-    if other_results:
-        same_level = sum(1 for r in other_results if r.motion_level == level)
-        agreement = (same_level + 1) / (len(other_results) + 1)
-    else:
-        agreement = 1.0
-    
-    return 0.6 * base + 0.2 * spectral + 0.2 * agreement
+#### 3.2.3 分类流程
+```
+classify(features) → 
+    ├─ presence = variance >= threshold
+    ├─ level = ABSENT/ACTIVE/PRESENT_STILL
+    └─ _compute_confidence(...) → weighted(base, spectral, agreement)
 ```
 
-### 3.4 多平台采集实现
-
-#### 3.4.1 Linux (`LinuxWifiCollector`)
-
-| 数据源 | 路径/命令 | 提取字段 |
-|--------|-----------|----------|
-| 无线统计 | `/proc/net/wireless` | signal, noise, quality |
-| 站信息 | `iw dev <iface> station dump` | tx_bytes, rx_bytes, tx_retries |
-
-**解析格式**:
+#### 3.2.4 完整管道流程
 ```
-Inter-| sta-|   Quality        |   Discarded packets
- face | tus | link level noise | nwid crypt frag retry misc
- wlan0: 0000  60.  -50.  -95.       0      0      0      0      0
+CommodityBackend.get_result() →
+    ├─ get_features() → collector.get_samples() → extractor.extract()
+    └─ classifier.classify(features) → SensingResult
 ```
 
-#### 3.4.2 Windows (`WindowsWifiCollector`)
+### 3.3 线程安全机制
 
-| 数据源 | 命令 | 限制 |
-|--------|------|------|
-| 接口信息 | `netsh wlan show interfaces` | RSSI 更新慢 (~200-400ms) |
-
-**采样率限制**: 默认 2Hz（netsh 调用开销大）
-
-#### 3.4.3 macOS (`MacosWifiCollector`)
-
-| 数据源 | 实现方式 | 依赖 |
-|--------|----------|------|
-| CoreWLAN | Swift 辅助程序 (`mac_wifi.swift`) | Xcode Command Line Tools |
-
-**Swift 程序输出格式**:
-```json
-{"timestamp": 1234567.89, "rssi": -50, "noise": -90, "tx_rate": 866.0}
-```
-
-#### 3.4.4 ESP32 UDP (`Esp32UdpCollector` in ws_server.py)
-
-| 特性 | 说明 |
-|------|------|
-| 协议 | ADR-018 二进制帧格式 |
-| 端口 | UDP 5005 |
-| Magic | `0xC5110001` |
-| 数据 | I/Q 样本 + RSSI + 噪声 |
-
-**帧头结构** (20 bytes):
-```
-┌──────────┬─────────┬─────────┬─────────┬─────────┬─────────┬─────────┬─────────┐
-│  magic   │ node_id │ n_ant   │  n_sc   │ freq_mhz│   seq   │  rssi   │  noise  │
-│  4 bytes │ 1 byte  │ 1 byte  │ 2 bytes │ 4 bytes │ 4 bytes │ 1 byte  │ 1 byte  │
-│0xC5110001│         │         │         │         │         │  (i8)   │  (i8)   │
-└──────────┴─────────┴─────────┴─────────┴─────────┴─────────┴─────────┴─────────┘
-```
-
-### 3.5 线程安全设计
-
-#### 3.5.1 RingBuffer (线程安全环形缓冲)
-
+#### 3.3.1 RingBuffer (rssi_collector.py:52)
 ```python
 class RingBuffer:
     def __init__(self, max_size: int):
@@ -317,28 +300,43 @@ class RingBuffer:
         with self._lock:
             self._buf.append(sample)
     
-    def get_last_n(self, n: int) -> List[WifiSample]:
+    def get_all(self) -> List[WifiSample]:
         with self._lock:
-            items = list(self._buf)
-            return items[-n:] if n < len(items) else items
+            return list(self._buf)
 ```
 
-#### 3.5.2 采集线程模型
+所有采集器使用守护线程 (`daemon=True`) 运行采样循环，确保主程序退出时自动终止。
 
+### 3.4 协议与命令
+
+#### 3.4.1 Linux /proc/net/wireless 格式
 ```
-主线程                    采集线程 (daemon)
-   │                           │
-   │  start() ────────────────→│
-   │                           │  while running:
-   │                           │    sample = _read_sample()
-   │                           │    buffer.append(sample)
-   │                           │    sleep(1/rate)
-   │                           │
-   │  get_samples() ──────────→│  复制缓冲区快照
-   │  ← 返回样本列表            │
-   │                           │
-   │  stop() ─────────────────→│  running = False
-   │                           │  join(timeout=2s)
+Inter-| sta-|   Quality        |   Discarded packets
+ face | tus | link level noise | nwid crypt frag retry misc
+ wlan0:  0000  60.  -50.  -95.        0      0      0      0      0
+```
+解析逻辑: 按空格分割，parts[2]=quality, parts[3]=signal, parts[4]=noise
+
+#### 3.4.2 Windows netsh wlan show interfaces 格式
+```
+    Name                   : Wi-Fi
+    State                  : connected
+    RSSI                   : -55
+    Signal                 : 85%
+```
+解析逻辑: 查找"RSSI"和"Signal"开头的行
+
+#### 3.4.3 ESP32 ADR-018 二进制帧格式
+```
++--------+--------+--------+--------+--------+--------+--------+--------+
+| Magic (4B)      | node_id| n_ant  | n_sc (2B)     | freq_mhz (4B)   |
++--------+--------+--------+--------+--------+--------+--------+--------+
+| sequence (4B)   | rssi   | noise  | reserved (2B) | I/Q data...     |
++--------+--------+--------+--------+--------+--------+--------+--------+
+
+Magic: 0xC5110001 (小端)
+Header size: 20 bytes
+I/Q data: n_ant * n_sc 对，每对2字节有符号整数
 ```
 
 ---
@@ -347,119 +345,114 @@ class RingBuffer:
 
 ### 4.1 文件清单
 
-| 文件 | 行数 | 职责 | 关键类/函数 |
-|------|------|------|-------------|
-| `__init__.py` | 58 | 模块导出 | `__all__` 定义 |
-| `rssi_collector.py` | 843 | 多平台采集 | `LinuxWifiCollector`, `WindowsWifiCollector`, `MacosWifiCollector`, `SimulatedCollector`, `RingBuffer`, `create_collector()` |
-| `feature_extractor.py` | 331 | 特征提取 | `RssiFeatureExtractor`, `RssiFeatures`, `cusum_detect()`, `_band_power()` |
-| `classifier.py` | 201 | 运动分类 | `PresenceClassifier`, `MotionLevel`, `SensingResult` |
-| `backend.py` | 165 | 后端接口 | `CommodityBackend`, `SensingBackend`, `Capability` |
-| `ws_server.py` | 519 | WebSocket 服务 | `SensingWebSocketServer`, `Esp32UdpCollector`, `generate_signal_field()` |
-| `mac_wifi.swift` | 34 | macOS 工具 | CoreWLAN 桥接程序 |
+| 文件 | 行数 | 职责 |
+|------|------|------|
+| `__init__.py` | 58 | 模块导出，ADR-013说明文档 |
+| `rssi_collector.py` | 843 | 多平台RSSI采集器实现 |
+| `feature_extractor.py` | 331 | 特征提取与CUSUM变点检测 |
+| `classifier.py` | 201 | 存在/运动分类器 |
+| `backend.py` | 165 | 后端接口与CommodityBackend |
+| `ws_server.py` | 519 | WebSocket服务器与ESP32 UDP采集 |
+| `mac_wifi.swift` | 34 | macOS CoreWLAN辅助程序 |
 
-### 4.2 关键代码路径
-
-#### 4.2.1 完整感知流程
+### 4.2 核心类继承关系
 
 ```
-v1/src/sensing/backend.py:134-144
-    CommodityBackend.get_result()
-        ├── v1/src/sensing/backend.py:115-126
-        │   CommodityBackend.get_features()
-        │       ├── rssi_collector.py:161-172
-        │       │   collector.get_samples(n=window*rate)
-        │       └── feature_extractor.py:91-131
-        │           RssiFeatureExtractor.extract()
-        │               ├── _trim_to_window()          (时间窗裁剪)
-        │               ├── _compute_time_domain()     (时域统计)
-        │               ├── _compute_frequency_domain() (频域分析)
-        │               └── _compute_change_points()   (CUSUM 变点)
-        └── v1/src/sensing/classifier.py:95-151
-            PresenceClassifier.classify()
-                ├── _compute_confidence()              (置信度计算)
-                └── SensingResult(...)                 (结果封装)
+WifiCollector (Protocol)
+    ├── LinuxWifiCollector
+    ├── WindowsWifiCollector
+    ├── MacosWifiCollector
+    └── SimulatedCollector
+
+SensingBackend (Protocol)
+    └── CommodityBackend
 ```
 
-#### 4.2.2 WebSocket 数据流
+### 4.3 关键函数路径
 
+#### 数据采集
+- `LinuxWifiCollector._read_proc_wireless()` (rssi_collector.py:259)
+- `LinuxWifiCollector._read_iw_station()` (rssi_collector.py:282)
+- `WindowsWifiCollector._read_sample()` (rssi_collector.py:581)
+- `MacosWifiCollector._sample_loop()` (rssi_collector.py:709)
+- `Esp32UdpCollector._parse_and_store()` (ws_server.py:146)
+
+#### 特征提取
+- `RssiFeatureExtractor._compute_time_domain()` (feature_extractor.py:176)
+- `RssiFeatureExtractor._compute_frequency_domain()` (feature_extractor.py:196)
+- `RssiFeatureExtractor._compute_change_points()` (feature_extractor.py:246)
+- `cusum_detect()` (feature_extractor.py:288)
+- `_band_power()` (feature_extractor.py:277)
+
+#### 分类
+- `PresenceClassifier.classify()` (classifier.py:95)
+- `PresenceClassifier._compute_confidence()` (classifier.py:153)
+
+### 4.4 配置常量
+
+```python
+# ws_server.py
+HOST = "localhost"
+PORT = 8765
+TICK_INTERVAL = 0.5          # 广播间隔
+SIGNAL_FIELD_GRID = 20       # 信号场网格大小
+ESP32_UDP_PORT = 5005        # ESP32数据端口
+
+# feature_extractor.py (默认值)
+window_seconds = 30.0
+cusum_threshold = 3.0
+cusum_drift = 0.5
+
+# classifier.py (默认值)
+presence_variance_threshold = 0.5
+motion_energy_threshold = 0.1
+
+# rssi_collector.py (默认值)
+sample_rate_hz = 10.0
+buffer_seconds = 120
 ```
-v1/src/sensing/ws_server.py:426-456
-    SensingWebSocketServer._tick_loop()
-        ├── get_samples(n=window*rate)          (采集)
-        ├── extractor.extract()                  (特征)
-        ├── classifier.classify()                (分类)
-        ├── _build_message()                     (构建 JSON)
-        │   └── generate_signal_field()          (信号场可视化)
-        └── _broadcast(message)                  (广播到客户端)
-```
-
-#### 4.2.3 采集器工厂 (ADR-049)
-
-```
-v1/src/sensing/rssi_collector.py:770-843
-    create_collector(preferred="auto")
-        ├── 平台检测: platform.system()
-        ├── Linux: LinuxWifiCollector.is_available() → 检查 /proc/net/wireless
-        ├── Windows: WindowsWifiCollector → 测试 netsh 调用
-        ├── macOS: MacosWifiCollector → 检查 swiftc
-        └── 降级: SimulatedCollector (始终可用)
-```
-
-### 4.3 默认配置参数
-
-| 参数 | 默认值 | 位置 | 说明 |
-|------|--------|------|------|
-| `sample_rate_hz` | 10.0 | collector | 采样率 (Linux/macOS) |
-| `sample_rate_hz` | 2.0 | WindowsCollector | Windows 采样率限制 |
-| `buffer_seconds` | 120 | collector | 环形缓冲时长 |
-| `window_seconds` | 30.0 | extractor | 特征提取窗口 |
-| `cusum_threshold` | 3.0 | extractor | CUSUM 阈值 (标准差倍数) |
-| `cusum_drift` | 0.5 | extractor | CUSUM 漂移容限 |
-| `presence_variance_threshold` | 0.5 | classifier | 存在检测方差阈值 (dBm²) |
-| `motion_energy_threshold` | 0.1 | classifier | 运动能量阈值 |
-| `TICK_INTERVAL` | 0.5 | ws_server | WebSocket 广播间隔 |
-| `ESP32_UDP_PORT` | 5005 | ws_server | ESP32 监听端口 |
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 内部依赖
+### 5.1 Python依赖
+
+| 包 | 用途 | 文件 |
+|----|------|------|
+| numpy | 数值计算、FFT | feature_extractor.py, rssi_collector.py |
+| scipy | FFT、统计函数 | feature_extractor.py |
+| websockets | WebSocket服务器 | ws_server.py |
+
+### 5.2 系统依赖
+
+| 平台 | 依赖 | 用途 |
+|------|------|------|
+| Linux | `/proc/net/wireless` | RSSI读取 |
+| Linux | `iw` 命令 | TX/RX统计 |
+| Windows | `netsh wlan` | RSSI读取 |
+| macOS | `swiftc` | 编译CoreWLAN辅助程序 |
+| macOS | CoreWLAN框架 | WiFi接口访问 |
+
+### 5.3 内部模块依赖
 
 ```
 sensing/
-    ├── rssi_collector.py      (无内部依赖)
-    ├── feature_extractor.py   → rssi_collector.WifiSample
-    ├── classifier.py          → feature_extractor.RssiFeatures
-    ├── backend.py             → collector, extractor, classifier
-    └── ws_server.py           → collector, extractor, classifier
+    ├── rssi_collector.py (无内部依赖)
+    ├── feature_extractor.py → rssi_collector.WifiSample
+    ├── classifier.py → feature_extractor.RssiFeatures
+    ├── backend.py → classifier, feature_extractor, rssi_collector
+    └── ws_server.py → rssi_collector, feature_extractor, classifier
 ```
 
-### 5.2 外部依赖
+### 5.4 外部调用方
 
-| 依赖 | 用途 | 导入位置 |
-|------|------|----------|
-| `numpy` | 数值计算、FFT | feature_extractor, rssi_collector, ws_server |
-| `scipy.fft` | 频域分析 | feature_extractor |
-| `scipy.stats` | 统计量计算 | feature_extractor |
-| `websockets` | WebSocket 服务 | ws_server (运行时检查) |
-
-### 5.3 调用方分析
-
-| 调用方 | 路径 | 使用方式 |
-|--------|------|----------|
-| 单元测试 | `v1/tests/unit/test_sensing.py` | 全模块测试 |
-| 集成测试 | `v1/tests/integration/test_windows_live_sensing.py` | Windows 实时测试 |
-| 监控工具 | `v1/tests/integration/live_sense_monitor.py` | 实时感知监控 |
-| CLI 入口 | `v1/src/sensing/ws_server.py:__main__` | WebSocket 服务器 |
-
-### 5.4 系统命令依赖
-
-| 平台 | 命令 | 用途 | 失败处理 |
-|------|------|------|----------|
-| Linux | `iw dev <iface> station dump` | 获取 TX/RX 字节 | 返回 0,0,0 |
-| Windows | `netsh wlan show interfaces` | 获取 RSSI | 抛出 RuntimeError |
-| macOS | `swiftc` | 编译辅助程序 | 抛出 RuntimeError |
+| 调用方 | 用途 |
+|--------|------|
+| `v1/tests/unit/test_sensing.py` | 单元测试 |
+| `v1/tests/integration/test_windows_live_sensing.py` | Windows集成测试 |
+| `v1/tests/integration/live_sense_monitor.py` | 实时监控工具 |
+| `v1/tests/unit/test_esp32_binary_parser.py` | ESP32协议测试 |
 
 ---
 
@@ -467,140 +460,186 @@ sensing/
 
 ### 6.1 已知风险
 
-| 风险 | 严重程度 | 描述 | 缓解措施 |
-|------|----------|------|----------|
-| **Windows 采样率限制** | 中 | netsh 调用慢，最大 2Hz | 降低期望，使用更长窗口 |
-| **macOS 编译依赖** | 中 | 需要 Xcode Command Line Tools | 清晰错误提示，文档说明 |
-| **RSSI 量化误差** | 中 | 部分网卡 RSSI 为整数值 | 降低分类阈值 |
-| **单线程采集阻塞** | 低 | 采集线程异常可能终止采样 | try/except 捕获，日志记录 |
-| **ESP32 数据格式** | 低 | 依赖特定二进制协议 | 协议版本检查 (magic) |
+#### 6.1.1 平台兼容性问题
+| 风险 | 影响 | 缓解措施 |
+|------|------|----------|
+| `/proc/net/wireless` 不存在 | Linux采集失败 | 自动回退到SimulatedCollector |
+| `iw` 命令未安装 | TX/RX统计缺失 | 返回0值，不中断采集 |
+| netsh执行慢(>400ms) | Windows采样率受限 | 默认限制2Hz，超时处理 |
+| swiftc未安装 | macOS采集失败 | 运行时检查，清晰错误信息 |
+| WSL无无线子系统 | Linux采集失败 | is_available()检测，自动回退 |
+
+#### 6.1.2 数据质量问题
+| 风险 | 描述 |
+|------|------|
+| RSSI量化 | Windows netsh可能返回离散化的RSSI值 |
+| 采样率不稳定 | 系统负载高时采样间隔可能抖动 |
+| 多径干扰 | RSSI对环境变化敏感，可能产生误报 |
+| 静态环境 | 无人时也可能因环境变化产生方差 |
+
+#### 6.1.3 线程安全问题
+- RingBuffer使用threading.Lock，但在高并发下可能成为瓶颈
+- 守护线程在程序异常退出时可能无法正确清理资源
 
 ### 6.2 边界条件
 
-| 边界 | 行为 | 代码位置 |
-|------|------|----------|
-| 样本数 < 4 | 返回空特征 | feature_extractor.py:98-102 |
-| 常数信号 (std=0) | 偏度/峰度=0，无变点 | feature_extractor.py:184-189 |
-| 窗口内无数据 | 返回空列表 | rssi_collector.py:71-72 |
-| 跨平台不可用 | 降级到 SimulatedCollector | rssi_collector.py:839-843 |
-| WebSocket 无客户端 | 静默丢弃消息 | ws_server.py:416-424 |
+#### 6.2.1 输入边界
+- 最少样本数: 4个（少于4返回空特征）
+- 最大缓冲区: `sample_rate_hz * buffer_seconds`（默认1200样本@10Hz*120s）
+- RSSI有效范围: -100 到 0 dBm
+
+#### 6.2.2 性能边界
+- Linux采集: ~10Hz（受系统调度影响）
+- Windows采集: ~2Hz（受netsh执行时间限制）
+- ESP32 UDP: 取决于设备发送速率（通常100-1000Hz）
+- WebSocket广播: 固定500ms间隔
+
+#### 6.2.3 分类边界
+- 存在检测阈值: 0.5 dBm²（可配置）
+- 运动检测阈值: 0.1 归一化能量（可配置）
+- 置信度范围: [0.0, 1.0]
 
 ### 6.3 改进建议
 
-#### 6.3.1 性能优化
+#### 6.3.1 短期改进
 
-1. **Windows 采集优化**
-   - 考虑使用 Windows Native Wifi API 替代 netsh
-   - 或实现 WMI 查询获取 RSSI
+1. **增加自适应阈值**
+   - 当前使用固定阈值判断存在/运动
+   - 建议基于历史数据的自适应阈值：
+     `presence = variance >= (baseline_variance * adaptive_factor)`
 
-2. **特征提取缓存**
-   - 滑动窗口特征可增量计算，避免重复 FFT
+2. **优化Windows采集性能**
+   - 考虑使用Windows Native Wifi API替代netsh
+   - 或实现批量采集减少进程创建开销
 
-3. **批处理模式**
-   - 当前每 TICK_INTERVAL 处理一次，可支持批量推理
+3. **增加数据持久化**
+   - 将原始RSSI样本写入时序数据库（如InfluxDB）
+   - 支持离线回放和分析
 
-#### 6.3.2 功能扩展
+4. **改进置信度模型**
+   - 引入时间一致性检查（如卡尔曼滤波）
+   - 减少瞬时噪声导致的分类抖动
+
+#### 6.3.2 中期改进
 
 1. **多接收器融合**
-   - 当前仅支持单接收器，可扩展多节点三角定位
+   - 当前仅支持简单的交叉接收器一致性检查
+   - 建议实现基于三角测量的定位能力
 
-2. **自适应阈值**
-   - 当前阈值为固定值，可实现环境自适应校准
+2. **机器学习分类器**
+   - 当前使用规则-based分类
+   - 可训练轻量级模型（如随机森林）提高准确率
 
-3. **历史趋势分析**
-   - 添加时间序列模型（如 HMM）提升分类稳定性
+3. **CSI数据融合**
+   - 当ESP32 CSI数据可用时，结合RSSI和CSI特征
+   - 提供更丰富的感知维度（呼吸、姿态）
 
-#### 6.3.3 代码质量
+4. **配置热重载**
+   - 支持通过WebSocket或API动态调整阈值
+   - 无需重启服务即可优化参数
 
-1. **类型注解完善**
-   - 部分函数缺少返回类型注解
+#### 6.3.3 长期改进
 
-2. **异常处理细化**
-   - 统一自定义异常类型，便于调用方处理
+1. **分布式感知网络**
+   - 支持多个ESP32节点同时接入
+   - 实现多节点数据融合和定位
 
-3. **配置外部化**
-   - 当前阈值硬编码，应移至配置文件
+2. **边缘计算优化**
+   - 将特征提取和分类下沉到ESP32
+   - 减少网络传输和服务器负载
 
-#### 6.3.4 测试覆盖
+3. **联邦学习**
+   - 在多个部署场景下收集数据
+   - 通过联邦学习优化全局模型
 
-| 测试类型 | 覆盖率 | 缺口 |
-|----------|--------|------|
-| 单元测试 | 高 | `MacosWifiCollector` 需要 mock |
-| 集成测试 | 中 | 仅 Windows 有实时测试 |
-| E2E 测试 | 低 | 缺少 WebSocket 端到端测试 |
+### 6.4 测试覆盖建议
+
+当前测试覆盖：
+- 单元测试: RingBuffer、SimulatedCollector、特征提取、分类器
+- CUSUM变点检测
+- 频带功率提取
+- create_collector工厂
+- 集成测试: Windows Live测试（需真实硬件）
+- 缺失: LinuxWifiCollector单元测试（需要mock /proc/net/wireless）
+- 缺失: MacosWifiCollector测试
+- 缺失: ESP32 UDP压力测试
+- 缺失: WebSocket服务器负载测试
+
+建议补充：
+```python
+# 1. LinuxWifiCollector mock测试
+@patch('builtins.open', mock_open(read_data=proc_content))
+def test_linux_collector_parse_proc():
+    ...
+
+# 2. WebSocket并发测试
+async def test_websocket_concurrent_clients():
+    ...
+
+# 3. 长时间稳定性测试
+def test_24hour_stability():
+    ...
+```
 
 ---
 
 ## 7. 附录
 
-### 7.1 快速参考
+### 7.1 ADR引用
 
+| ADR | 描述 | 相关文件 |
+|-----|------|----------|
+| ADR-013 | 商品WiFi感知模块架构 | `__init__.py` |
+| ADR-018 | ESP32 CSI二进制帧格式 | `ws_server.py` |
+| ADR-049 | 采集器工厂模式 | `rssi_collector.py` |
+
+### 7.2 快速参考
+
+启动WebSocket服务器：
+```bash
+pip install websockets scipy numpy
+python -m v1.src.sensing.ws_server
+```
+
+运行单元测试：
+```bash
+pytest v1/tests/unit/test_sensing.py -v
+```
+
+运行Windows集成测试：
+```bash
+pytest v1/tests/integration/test_windows_live_sensing.py -v -s
+```
+
+启动实时监控：
+```bash
+python v1/tests/integration/live_sense_monitor.py
+```
+
+### 7.3 调试技巧
+
+启用详细日志：
 ```python
-# 快速使用示例
-from v1.src.sensing import create_collector, CommodityBackend
-
-# 1. 创建最佳可用采集器
-collector = create_collector(preferred="auto", interface="wlan0")
-
-# 2. 创建后端
-backend = CommodityBackend(collector=collector)
-
-# 3. 启动采集
-backend.start()
-
-# 4. 获取感知结果
-result = backend.get_result()
-print(f"Presence: {result.presence_detected}, Level: {result.motion_level.value}")
-
-# 5. 停止
-backend.stop()
+import logging
+logging.basicConfig(level=logging.DEBUG)
 ```
 
-### 7.2 WebSocket 消息格式
-
-```json
-{
-  "type": "sensing_update",
-  "timestamp": 1234567890.123,
-  "source": "linux_wifi",
-  "nodes": [{
-    "node_id": 1,
-    "rssi_dbm": -52.3,
-    "position": [2.0, 0.0, 1.5],
-    "amplitude": [],
-    "subcarrier_count": 0
-  }],
-  "features": {
-    "mean_rssi": -52.3,
-    "variance": 1.234,
-    "std": 1.111,
-    "motion_band_power": 0.05,
-    "breathing_band_power": 0.12,
-    "dominant_freq_hz": 0.25,
-    "change_points": 0,
-    "spectral_power": 0.345,
-    "range": 5.0,
-    "iqr": 1.5,
-    "skewness": 0.1,
-    "kurtosis": -0.2
-  },
-  "classification": {
-    "motion_level": "present_still",
-    "presence": true,
-    "confidence": 0.85
-  },
-  "signal_field": {
-    "grid_size": [20, 1, 20],
-    "values": [0.1, 0.2, ...]
-  }
-}
+检查采集器可用性：
+```python
+from v1.src.sensing.rssi_collector import LinuxWifiCollector
+available, reason = LinuxWifiCollector.is_available("wlan0")
+print(f"Available: {available}, Reason: {reason}")
 ```
 
-### 7.3 相关 ADR
-
-- **ADR-013**: Commodity WiFi Sensing (本模块架构)
-- **ADR-018**: ESP32 CSI Binary Protocol (ESP32 数据格式)
-- **ADR-049**: WiFi Collector Factory (采集器工厂)
+手动测试特征提取：
+```python
+from v1.src.sensing import SimulatedCollector, RssiFeatureExtractor
+collector = SimulatedCollector(seed=42)
+samples = collector.generate_samples(10.0)
+extractor = RssiFeatureExtractor()
+features = extractor.extract(samples)
+print(f"Variance: {features.variance}, Motion power: {features.motion_band_power}")
+```
 
 ---
 
