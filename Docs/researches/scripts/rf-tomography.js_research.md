@@ -1,90 +1,51 @@
 # rf-tomography.js 深度研究文档
 
-## 文件基本信息
-
-| 属性 | 值 |
-|------|-----|
-| **文件路径** | `scripts/rf-tomography.js` |
-| **文件大小** | 19,234 bytes |
-| **语言** | Node.js (JavaScript) |
-| **依赖ADR** | ADR-073 (多频网格扫描), ADR-078 (多频网格应用) |
-| **相关脚本** | `rf-scan.js`, `passive-radar.js`, `material-classifier.js` |
+## 文件信息
+- **路径**: `scripts/rf-tomography.js`
+- **大小**: 19,234 bytes
+- **类型**: Node.js 脚本 (RF 断层成像)
+- **关联 ADR**: ADR-018, ADR-029, ADR-073, ADR-078
 
 ---
 
 ## 一、场景与职责
 
 ### 1.1 核心场景
+`rf-tomography.js` 实现 RF 断层成像 (Radio Tomographic Imaging, RTI)，利用多频 WiFi CSI 数据构建房间的二维吸收图。通过反投影算法将 CSI 衰减沿 TX→RX 路径分布到空间网格中，高衰减区域对应吸收体（人体、家具、墙壁）。
 
-`rf-tomography.js` 实现了 **RF 断层成像** 算法，利用多频 WiFi CSI 数据构建房间的二维吸收率热力图。这是 ADR-078 中定义的五个多频特有应用之一。
+**物理原理**: 
+- 每个 WiFi 通道以不同方式"看透"房间，因为多径干扰模式是频率相关的
+- 2cm 路径差在 2432MHz 产生 null，但在 2412MHz 产生相长干涉
+- 6 通道 × 2 节点 = 12 条独立 RF 路径观测
 
-**核心能力**：
-1. **房间成像** - 通过 WiFi 信号衰减反演物体位置
-2. **人员定位** - 检测高吸收区域（人体）的坐标
-3. **多频融合** - 利用 6 个信道的频率分集提高成像质量
-4. **重放分析** - 支持离线分析录制的 CSI 数据
-
-### 1.2 物理原理
-
-基于 **无线电断层成像 (Radio Tomographic Imaging, RTI)** 原理：
-
-```
-当 WiFi 信号从 TX 传播到 RX 时：
-- 自由空间：信号衰减符合 Friis 传输方程
-- 遇到物体：额外衰减 ΔA = A_measured - A_free_space
-- 多条路径：每条路径的衰减反投影到网格单元
-
-网格单元 (i,j) 的吸收率 = Σ(路径权重 × 测量衰减) / Σ(路径权重)
-```
-
-**关键物理洞察**：
-- 不同频率的多径干扰模式不同
-- 单信道可能在某位置出现建设性干扰（无衰减）
-- 多信道提供独立的衰减观测，提高检测可靠性
-
-### 1.3 部署场景
-
-| 场景 | 配置 | 预期分辨率 |
-|------|------|-----------|
-| 双节点基础部署 | Node1@(0,2), Node2@(3,2) | ~30cm |
-| 多 illuminator | + 邻居 AP 作为额外 TX | ~20cm |
-| 密集网格 | --grid 20 | ~15cm |
-
-### 1.4 与项目整体的关系
-
+### 1.2 系统定位
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                    多频 CSI 数据流                           │
-│  ESP32 Node 1 (ch 1,6,11)  ──┐                              │
-│  ESP32 Node 2 (ch 3,5,9)   ──┼──>  UDP Port 5006            │
-│  邻居 AP (9个 illuminators) ──┘                              │
-└──────────────────────────────┬──────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────┐
-│                 rf-tomography.js (本脚本)                    │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐  │
-│  │ CSI 解析    │  │ 衰减计算    │  │ 反投影算法          │  │
-│  │ (ADR-018)   │  │ (dB)        │  │ (Backprojection)    │  │
-│  └─────────────┘  └─────────────┘  └─────────────────────┘  │
-│                               │                             │
-│                               ▼                             │
-│  ┌───────────────────────────────────────────────────────┐  │
-│  │              TomographyGrid 类                         │  │
-│  │  - 10x10 网格 (可配置)                                  │  │
-│  │  - 每个单元累积衰减值                                   │  │
-│  │  - 高斯核加权 (距离路径越近权重越大)                     │  │
-│  └───────────────────────────────────────────────────────┘  │
-│                               │                             │
-│                               ▼                             │
-│  ┌───────────────────────────────────────────────────────┐  │
-│  │  输出                                                  │  │
-│  │  - ASCII 热力图 (Unicode 块字符)                        │  │
-│  │  - 物体检测列表 (坐标+吸收率)                           │  │
-│  │  - JSON 模式 (程序化接口)                               │  │
-│  └───────────────────────────────────────────────────────┘  │
+│                  RuView RF 断层成像系统                      │
+├─────────────────────────────────────────────────────────────┤
+│  输入层                                                      │
+│  ├── ESP32-S3 节点 (2个，通道跳变 1/3/5/6/9/11)              │
+│  ├── 邻居 AP 照明器 (9个 WiFi 网络作为被动照明源)             │
+│  └── 录制文件 (.csi.jsonl 回放)                              │
+│                          ↓                                   │
+│  ┌─────────────────────────────────────────────────────┐    │
+│  │ rf-tomography.js (本脚本)                            │    │
+│  │ ├── CSI 帧解析 (ADR-018)                             │    │
+│  │ ├── 衰减计算 (RSSI 参考 - 测量)                       │    │
+│  │ ├── 反投影算法 (高斯加权)                             │    │
+│  │ ├── 网格累积与归一化                                  │    │
+│  │ ├── 物体检测 (阈值分割)                               │    │
+│  │ └── ASCII 热图可视化                                  │    │
+│  └─────────────────────────────────────────────────────┘    │
+│                          ↓                                   │
+│  输出: 房间吸收图、物体位置、通道对比分析                      │
 └─────────────────────────────────────────────────────────────┘
 ```
+
+### 1.3 运行模式
+1. **实时模式**: `node scripts/rf-tomography.js` - 监听 UDP 5006
+2. **回放模式**: `node scripts/rf-tomography.js --replay FILE.csi.jsonl`
+3. **参数化**: 支持网格大小、房间尺寸、节点距离等配置
 
 ---
 
@@ -92,66 +53,38 @@
 
 ### 2.1 功能清单
 
-| 功能编号 | 功能名称 | 目的 | 算法 |
-|---------|---------|------|------|
-| F1 | CSI 帧解析 | 提取幅度/信道信息 | ADR-018 解析器 |
-| F2 | 衰减计算 | 将幅度转换为 dB 衰减 | 自由空间参考模型 |
-| F3 | 反投影 | 将路径衰减分布到网格 | 高斯核加权 |
-| F4 | 网格归一化 | 消除采样不均匀性 | 按路径计数归一化 |
-| F5 | 物体检测 | 识别高吸收区域 | 阈值分割 (默认 0.6) |
-| F6 | 多信道融合 | 利用频率分集 | 独立累积每信道数据 |
-| F7 | 重放模式 | 离线分析录制数据 | JSONL 解析器 |
-| F8 | 可视化 | 实时/离线热力图显示 | Unicode 块字符 |
+| 功能 | 目的 | 算法 |
+|------|------|------|
+| 反投影重建 | 将路径衰减映射到空间网格 | 高斯加权反投影 |
+| 多通道融合 | 利用频率分集提高分辨率 | 通道独立累积 |
+| 邻居 AP 照明 | 利用现有 WiFi 网络作为照明源 | 多静态几何 |
+| 物体检测 | 识别高吸收区域 | 阈值分割 (默认 0.6) |
+| 通道对比 | 显示不同频率的视图差异 | 逐通道成像 |
+| 实时/回放 | 支持在线和离线分析 | 统一处理管道 |
 
-### 2.2 核心算法目的
+### 2.2 反投影算法详解
 
-#### 2.2.1 反投影算法 (Backprojection)
+**核心思想**: 每个网格单元接收的贡献与其到 TX→RX 路径的垂直距离成反比。
 
-**目的**：将 TX→RX 路径上的测量衰减分布到可能包含物体的网格单元
-
-**数学原理**：
 ```
-对于网格单元 (r,c)：
-1. 计算单元中心到 TX→RX 路径的垂直距离 d
-2. 如果 d < 核宽度：该单元接收贡献
-3. 权重 w = exp(-0.5 * (d / σ)²)  // 高斯核
-4. 单元吸收率 += 测量衰减 × w
-5. 路径计数 += w
+对于每个 CSI 帧:
+  1. 计算路径衰减 = RSSI_free_space - RSSI_measured
+  2. 对于房间网格中的每个单元格:
+     a. 计算单元格到 TX→RX 线的垂直距离
+     b. 按 1/distance 加权贡献 (靠近路径的单元格贡献更大)
+  3. 跨所有帧、通道和节点对累积加权衰减
+  4. 归一化: 高累积衰减 = 吸收体 (人体/物体)
 ```
 
-**关键参数**：
-- 核宽度 = max(单元宽, 单元高) × 1.5
-- σ = 核宽度 × 0.4
-
-#### 2.2.2 邻居 AP 利用
-
-**目的**：将环境中的 WiFi AP 作为免费 illuminator，增加 TX 位置多样性
-
-```javascript
-const ILLUMINATORS = [
-  { ssid: 'ruv.net',       channel: 5,  signal: 100, pos: [1.5, 3.5] },
-  { ssid: 'Cohen-Guest',   channel: 5,  signal: 100, pos: [2.0, 3.8] },
-  // ... 共 8 个已知 AP
-];
+**数学表达**:
 ```
+A(x,y) = Σᵢ w(dᵢ) × attenᵢ
 
-**权重策略**：
-- 信号强度 100% → 权重 1.0
-- 信号强度 50% → 权重 0.5
-- 仅当 AP 信道与当前 CSI 帧信道匹配时使用
-
-#### 2.2.3 点线距离计算
-
-**目的**：计算网格单元中心到 TX→RX 路径的垂直距离
-
-```javascript
-pointToLineDistance(px, py, ax, ay, bx, by) {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const len = Math.sqrt(dx * dx + dy * dy);
-  // 使用叉积计算垂直距离
-  return Math.abs((dy * px - dx * py + bx * ay - by * ax)) / len;
-}
+其中:
+- A(x,y): 网格单元 (x,y) 的衰减值
+- dᵢ: 单元格到第 i 条路径的垂直距离
+- w(d): 高斯权重 = exp(-0.5 × (d / (kernelWidth × 0.4))²)
+- attenᵢ: 第 i 条路径的测量衰减
 ```
 
 ---
@@ -163,32 +96,49 @@ pointToLineDistance(px, py, ax, ay, bx, by) {
 ```javascript
 class TomographyGrid {
   constructor(gridSize, roomWidth, roomHeight) {
-    this.gridSize = gridSize;      // 默认 10
-    this.roomWidth = roomWidth;    // 默认 5.0m
-    this.roomHeight = roomHeight;  // 默认 4.0m
+    this.gridSize = gridSize;           // 网格分辨率 (默认 10×10)
+    this.roomWidth = roomWidth;         // 房间宽度 (米)
+    this.roomHeight = roomHeight;       // 房间高度 (米)
     this.cellWidth = roomWidth / gridSize;
     this.cellHeight = roomHeight / gridSize;
     
     // 累积数据
     this.attenuation = new Float64Array(gridSize * gridSize);
     this.pathCount = new Float64Array(gridSize * gridSize);
-    
-    // 每信道数据 (用于频率分析)
-    this.channelAttenuation = new Map();
-    this.channelFrames = new Map();
+    this.channelAttenuation = new Map(); // 通道 -> Float64Array
   }
 }
 ```
 
-### 3.2 反投影实现
+### 3.2 点到线距离计算
+
+```javascript
+/**
+ * 点 P 到线段 AB 的垂直距离
+ * 使用叉积计算有符号距离
+ */
+pointToLineDistance(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = Math.sqrt(dx * dx + dy * dy);
+  if (len < 1e-6) return Math.sqrt((px - ax) ** 2 + (py - ay) ** 2);
+  
+  // 叉积的绝对值 / 线段长度
+  return Math.abs((dy * px - dx * py + bx * ay - by * ax)) / len;
+}
+```
+
+### 3.3 反投影实现
 
 ```javascript
 backProject(txPos, rxPos, atten, channel) {
   const [ax, ay] = txPos;
   const [bx, by] = rxPos;
   const pathLen = Math.sqrt((bx - ax) ** 2 + (by - ay) ** 2);
+  if (pathLen < 0.01) return;
   
-  // 核宽度约为单元大小的 1.5 倍
+  // 核宽度: 约为单元格尺寸的 1.5 倍
+  // 物理意义: 约 lambda/2 在 2.4GHz = ~6cm，但使用更宽的值以提高稳定性
   const kernelWidth = Math.max(this.cellWidth, this.cellHeight) * 1.5;
   
   for (let r = 0; r < this.gridSize; r++) {
@@ -197,20 +147,25 @@ backProject(txPos, rxPos, atten, channel) {
       const dist = this.pointToLineDistance(cx, cy, ax, ay, bx, by);
       
       if (dist < kernelWidth) {
-        // 高斯权重
+        // 高斯加权
         const weight = Math.exp(-0.5 * (dist / (kernelWidth * 0.4)) ** 2);
         const idx = r * this.gridSize + c;
         this.attenuation[idx] += atten * weight;
         this.pathCount[idx] += weight;
+        chAtten[idx] += atten * weight;
       }
     }
   }
 }
 ```
 
-### 3.3 衰减计算
+### 3.4 衰减计算
 
 ```javascript
+/**
+ * 将平均幅度转换为衰减估计
+ * 高幅度 = 低衰减，低幅度 = 高衰减
+ */
 function computeAttenuation(amplitudes) {
   let sum = 0;
   for (let i = 0; i < amplitudes.length; i++) sum += amplitudes[i];
@@ -224,143 +179,158 @@ function computeAttenuation(amplitudes) {
 }
 ```
 
-**物理意义**：
-- 自由空间参考 15.0 是经验值，表示无遮挡时的预期幅度
-- 实际测量值越低，表示衰减越大
-- 衰减值归一化到 0-1 范围用于显示
-
-### 3.4 CLI 参数
-
-| 参数 | 短选项 | 默认值 | 说明 |
-|------|--------|--------|------|
-| `--port` | `-p` | 5006 | UDP 监听端口 |
-| `--duration` | `-d` | null | 扫描持续时间（秒） |
-| `--replay` | `-r` | null | 重放录制文件路径 |
-| `--interval` | `-i` | 2000 | 显示更新间隔（毫秒） |
-| `--grid` | `-g` | 10 | 网格大小 (NxN) |
-| `--json` | | false | JSON 输出模式 |
-| `--node-distance` | | 3.0 | 节点间距（米） |
-| `--room-width` | | 5.0 | 房间宽度（米） |
-| `--room-height` | | 4.0 | 房间高度（米） |
-
-### 3.5 信道分配策略
+### 3.5 邻居 AP 照明器配置
 
 ```javascript
-const NODE1_CHANNELS = [1, 6, 11];  // 非重叠信道
-const NODE2_CHANNELS = [3, 5, 9];   // 交错信道
+// 已知的邻居 AP 作为额外照明源 (TX 位置估计)
+const ILLUMINATORS = [
+  { ssid: 'ruv.net',       channel: 5,  signal: 100, pos: [1.5, 3.5] },
+  { ssid: 'Cohen-Guest',   channel: 5,  signal: 100, pos: [2.0, 3.8] },
+  { ssid: 'COGECO-21B20',  channel: 11, signal: 100, pos: [4.0, 2.0] },
+  { ssid: 'HP M255',       channel: 5,  signal: 94,  pos: [0.5, 1.5] },
+  { ssid: 'conclusion',    channel: 3,  signal: 44,  pos: [3.5, 3.0] },
+  { ssid: 'NETGEAR72',     channel: 9,  signal: 42,  pos: [4.5, 1.0] },
+  { ssid: 'COGECO-4321',   channel: 11, signal: 30,  pos: [4.0, 3.5] },
+  { ssid: 'Innanen',       channel: 6,  signal: 19,  pos: [1.0, 4.0] },
+];
+```
 
-// 对于无信道字段的遗留 JSONL 数据
-function assignChannel(nodeId) {
-  const channels = nodeId === 1 ? NODE1_CHANNELS : NODE2_CHANNELS;
-  const ch = channels[nodeChannelIdx[nodeId] % channels.length];
-  nodeChannelIdx[nodeId]++;
-  return ch;
-}
+### 3.6 节点位置配置
+
+```javascript
+// 节点位置 (米)，默认房间中心线
+const NODE_POS = {
+  1: [0, ROOM_HEIGHT / 2],           // 左侧墙中心
+  2: [NODE_DISTANCE, ROOM_HEIGHT / 2], // 右侧，距离左侧 NODE_DISTANCE 米
+};
+
+// 通道分配 (ADR-073)
+const NODE1_CHANNELS = [1, 6, 11];   // 非重叠通道
+const NODE2_CHANNELS = [3, 5, 9];    // 交错通道
+```
+
+### 3.7 关键代码路径
+
+```
+main()
+├── args.replay ? startReplay() : startLive()
+│
+├── startLive()
+│   └── sock.on('message')
+│       ├── parseCSIFrame()
+│       ├── processFrame()
+│       │   ├── computeAttenuation()
+│       │   ├── grid.backProject(node1→node2)
+│       │   └── grid.backProject(illuminators→node)
+│       └── displayUpdate() (每 INTERVAL_MS)
+│           ├── renderHeatmap()
+│           ├── renderStats()
+│           └── renderChannelComparison()
+│
+└── startReplay()
+    └── readline 逐行解析 .csi.jsonl
+        ├── parseIqHex()
+        ├── processFrame()
+        └── displayUpdate()
 ```
 
 ---
 
 ## 四、关键代码路径与文件引用
 
-### 4.1 核心代码路径
+### 4.1 内部文件引用
 
-| 代码路径 | 行号 | 功能 |
-|---------|------|------|
-| `TomographyGrid.constructor()` | 93-110 | 网格初始化 |
-| `TomographyGrid.backProject()` | 142-175 | 反投影算法 |
-| `TomographyGrid.getImage()` | 177-193 | 图像归一化 |
-| `TomographyGrid.detectObjects()` | 211-231 | 物体检测 |
-| `computeAttenuation()` | 299-307 | 衰减计算 |
-| `renderHeatmap()` | 324-370 | 热力图渲染 |
-| `renderChannelComparison()` | 396-419 | 多信道对比 |
-| `processFrame()` | 427-443 | 帧处理流程 |
-
-### 4.2 外部文件引用
-
-| 引用 | 类型 | 说明 |
+| 引用 | 说明 | 行号 |
 |------|------|------|
-| `docs/adr/ADR-073-multifrequency-mesh-scan.md` | ADR | 多频扫描架构 |
-| `docs/adr/ADR-078-multifreq-mesh-applications.md` | ADR | 多频应用定义 |
-| `data/recordings/*.csi.jsonl` | 数据 | 录制数据文件 |
+| `TomographyGrid` | 断层成像网格类 | 93-241 |
+| `parseCSIFrame` | CSI 帧解析 | 265-293 |
+| `parseIqHex` | JSONL IQ 数据解析 | 246-263 |
+| `computeAttenuation` | 衰减计算 | 299-307 |
+| `processFrame` | 单帧处理 | 427-443 |
+| `renderHeatmap` | ASCII 热图渲染 | 324-370 |
+| `renderStats` | 统计信息渲染 | 372-394 |
+| `renderChannelComparison` | 通道对比渲染 | 396-419 |
 
-### 4.3 相关脚本
+### 4.2 外部依赖
 
-| 脚本 | 关系 | 说明 |
-|------|------|------|
-| `rf-scan.js` | 基础 | 单频扫描基础功能 |
-| `passive-radar.js` | 同级 | 被动双基地雷达 |
-| `material-classifier.js` | 同级 | 材料分类 |
-| `through-wall-detector.js` | 同级 | 穿墙检测 |
-| `device-fingerprint.js` | 同级 | 设备指纹识别 |
+| 依赖 | 用途 |
+|------|------|
+| ESP32-S3 固件 | CSI 数据源 (ADR-018) |
+| 邻居 AP | 被动照明源 |
+| UDP 端口 5006 | 默认监听端口 |
+| .csi.jsonl 文件 | 回放数据源 |
+
+### 4.3 配置参数
+
+```javascript
+// 命令行参数
+--port, -p          默认: 5006      UDP 监听端口
+--duration, -d      可选           扫描持续时间(秒)
+--replay, -r        可选           回放文件路径
+--interval, -i      默认: 2000     显示更新间隔(ms)
+--grid, -g          默认: 10       网格大小 (N×N)
+--json              默认: false    JSON 输出模式
+--node-distance     默认: 3.0      节点间距(米)
+--room-width        默认: 5.0      房间宽度(米)
+--room-height       默认: 4.0      房间高度(米)
+```
 
 ---
 
 ## 五、依赖与外部交互
 
-### 5.1 运行时依赖
-
-```javascript
-// Node.js 内置模块
-const dgram = require('dgram');        // UDP 通信
-const fs = require('fs');              // 文件系统
-const readline = require('readline');  // 逐行读取
-const { parseArgs } = require('util'); // CLI 参数解析
-```
-
-### 5.2 输入依赖
-
-| 来源 | 协议/格式 | 说明 |
-|------|----------|------|
-| ESP32 节点 | UDP (ADR-018) | 实时 CSI 数据 |
-| 录制文件 | JSONL | 离线分析 |
-
-### 5.3 JSONL 录制格式
-
-```json
-{"type": "raw_csi", "timestamp": 1775217646.123, "node_id": 1, "subcarriers": 64, "iq_hex": "...", "channel": 5}
-{"type": "vitals", "timestamp": 1775217646.234, "node_id": 1, "breathing_bpm": 16.5, ...}
-```
-
-### 5.4 输出格式
-
-#### 5.4.1 ASCII 热力图示例
+### 5.1 上游依赖
 
 ```
-  RF Tomographic Image
-  ======================
- 4.0m |▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ |
- 3.6m |▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ |
- 3.2m |▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ |
- 2.8m |▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ |
- 2.4m |▒ ▒ ▒ ▒ ▒ ▒ █ █ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ |  <-- 高吸收区域 (人体)
- 2.0m |▒ ▒ ▒ ▒ ▒ █ █ █ █ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ |
- 1.6m |▒ ▒ ▒ ▒ ▒ ▒ █ █ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ |
- 1.2m |▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ |
- 0.8m |▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ |
- 0.4m |▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ |
-      +----------------------------------------+
-        0.0    1.0    2.0    3.0    4.0    5.0  (m)
+ESP32-S3 固件 (2节点)
+├── 节点 1: 通道 1, 6, 11 (非重叠)
+├── 节点 2: 通道 3, 5, 9 (交错)
+├── CSI 采集 (ADR-018)
+└── 通道跳变 (ADR-029)
 
-  Legend:  =air  ░=low  ▒=med  █=solid
-  Node 1: (0, 2) m  [grid 5,0]
-  Node 2: (3, 2) m  [grid 5,6]
+邻居 AP (9个)
+├── ruv.net (ch5, 信号 100%)
+├── Cohen-Guest (ch5, 信号 100%)
+├── COGECO-21B20 (ch11, 信号 100%)
+├── ... (共8个照明器)
+└── 作为被动双静态雷达照明源
 ```
 
-#### 5.4.2 JSON 输出示例
+### 5.2 下游消费者
 
-```json
-{
-  "timestamp": 1775217646.123,
-  "frames": 150,
-  "channels": [1, 3, 5, 6, 9, 11],
-  "image": [0.1, 0.2, 0.8, 0.9, ...],
-  "gridSize": 10,
-  "roomWidth": 5.0,
-  "roomHeight": 4.0,
-  "objects": [
-    {"row": 5, "col": 6, "x": "2.75", "y": "2.00", "attenuation": "0.823"}
-  ]
-}
+| 消费者 | 交互方式 | 用途 |
+|--------|----------|------|
+| 用户/操作员 | 终端热图 | 实时房间监控 |
+| 外部系统 | JSON 输出 | 数据集成/记录 |
+| 研究人员 | 回放分析 | 离线算法验证 |
+
+### 5.3 协议交互
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                        RF 断层成像数据流                          │
+├─────────────────────────────────────────────────────────────────┤
+│                                                                  │
+│   ┌──────────┐    ┌──────────┐         ┌──────────────┐         │
+│   │ ESP32-1  │    │ ESP32-2  │         │  邻居 APs    │         │
+│   │(ch1,6,11)│    │(ch3,5,9) │         │(9个照明器)   │         │
+│   └────┬─────┘    └────┬─────┘         └──────┬───────┘         │
+│        │               │                      │                 │
+│        └───────────────┼──────────────────────┘                 │
+│                        ↓ UDP/5006                                │
+│               ┌─────────────────┐                                │
+│               │ rf-tomography.js│                                │
+│               │  - 反投影算法    │                                │
+│               │  - 网格累积      │                                │
+│               │  - 物体检测      │                                │
+│               └────────┬────────┘                                │
+│                        ↓                                         │
+│               ┌─────────────────┐                                │
+│               │  ASCII 热图      │                                │
+│               │  JSON 数据       │                                │
+│               └─────────────────┘                                │
+│                                                                  │
+└─────────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -369,135 +339,153 @@ const { parseArgs } = require('util'); // CLI 参数解析
 
 ### 6.1 已知风险
 
-| 风险 | 严重程度 | 说明 | 缓解措施 |
-|------|---------|------|---------|
-| R1 - 低分辨率 | 高 | 2 节点仅提供 1D 信息 | 使用邻居 AP 增加视角 |
-| R2 - 镜像模糊 | 中 | 椭圆交集产生伪影 | 多节点/多频率融合 |
-| R3 - 静态物体干扰 | 中 | 家具/墙壁造成基线偏移 | 基线校准阶段 |
-| R4 - 计算复杂度 | 低 | O(N²) 网格遍历 | 网格大小可配置 |
+| 风险 | 严重程度 | 说明 |
+|------|----------|------|
+| 节点几何限制 | 高 | 仅2个节点，反投影本质上是沿节点到节点轴的1D，垂直方向分辨率差 |
+| 照明器位置估计 | 中 | 邻居 AP 位置是硬编码估计，可能不准确 |
+| 自由空间参考 | 中 | `freeSpaceRef = 15.0` 是经验值，可能需要环境特定校准 |
+| 单通道数据兼容 | 低 | 旧录制文件缺少频率字段，使用轮询通道分配 |
+| 网格分辨率限制 | 低 | 默认 10×10 网格较粗糙 |
 
 ### 6.2 边界条件
 
-| 边界 | 限制值 | 说明 |
-|------|--------|------|
-| 最小网格 | 5x5 | 低于此值无实用意义 |
-| 最大网格 | 50x50 | 内存和计算限制 |
-| 最小路径长度 | 0.01m | 防止除零 |
-| 衰减范围 | 0-15 dB | 经验校准值 |
+| 边界 | 行为 |
+|------|------|
+| 路径长度 < 0.01m | 跳过反投影 (防止除零) |
+| 距离 > kernelWidth | 无贡献 (高斯尾部截断) |
+| pathCount = 0 | 归一化后衰减值为 0 |
+| 无 CSI 帧 | 显示空热图 |
+| 单节点 | 仅节点到照明器路径 |
 
 ### 6.3 改进建议
 
-#### 6.3.1 算法改进
+#### 6.3.1 高优先级
 
-1. **迭代重建 (ART)**
+1. **ART 迭代优化**
    ```javascript
-   // 当前：简单反投影
-   // 建议：添加代数重建技术迭代
+   // 当前: 简单反投影
+   // 建议: 实现代数重建技术 (ART) 迭代优化
    for (let iter = 0; iter < maxIterations; iter++) {
-     // 前向投影
-     // 计算残差
-     // 反向更新
+     for (each path) {
+       const projected = forwardProject(grid, path);
+       const error = measured - projected;
+       backProjectError(grid, path, error);
+     }
    }
    ```
 
-2. **Tikhonov 正则化**
-   ```javascript
-   // 减少噪声引起的伪影
-   // 添加平滑约束项
-   ```
+2. **自适应网格细化**
+   - 在高衰减区域自动增加网格分辨率
+   - 使用四叉树或八叉树结构
 
-3. **卡尔曼滤波**
-   ```javascript
-   // 时序融合，利用运动连续性
-   // 减少单帧噪声
-   ```
+3. **节点位置校准**
+   - 实现自动节点位置估计 (基于 RSSI 三角测量)
+   - 支持配置文件指定精确位置
 
-#### 6.3.2 功能改进
+#### 6.3.2 中优先级
 
-1. **动态基线学习**
-   ```javascript
-   // 自动学习空房间基线
-   // 检测环境变化
-   ```
+4. **多目标跟踪**
+   - 添加卡尔曼滤波器跟踪多个移动目标
+   - 关联跨帧检测结果
 
-2. **多人分离**
-   ```javascript
-   // 结合 ADR-075 MinCut 算法
-   // 分离重叠的高吸收区域
-   ```
+5. **材料分类**
+   - 利用频率选择性衰减区分金属/水/木材
+   - 参考 ADR-078 材料分类算法
 
-3. **3D 扩展**
-   ```javascript
-   // 多层网格 (z 轴)
-   // 需要更多节点或垂直部署
-   ```
+6. **3D 扩展**
+   - 添加高度维度 (多层网格)
+   - 利用多节点垂直分离
 
-#### 6.3.3 工程改进
+#### 6.3.3 低优先级
 
-1. **WebGL 可视化**
-   - 实时 3D 热力图
-   - 支持浏览器访问
+7. **GPU 加速**
+   - 使用 WebGL 或 CUDA 加速反投影
+   - 实时高分辨率成像
 
-2. **ROS 集成**
-   - 发布到 ROS topic
-   - 与机器人导航集成
+8. **Web 可视化**
+   - 彩色热图替代 ASCII
+   - 交互式 3D 视图
 
-3. **边缘部署**
-   - 移植到 ESP32-S3
-   - 本地实时成像
+### 6.4 性能目标 vs 实际
 
-### 6.4 性能优化
+| 指标 | 目标 | 当前估计 |
+|------|------|----------|
+| 空间分辨率 | 20 cm | ~30-40 cm (2节点限制) |
+| 延迟 | <100ms/帧 | ~50-100ms |
+| 更新率 | 1 Hz | 0.5 Hz (默认 2s 间隔) |
+| 检测准确率 | 90% | 未验证 |
 
-```javascript
-// 当前：完整网格遍历
-// 优化：仅遍历路径附近单元
+### 6.5 测试建议
 
-backProjectOptimized(txPos, rxPos, atten, channel) {
-  // 计算路径包围盒
-  const minRow = Math.floor(Math.min(ty, ry) / cellHeight);
-  const maxRow = Math.ceil(Math.max(ty, ry) / cellHeight);
-  const minCol = Math.floor(Math.min(tx, rx) / cellWidth);
-  const maxCol = Math.ceil(Math.max(tx, rx) / cellWidth);
-  
-  // 仅遍历包围盒 + 核宽度扩展
-  for (let r = minRow - kernelCells; r <= maxRow + kernelCells; r++) {
-    // ...
-  }
-}
+```bash
+# 单元测试
+1. 反投影算法验证 (已知输入/输出)
+2. 点到线距离计算精度
+3. 衰减计算边界条件
+
+# 集成测试
+1. 与 ESP32 固件端到端测试
+2. 与已知物体位置对比验证
+3. 多通道数据一致性检查
+
+# 性能测试
+1. 不同网格大小的处理延迟
+2. 长时间运行内存稳定性
+3. 高帧率数据处理能力
 ```
 
 ---
 
 ## 七、附录
 
-### 7.1 理论基础
+### 7.1 运行示例
 
-#### 7.1.1 无线电断层成像 (RTI)
+```bash
+# 实时模式
+$ node scripts/rf-tomography.js
+RF Tomography listening on UDP port 5006
+Grid: 10x10, Room: 5x4 m
+Node distance: 3 m
 
-参考：Wilson, J. & Patwari, N. (2010). "Radio Tomographic Imaging with Wireless Networks." IEEE Trans. Mobile Computing.
+# 回放模式
+$ node scripts/rf-tomography.js --replay data/recordings/overnight-1775217646.csi.jsonl
 
-**核心方程**：
+# 高分辨率网格
+$ node scripts/rf-tomography.js --grid 20 --room-width 6 --room-height 5
+
+# JSON 输出
+$ node scripts/rf-tomography.js --json > tomography-output.jsonl
 ```
-y = Wx + n
 
-y: 测量向量 (路径衰减)
-W: 权重矩阵 (路径-网格关联)
-x: 图像向量 (网格吸收率)
-n: 噪声向量
+### 7.2 输出示例
+
+**ASCII 热图:**
+```
+  RF Tomographic Image
+  ======================
+   3.5m |▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ |
+   3.0m |▒ ▒ █ █ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ █ █ ▒ ▒ ▒ ▒ ▒ |
+   2.5m |▒ █ █ █ █ ▒ ▒ ▒ ▒ ▒ ▒ ▒ █ █ █ █ ▒ ▒ ▒ ▒ |
+   2.0m |▒ ▒ █ █ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ █ █ ▒ ▒ ▒ ▒ ▒ |
+   1.5m |▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ |
+   1.0m |▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ |
+   0.5m |▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ ▒ |
+       +----------------------------------------+
+        0.0      1.0      2.0      3.0      4.0  (m)
+
+  Legend:  =air  ░=low  ▒=med  █=high  █=solid
+  Node 1: (0, 2) m  [grid 5,0]
+  Node 2: (3, 2) m  [grid 5,6]
+
+  Detected 2 high-attenuation region(s):
+    (1.25, 2.50) m  attenuation=0.823
+    (3.75, 2.50) m  attenuation=0.791
 ```
 
-**重建方法**：
-- 反投影：x̂ = Wᵀy (当前实现)
-- Tikhonov：x̂ = (WᵀW + λI)⁻¹Wᵀy
-- 迭代 ART：x⁽ᵏ⁺¹⁾ = x⁽ᵏ⁾ + αWᵀ(y - Wx⁽ᵏ⁾)
+### 7.3 相关文档
 
-### 7.2 术语表
-
-| 术语 | 说明 |
-|------|------|
-| RTI | Radio Tomographic Imaging，无线电断层成像 |
-| Backprojection | 反投影，将路径测量分布到网格 |
-| Illuminator | 照明源，此处指 WiFi AP |
-| Bistatic | 双基地，TX 和 RX 分离 |
-| Attenuation | 衰减，信号强度损失 |
-| Kernel | 核函数，定义权重随距离的分布 |
+- ADR-018: ESP32 CSI 二进制帧格式
+- ADR-029: 通道跳变基础设施
+- ADR-073: 多频网格扫描
+- ADR-078: 多频网格感知应用
+- Wilson & Patwari (2010): "Radio Tomographic Imaging with Wireless Networks"
