@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:37:15 +0800
+Generated at: 2026-04-05 07:37:20 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -939,7 +939,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/components/ModelPanel.js
 - [x] [FILE] ui/components/PoseDetectionCanvas.js
 - [x] [FILE] ui/components/SensingTab.js
-- [ ] [FILE] ui/components/SettingsPanel.js
+- [x] [FILE] ui/components/SettingsPanel.js
 - [ ] [FILE] ui/components/TabManager.js
 - [x] [FILE] ui/components/TrainingPanel.js
 - [x] [FILE] ui/components/body-model.js
@@ -961,8 +961,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/mobile/e2e/settings_screen.yaml
 - [ ] [FILE] ui/mobile/e2e/vitals_screen.yaml
 - [ ] [FILE] ui/mobile/e2e/zones_screen.yaml
-- [ ] [FILE] ui/mobile/eas.json
-- [ ] [FILE] ui/mobile/index.ts
+- [x] [FILE] ui/mobile/eas.json
+- [x] [FILE] ui/mobile/index.ts
 - [ ] [FILE] ui/mobile/jest.config.js
 - [ ] [FILE] ui/mobile/jest.setup.pre.js
 - [ ] [FILE] ui/mobile/jest.setup.ts
