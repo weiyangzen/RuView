@@ -1,193 +1,322 @@
-# Alerting Rules 配置研究文档
+# alerting-rules.yml 深度研究文档
 
-## 文件信息
+## 文件基本信息
+
 - **文件路径**: `monitoring/alerting-rules.yml`
 - **文件大小**: 15,899 bytes
 - **文件类型**: Prometheus Alerting Rules (YAML)
+- **所属系统**: WiFi-DensePose 监控告警系统
 
 ---
 
-## 一、场景与职责
+## 1. 场景与职责
 
-### 1.1 使用场景
+### 1.1 核心场景
 
-`alerting-rules.yml` 是 WiFi-DensePose 应用的 Prometheus 告警规则配置文件，用于定义系统监控告警策略。该文件在以下场景发挥作用：
+`alerting-rules.yml` 是 WiFi-DensePose 系统的 Prometheus 告警规则配置文件，定义了系统在不同层级（应用、基础设施、数据库、Redis、Kubernetes、安全、业务）的监控告警策略。该文件是系统可观测性的关键组成部分，确保运维团队能够及时发现并响应系统异常。
 
-1. **生产环境监控**: 在 Kubernetes 集群中部署时，Prometheus 加载此文件进行持续监控
-2. **多层级告警**: 覆盖应用层、基础设施层、数据库层、缓存层、Kubernetes 集群层、安全层和业务逻辑层
-3. **故障快速响应**: 通过分级告警（warning/critical）实现故障的早期发现和快速响应
-4. **SRE 运维支持**: 为平台团队、安全团队、产品团队、ML 团队提供各自领域的监控告警
+### 1.2 主要职责
 
-### 1.2 核心职责
+1. **应用健康监控**: 监控 WiFi-DensePose 应用程序的运行状态、错误率、响应时间等关键指标
+2. **基础设施监控**: 监控 Kubernetes 集群中 Pod、Deployment、Node 的资源使用和健康状况
+3. **数据存储监控**: 监控 PostgreSQL 数据库和 Redis 缓存的连接数、性能、磁盘空间
+4. **安全监控**: 监控未授权访问尝试、可疑活动、SSL 证书过期等安全事件
+5. **业务指标监控**: 监控数据处理速率、模型推理延迟等业务层面的关键指标
 
-- **健康状态监测**: 监测应用和基础设施的健康状态
-- **性能阈值告警**: 当关键指标超过预设阈值时触发告警
-- **故障自动发现**: 自动检测服务宕机、Pod 崩溃、资源耗尽等问题
-- **安全事件告警**: 监测异常访问模式和潜在安全威胁
-- **业务指标监控**: 监控数据处理速率、模型推理延迟等业务关键指标
+### 1.3 告警分级体系
 
----
-
-## 二、功能点目的
-
-### 2.1 告警分组设计
-
-| 分组名称 | 告警数量 | 负责团队 | 监控范围 |
-|---------|---------|---------|---------|
-| `wifi-densepose.application` | 5 | platform | 应用健康、HTTP 错误率、响应时间 |
-| `wifi-densepose.infrastructure` | 5 | platform | CPU、内存、Pod 状态、Deployment |
-| `wifi-densepose.database` | 4 | platform | PostgreSQL 连接数、慢查询、磁盘空间 |
-| `wifi-densepose.redis` | 3 | platform | Redis 可用性、内存、连接数 |
-| `wifi-densepose.kubernetes` | 5 | platform | 节点状态、资源使用、PVC |
-| `wifi-densepose.security` | 3 | security/platform | 未授权访问、可疑活动、证书过期 |
-| `wifi-densepose.business` | 3 | product/ml | 数据处理速率、错误率、模型延迟 |
-
-### 2.2 告警级别定义
-
-```yaml
-severity: critical  # 关键告警 - 需要立即响应
-severity: warning   # 警告告警 - 需要关注但非紧急
-```
-
-### 2.3 各功能点详细说明
-
-#### 2.3.1 应用层告警 (Application)
-
-| 告警名称 | 触发条件 | 持续时间 | 目的 |
-|---------|---------|---------|------|
-| `ApplicationDown` | `up{job="wifi-densepose-app"} == 0` | 1m | 检测应用完全不可用 |
-| `HighErrorRate` | 5xx 错误率 > 5% | 5m | 检测高错误率 |
-| `CriticalErrorRate` | 5xx 错误率 > 10% | 2m | 检测严重错误率 |
-| `HighResponseTime` | P95 响应时间 > 1s | 5m | 检测响应延迟问题 |
-| `LowRequestRate` | 请求率 < 1 req/s | 10m | 检测流量异常下降 |
-
-#### 2.3.2 基础设施层告警 (Infrastructure)
-
-| 告警名称 | 触发条件 | 持续时间 | 目的 |
-|---------|---------|---------|------|
-| `HighCPUUsage` | Pod CPU > 80% | 5m | 检测 CPU 资源压力 |
-| `HighMemoryUsage` | Pod 内存 > 80% | 5m | 检测内存资源压力 |
-| `PodCrashLooping` | Pod 重启率 > 0 | 5m | 检测 Pod 崩溃循环 |
-| `PodNotReady` | Pod 未就绪 | 5m | 检测 Pod 就绪状态异常 |
-| `DeploymentReplicasMismatch` | 期望/实际副本数不匹配 | 10m | 检测 Deployment 异常 |
-
-#### 2.3.3 数据库层告警 (Database)
-
-| 告警名称 | 触发条件 | 持续时间 | 目的 |
-|---------|---------|---------|------|
-| `DatabaseDown` | `pg_up == 0` | 1m | 检测 PostgreSQL 不可用 |
-| `HighDatabaseConnections` | 连接数使用率 > 80% | 5m | 检测连接池耗尽风险 |
-| `DatabaseSlowQueries` | 最长查询 > 300s | 2m | 检测慢查询问题 |
-| `DatabaseDiskSpaceHigh` | 磁盘使用率 > 85% | 5m | 检测磁盘空间不足 |
-
-#### 2.3.4 Redis 层告警
-
-| 告警名称 | 触发条件 | 持续时间 | 目的 |
-|---------|---------|---------|------|
-| `RedisDown` | `redis_up == 0` | 1m | 检测 Redis 不可用 |
-| `RedisHighMemoryUsage` | 内存使用率 > 80% | 5m | 检测 Redis 内存压力 |
-| `RedisHighConnections` | 连接数 > 100 | 5m | 检测连接数过多 |
-
-#### 2.3.5 Kubernetes 集群告警
-
-| 告警名称 | 触发条件 | 持续时间 | 目的 |
-|---------|---------|---------|------|
-| `KubernetesNodeNotReady` | 节点 NotReady | 5m | 检测节点故障 |
-| `KubernetesNodeHighCPU` | 节点 CPU > 80% | 5m | 检测节点 CPU 压力 |
-| `KubernetesNodeHighMemory` | 节点内存 > 85% | 5m | 检测节点内存压力 |
-| `KubernetesNodeDiskSpaceHigh` | 节点磁盘 > 85% | 5m | 检测节点磁盘压力 |
-| `KubernetesPersistentVolumeClaimPending` | PVC Pending | 5m | 检测存储挂载问题 |
-
-#### 2.3.6 安全层告警
-
-| 告警名称 | 触发条件 | 持续时间 | 目的 |
-|---------|---------|---------|------|
-| `UnauthorizedAPIAccess` | 401 错误增长 > 10/5m | 1m | 检测未授权访问尝试 |
-| `SuspiciousActivity` | 403 错误增长 > 20/5m | 1m | 检测可疑活动 |
-| `CertificateExpiringSoon` | 证书 < 30 天过期 | 1h | 检测证书即将过期 |
-
-#### 2.3.7 业务逻辑层告警
-
-| 告警名称 | 触发条件 | 持续时间 | 目的 |
-|---------|---------|---------|------|
-| `LowDataProcessingRate` | 数据处理率 < 10/s | 10m | 检测处理速率下降 |
-| `HighDataProcessingErrors` | 处理错误率 > 5% | 5m | 检测处理错误增加 |
-| `ModelInferenceLatencyHigh` | 模型推理 P95 > 2s | 5m | 检测模型延迟问题 |
+| 级别 | 颜色 | 响应时间 | 典型场景 |
+|------|------|----------|----------|
+| critical | 红色 | 立即 | 服务宕机、Pod 崩溃循环、数据库宕机 |
+| warning | 黄色 | 30分钟内 | 高资源使用率、高错误率、性能下降 |
 
 ---
 
-## 三、具体技术实现
+## 2. 功能点目的
 
-### 3.1 Prometheus 告警规则语法
+### 2.1 应用层告警 (wifi-densepose.application)
 
-告警规则使用 Prometheus 的 PromQL 查询语言定义：
+#### 2.1.1 ApplicationDown
+- **目的**: 检测应用程序实例是否宕机
+- **触发条件**: `up{job="wifi-densepose-app"} == 0` 持续 1 分钟
+- **严重程度**: critical
+- **业务影响**: 服务完全不可用
+
+#### 2.1.2 HighErrorRate / CriticalErrorRate
+- **目的**: 检测 HTTP 5xx 错误率异常
+- **触发条件**: 
+  - Warning: 错误率 > 5% 持续 5 分钟
+  - Critical: 错误率 > 10% 持续 2 分钟
+- **PromQL 逻辑**: 
+  ```promql
+  sum(rate(http_requests_total{job="wifi-densepose-app",status=~"5.."}[5m])) /
+  sum(rate(http_requests_total{job="wifi-densepose-app"}[5m])) * 100
+  ```
+
+#### 2.1.3 HighResponseTime
+- **目的**: 检测 API 响应时间异常
+- **触发条件**: P95 响应时间 > 1 秒 持续 5 分钟
+- **PromQL**: `histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job="wifi-densepose-app"}[5m])) by (le)) > 1`
+
+#### 2.1.4 LowRequestRate
+- **目的**: 检测流量异常下降（可能表示上游问题）
+- **触发条件**: 请求率 < 1 req/s 持续 10 分钟
+
+### 2.2 基础设施层告警 (wifi-densepose.infrastructure)
+
+#### 2.2.1 HighCPUUsage / HighMemoryUsage
+- **目的**: 监控容器资源使用率
+- **触发条件**: CPU 或内存使用率 > 80% 持续 5 分钟
+- **数据来源**: cAdvisor + kube-state-metrics
+- **PromQL 示例**:
+  ```promql
+  sum(rate(container_cpu_usage_seconds_total{namespace=~"wifi-densepose.*",container!="POD"}[5m])) by (pod) /
+  sum(container_spec_cpu_quota / container_spec_cpu_period) by (pod) * 100 > 80
+  ```
+
+#### 2.2.2 PodCrashLooping
+- **目的**: 检测 Pod 进入崩溃循环状态
+- **触发条件**: 重启速率 > 0 持续 5 分钟
+- **严重程度**: critical
+
+#### 2.2.3 PodNotReady
+- **目的**: 检测 Pod 就绪状态异常
+- **触发条件**: Pod 处于 NotReady 状态超过 5 分钟
+
+#### 2.2.4 DeploymentReplicasMismatch
+- **目的**: 检测 Deployment 实际副本数与期望不符
+- **触发条件**: 持续 10 分钟
+- **可能原因**: 资源不足、镜像拉取失败、健康检查失败
+
+### 2.3 数据库层告警 (wifi-densepose.database)
+
+#### 2.3.1 DatabaseDown
+- **目的**: 监控 PostgreSQL 可用性
+- **触发条件**: `pg_up == 0` 持续 1 分钟
+- **数据来源**: postgres_exporter
+
+#### 2.3.2 HighDatabaseConnections
+- **目的**: 防止连接池耗尽
+- **触发条件**: 连接使用率 > 80% 持续 5 分钟
+- **PromQL**: `pg_stat_database_numbackends{datname="wifi_densepose"} / pg_settings_max_connections * 100 > 80`
+
+#### 2.3.3 DatabaseSlowQueries
+- **目的**: 检测慢查询
+- **触发条件**: 最长运行查询 > 300 秒 持续 2 分钟
+- **数据来源**: `pg_stat_activity_max_tx_duration`
+
+#### 2.3.4 DatabaseDiskSpaceHigh
+- **目的**: 预防磁盘空间耗尽
+- **触发条件**: 磁盘使用率 > 85% 持续 5 分钟
+
+### 2.4 Redis 层告警 (wifi-densepose.redis)
+
+#### 2.4.1 RedisDown
+- **目的**: 监控 Redis 可用性
+- **触发条件**: `redis_up == 0` 持续 1 分钟
+
+#### 2.4.2 RedisHighMemoryUsage
+- **目的**: 监控 Redis 内存使用
+- **触发条件**: 内存使用率 > 80% 持续 5 分钟
+
+#### 2.4.3 RedisHighConnections
+- **目的**: 监控连接数
+- **触发条件**: 连接数 > 100 持续 5 分钟
+
+### 2.5 Kubernetes 集群层告警 (wifi-densepose.kubernetes)
+
+#### 2.5.1 KubernetesNodeNotReady
+- **目的**: 监控节点健康状况
+- **触发条件**: 节点 NotReady 持续 5 分钟
+- **严重程度**: critical
+
+#### 2.5.2 KubernetesNodeHighCPU / KubernetesNodeHighMemory
+- **目的**: 监控节点资源压力
+- **触发条件**: CPU > 80% 或内存 > 85% 持续 5 分钟
+
+#### 2.5.3 KubernetesNodeDiskSpaceHigh
+- **目的**: 监控节点磁盘空间
+- **触发条件**: 磁盘使用率 > 85% 持续 5 分钟
+
+#### 2.5.4 KubernetesPersistentVolumeClaimPending
+- **目的**: 检测 PVC 绑定问题
+- **触发条件**: PVC 处于 Pending 状态超过 5 分钟
+
+### 2.6 安全层告警 (wifi-densepose.security)
+
+#### 2.6.1 UnauthorizedAPIAccess
+- **目的**: 检测暴力破解或异常访问
+- **触发条件**: 401 错误增长 > 10 次/5分钟
+- **负责团队**: security
+
+#### 2.6.2 SuspiciousActivity
+- **目的**: 检测可疑活动（403 错误激增）
+- **触发条件**: 403 错误增长 > 20 次/5分钟
+- **严重程度**: critical
+
+#### 2.6.3 CertificateExpiringSoon
+- **目的**: 预防 SSL 证书过期
+- **触发条件**: 证书有效期 < 30 天
+- **PromQL**: `(probe_ssl_earliest_cert_expiry - time()) / 86400 < 30`
+
+### 2.7 业务层告警 (wifi-densepose.business)
+
+#### 2.7.1 LowDataProcessingRate
+- **目的**: 监控数据处理流水线健康
+- **触发条件**: 处理速率 < 10 items/s 持续 10 分钟
+- **负责团队**: product
+- **自定义指标**: `wifi_densepose_data_processed_total`
+
+#### 2.7.2 HighDataProcessingErrors
+- **目的**: 监控数据处理错误率
+- **触发条件**: 错误率 > 5% 持续 5 分钟
+
+#### 2.7.3 ModelInferenceLatencyHigh
+- **目的**: 监控 AI 模型推理性能
+- **触发条件**: P95 推理延迟 > 2 秒 持续 5 分钟
+- **负责团队**: ml
+- **自定义指标**: `wifi_densepose_model_inference_duration_seconds_bucket`
+
+---
+
+## 3. 具体技术实现
+
+### 3.1 告警规则结构
 
 ```yaml
 groups:
   - name: <group_name>
     rules:
-      - alert: <alert_name>
-        expr: <promql_expression>
+      - alert: <AlertName>
+        expr: <PromQL_expression>
         for: <duration>
         labels:
-          severity: <level>
+          severity: <critical|warning>
           service: <service_name>
           team: <team_name>
         annotations:
           summary: <short_description>
           description: <detailed_description>
-          runbook_url: <runbook_link>
+          runbook_url: <documentation_link>
 ```
 
-### 3.2 关键 PromQL 表达式解析
+### 3.2 关键 PromQL 模式
 
-#### 3.2.1 错误率计算
-```yaml
-expr: |
-  (
-    sum(rate(http_requests_total{job="wifi-densepose-app",status=~"5.."}[5m])) /
-    sum(rate(http_requests_total{job="wifi-densepose-app"}[5m]))
-  ) * 100 > 5
-```
-- 使用 `rate()` 计算 5 分钟内的请求速率
-- 正则匹配 `5..` 筛选 5xx 错误
-- 计算错误请求占总请求的百分比
+#### 3.2.1 速率计算
+```promql
+# 计算 5 分钟内的请求速率
+rate(http_requests_total{job="wifi-densepose-app"}[5m])
 
-#### 3.2.2 百分位延迟计算
-```yaml
-expr: |
-  histogram_quantile(0.95,
-    sum(rate(http_request_duration_seconds_bucket{job="wifi-densepose-app"}[5m])) by (le)
-  ) > 1
+# 计算错误百分比
+(
+  sum(rate(http_requests_total{job="wifi-densepose-app",status=~"5.."}[5m])) /
+  sum(rate(http_requests_total{job="wifi-densepose-app"}[5m]))
+) * 100
 ```
-- 使用 `histogram_quantile()` 计算 P95 延迟
-- 按 `le` (less than or equal) 标签聚合
-- 基于 5 分钟滑动窗口
 
-#### 3.2.3 CPU 使用率计算
-```yaml
-expr: |
-  (
-    sum(rate(container_cpu_usage_seconds_total{namespace=~"wifi-densepose.*",container!="POD"}[5m])) by (pod) /
-    sum(container_spec_cpu_quota{namespace=~"wifi-densepose.*",container!="POD"} / container_spec_cpu_period{namespace=~"wifi-densepose.*",container!="POD"}) by (pod)
-  ) * 100 > 80
+#### 3.2.2 分位数计算
+```promql
+# 计算 P95 响应时间
+histogram_quantile(0.95,
+  sum(rate(http_request_duration_seconds_bucket{job="wifi-densepose-app"}[5m])) by (le)
+)
 ```
-- 分子：容器 CPU 使用秒数的增长率
-- 分母：容器 CPU 配额/周期 = 可用 CPU 核心数
-- 结果：CPU 使用率百分比
+
+#### 3.2.3 Kubernetes 资源计算
+```promql
+# 容器 CPU 使用率百分比
+(
+  sum(rate(container_cpu_usage_seconds_total{namespace=~"wifi-densepose.*",container!="POD"}[5m])) by (pod) /
+  sum(container_spec_cpu_quota / container_spec_cpu_period) by (pod)
+) * 100
+
+# 容器内存使用率百分比
+(
+  sum(container_memory_working_set_bytes{namespace=~"wifi-densepose.*",container!="POD"}) by (pod) /
+  sum(container_spec_memory_limit_bytes) by (pod)
+) * 100
+```
 
 ### 3.3 告警评估流程
 
 ```
-PromQL 查询 → 条件评估 → 持续时间检查 → 状态转换 → 通知发送
-     ↑                                              ↓
-     └──────────── 周期性评估 (evaluation_interval) ←┘
+Prometheus 抓取指标
+       ↓
+   规则评估 (evaluation_interval: 15s)
+       ↓
+   条件持续满足 (for 持续时间)
+       ↓
+   告警状态变为 FIRING
+       ↓
+   发送至 Alertmanager
+       ↓
+   路由 → 抑制 → 静默 → 通知
 ```
 
-### 3.4 与 Alertmanager 的集成
+### 3.4 标签体系
 
+| 标签 | 用途 | 示例值 |
+|------|------|--------|
+| severity | 告警优先级 | critical, warning |
+| service | 所属服务 | wifi-densepose, database, redis |
+| team | 负责团队 | platform, security, product, ml |
+| instance | 实例标识 | pod-xxx, node-xxx |
+| namespace | K8s 命名空间 | wifi-densepose, wifi-densepose-staging |
+
+---
+
+## 4. 关键代码路径与文件引用
+
+### 4.1 直接依赖文件
+
+| 文件路径 | 关系 | 说明 |
+|----------|------|------|
+| `monitoring/prometheus-config.yml` | 被引用 | 通过 `rule_files` 加载本文件 |
+| `monitoring/recording-rules.yml` | 同级 | 记录规则（如存在） |
+
+### 4.2 指标来源代码
+
+| 文件路径 | 指标类型 | 相关指标 |
+|----------|----------|----------|
+| `v1/src/api/main.py` | HTTP 指标 | `http_requests_total`, `http_request_duration_seconds` |
+| `v1/src/services/metrics.py` | 应用指标 | `app_requests_total`, `app_request_duration` |
+| `v1/src/tasks/monitoring.py` | 系统指标 | `system_cpu_usage`, `system_memory_usage` |
+| `rust-port/.../model_manager.rs` | 业务指标 | `wifi_densepose_data_processed_total`, `wifi_densepose_model_inference_duration_seconds` |
+
+### 4.3 配置引用链
+
+```
+prometheus-config.yml
+    ↓ (rule_files)
+alerting-rules.yml
+    ↓ (annotations.runbook_url)
+https://docs.wifi-densepose.com/runbooks/*
+```
+
+---
+
+## 5. 依赖与外部交互
+
+### 5.1 上游依赖（指标来源）
+
+#### 5.1.1 Prometheus 抓取目标
+- **WiFi-DensePose 应用**: `job="wifi-densepose-app"`
+- **PostgreSQL**: postgres_exporter (`pg_up`, `pg_stat_*`)
+- **Redis**: redis_exporter (`redis_up`, `redis_memory_*`, `redis_connected_clients`)
+- **Kubernetes**: kube-state-metrics, cAdvisor, node-exporter
+- **Blackbox**: blackbox_exporter (SSL 证书监控)
+
+#### 5.1.2 自定义指标暴露
+应用通过以下方式暴露指标：
+- FastAPI 中间件记录 HTTP 请求指标
+- MetricsService 记录应用级指标
+- 模型推理代码记录业务指标
+
+### 5.2 下游依赖（告警消费）
+
+#### 5.2.1 Alertmanager
 ```yaml
-# prometheus-config.yml
+# prometheus-config.yml 中的配置
 alerting:
   alertmanagers:
     - static_configs:
@@ -195,244 +324,170 @@ alerting:
           - alertmanager:9093
 ```
 
-告警触发后通过 Alertmanager 进行：
-- 告警分组 (grouping)
-- 告警抑制 (inhibition)
-- 静默管理 (silencing)
-- 通知路由 (routing) 到 PagerDuty/Slack/Email
+#### 5.2.2 通知渠道（通过 Alertmanager 配置）
+- PagerDuty / OpsGenie（critical 告警）
+- Slack / 钉钉（warning 告警）
+- Email
+- Webhook
+
+### 5.3 外部系统交互
+
+| 系统 | 交互方式 | 用途 |
+|------|----------|------|
+| Kubernetes API | Service Discovery | 自动发现监控目标 |
+| Grafana | 数据源 | 告警可视化 |
+| Runbook 文档 | URL 链接 | 告警处理指南 |
 
 ---
 
-## 四、关键代码路径与文件引用
+## 6. 风险、边界与改进建议
 
-### 4.1 配置文件引用关系
+### 6.1 当前风险
 
-```
-prometheus-config.yml
-    ├── alerting-rules.yml (本文件)
-    └── recording-rules.yml (记录规则)
-```
+#### 6.1.1 高风险
+1. **Runbook URL 不可达**: 所有告警指向 `https://docs.wifi-densepose.com/runbooks/*`，如果文档站点不可用，运维人员无法获取处理指南
+2. **缺乏告警抑制**: 没有配置 `alertmanager` 级别的告警抑制规则，可能导致告警风暴
+3. **Critical 告警过多**: 17 个告警中有 7 个是 critical 级别，可能导致告警疲劳
 
-### 4.2 应用代码中的指标暴露
+#### 6.1.2 中风险
+1. **阈值硬编码**: 所有阈值（80%、5%、10% 等）都是硬编码，无法根据环境动态调整
+2. **缺少依赖关系**: 没有配置告警依赖关系（如数据库宕机会导致应用告警，应抑制应用告警）
+3. **评估间隔固定**: 所有告警使用相同的 `for` 持续时间，缺乏灵活性
 
-| 指标名称 | 来源文件 | 用途 |
-|---------|---------|------|
-| `http_requests_total` | `v1/src/api/main.py` (中间件) | HTTP 请求计数 |
-| `http_request_duration_seconds_bucket` | `v1/src/api/main.py` (中间件) | 请求延迟直方图 |
-| `wifi_densepose_data_processed_total` | `v1/src/services/metrics.py` | 数据处理计数 |
-| `wifi_densepose_data_processing_errors_total` | `v1/src/services/metrics.py` | 处理错误计数 |
-| `wifi_densepose_model_inference_duration_seconds_bucket` | `v1/src/services/pose_service.py` | 模型推理延迟 |
-
-### 4.3 应用指标服务实现
-
-**文件**: `v1/src/services/metrics.py`
-
-```python
-class MetricsService:
-    def increment_counter(self, name: str, value: float = 1.0, labels: Optional[Dict[str, str]] = None):
-        """Increment a counter metric."""
-        self._counters[name] += value
-        if name in self._metrics:
-            self._metrics[name].add_point(self._counters[name], labels)
-    
-    def record_histogram(self, name: str, value: float, labels: Optional[Dict[str, str]] = None):
-        """Record a histogram value."""
-        self._histograms[name].append(value)
-```
-
-### 4.4 健康检查端点
-
-**文件**: `v1/src/api/routers/health.py`
-
-```python
-@router.get("/health", response_model=SystemHealth)
-async def health_check(request: Request):
-    """Comprehensive system health check."""
-    # 检查 hardware_service, pose_service, stream_service
-    # 返回组件健康状态和系统指标
-```
-
-### 4.5 服务编排器集成
-
-**文件**: `v1/src/services/orchestrator.py`
-
-```python
-class ServiceOrchestrator:
-    def __init__(self, settings: Settings):
-        self.health_service = HealthCheckService(settings)
-        self.metrics_service = MetricsService(settings)
-    
-    async def _start_background_tasks(self):
-        # 启动健康检查循环
-        if self.settings.health_check_interval > 0:
-            task = asyncio.create_task(self._health_check_loop())
-        # 启动指标收集循环
-        if self.settings.metrics_enabled:
-            task = asyncio.create_task(self._metrics_collection_loop())
-```
-
----
-
-## 五、依赖与外部交互
-
-### 5.1 依赖组件
-
-| 组件 | 版本要求 | 用途 |
-|-----|---------|------|
-| Prometheus | v2.40+ | 告警规则评估和存储 |
-| Alertmanager | v0.25+ | 告警通知管理 |
-| kube-state-metrics | v2.8+ | Kubernetes 资源指标 |
-| node-exporter | v1.5+ | 节点级系统指标 |
-| postgres-exporter | v0.12+ | PostgreSQL 指标 |
-| redis-exporter | v1.48+ | Redis 指标 |
-| cAdvisor | 内置 | 容器指标 |
-
-### 5.2 外部服务依赖
-
-```yaml
-# 依赖的 Kubernetes 服务
-- alertmanager:9093          # Alertmanager 服务
-- prometheus:9090            # Prometheus 自身
-- elasticsearch.logging.svc  # 日志存储 (通过 fluentd)
-```
-
-### 5.3 指标数据源
-
-| 数据源 | 指标前缀 | 采集方式 |
-|-------|---------|---------|
-| WiFi-DensePose 应用 | `wifi_densepose_*` | Prometheus HTTP 抓取 |
-| PostgreSQL | `pg_*` | postgres-exporter |
-| Redis | `redis_*` | redis-exporter |
-| Kubernetes API | `kube_*` | kube-state-metrics |
-| Node 系统 | `node_*` | node-exporter |
-| 容器 | `container_*` | cAdvisor |
-
-### 5.4 配置加载流程
-
-```
-prometheus-config.yml
-    └── rule_files:
-        ├── alerting-rules.yml
-        └── recording-rules.yml
-            └── Prometheus Server (热重载)
-                └── Alertmanager
-                    └── Notification Channels
-```
-
----
-
-## 六、风险、边界与改进建议
-
-### 6.1 已知风险
-
-#### 6.1.1 告警风暴风险
-- **风险**: 当系统大规模故障时，可能触发大量告警导致告警疲劳
-- **缓解**: 已配置 Alertmanager 的分组和抑制规则
-- **建议**: 增加告警依赖关系配置（如节点故障时抑制 Pod 告警）
-
-#### 6.1.2 阈值设置风险
-- **风险**: 当前阈值基于经验值，可能不适合所有环境
-- **示例**: `HighResponseTime` 阈值 1s 在高延迟网络环境下可能过于敏感
-- **建议**: 根据实际环境基线动态调整阈值
-
-#### 6.1.3 假阳性风险
-- **风险**: `LowRequestRate` 在低流量时段可能误报
-- **建议**: 增加时间窗口排除（如排除维护窗口）
+#### 6.1.3 低风险
+1. **缺少测试**: 没有告警规则测试机制
+2. **注释信息有限**: 部分告警缺少详细的处理建议
 
 ### 6.2 边界条件
 
-#### 6.2.1 指标缺失场景
-- 当 Prometheus 无法抓取目标时，`up` 指标为 0
-- 新部署的 Pod 在启动期间可能没有历史数据用于 `rate()` 计算
+#### 6.2.1 已知限制
+1. **指标丢失**: 如果 Prometheus 或 exporter 重启，历史数据丢失可能导致告警误报
+2. **时间窗口**: 使用 5 分钟时间窗口，对于突发流量可能响应不够及时
+3. **标签基数**: 高基数标签（如 `instance`）可能导致性能问题
 
-#### 6.2.2 评估间隔影响
-```yaml
-global:
-  evaluation_interval: 15s  # 告警评估间隔
-```
-- 短间隔：更快发现故障，但增加资源消耗
-- 长间隔：可能延迟告警发现
+#### 6.2.2 适用场景边界
+- 适用于 Kubernetes 部署环境
+- 假设使用 PostgreSQL 和 Redis
+- 假设有标准的 HTTP API 接口
 
 ### 6.3 改进建议
 
-#### 6.3.1 增加预测性告警
-```yaml
-# 建议增加磁盘空间预测告警
-- alert: DatabaseDiskSpaceWillFill
-  expr: predict_linear(node_filesystem_free_bytes{mountpoint="/var/lib/postgresql"}[6h], 24*3600) < 0
-  for: 1h
-  labels:
-    severity: warning
-```
+#### 6.3.1 短期改进（高优先级）
 
-#### 6.3.2 增加 SLO 基于的告警
-```yaml
-# 建议增加基于错误预算的告警
-- alert: ErrorBudgetBurn
-  expr: |
-    (
-      sum(rate(http_requests_total{job="wifi-densepose-app",status=~"5.."}[1h]))
-      /
-      sum(rate(http_requests_total{job="wifi-densepose-app"}[1h]))
-    ) > 14.4 * 0.001  # 基于 99.9% SLO
-```
+1. **添加告警模板变量支持**
+   ```yaml
+   # 建议添加环境变量支持
+   annotations:
+     runbook_url: "https://docs.wifi-densepose.com/runbooks/{{ $labels.environment }}/application-down"
+   ```
 
-#### 6.3.3 增加多维标签支持
-```yaml
-# 建议增加更多标签用于路由
-labels:
-  severity: critical
-  service: wifi-densepose
-  team: platform
-  environment: production  # 新增
-  datacenter: us-west-2    # 新增
-```
+2. **优化 Critical 告警**
+   - 将 `LowRequestRate`、`HighResponseTime` 降级为 warning
+   - 仅保留真正需要立即响应的告警为 critical
 
-#### 6.3.4 增加自动化响应
-- 对于 `PodCrashLooping` 告警，可配置自动重启或扩容
-- 对于 `HighCPUUsage` 告警，可触发 HPA 自动扩容
+3. **添加告警测试**
+   ```yaml
+   # 使用 promtool 测试
+   # alerting-rules_test.yml
+   rule_files:
+     - alerting-rules.yml
+   
+   tests:
+     - interval: 1m
+       input_series:
+         - series: 'up{job="wifi-densepose-app"}'
+           values: '1 1 1 0 0 0'
+       alert_rule_test:
+         - eval_time: 5m
+           alertname: ApplicationDown
+           exp_alerts:
+             - exp_labels:
+                 severity: critical
+   ```
 
-#### 6.3.5 文档和 Runbook
-- 当前 `runbook_url` 指向占位符 URL
-- 建议为每个告警创建详细的故障排查手册
+#### 6.3.2 中期改进
 
-### 6.4 监控盲区
+1. **动态阈值支持**
+   - 使用 Prometheus 记录规则计算基线
+   - 基于历史数据动态调整阈值
 
-| 盲区 | 影响 | 建议 |
-|-----|------|------|
-| 无 CSI 数据质量监控 | 无法检测 CSI 数据异常 | 增加 `wifi_densepose_csi_data_quality` 指标 |
-| 无模型精度监控 | 模型漂移无法及时发现 | 增加模型精度评估指标 |
-| 无客户端体验监控 | 真实用户体验未知 | 增加 RUM (Real User Monitoring) |
+2. **添加告警依赖**
+   ```yaml
+   # 在 Alertmanager 中配置
+   inhibit_rules:
+     - source_match:
+         alertname: 'DatabaseDown'
+       target_match:
+         alertname: 'HighErrorRate'
+       equal: ['instance']
+   ```
+
+3. **多环境支持**
+   ```yaml
+   # 按环境设置不同阈值
+   groups:
+     - name: wifi-densepose.production
+       rules:
+         - alert: HighErrorRate
+           expr: |
+             (
+               sum(rate(http_requests_total{job="wifi-densepose-app",status=~"5.."}[5m])) /
+               sum(rate(http_requests_total{job="wifi-densepose-app"}[5m]))
+             ) * 100 > {{ .Values.errorRateThreshold }}
+   ```
+
+#### 6.3.3 长期改进
+
+1. **AI 驱动的异常检测**
+   - 使用机器学习模型预测异常
+   - 减少静态阈值带来的误报
+
+2. **告警相关性分析**
+   - 自动识别相关告警
+   - 根因分析
+
+3. **自愈能力**
+   - 集成 Kubernetes Operator
+   - 自动执行预定义的修复操作
+
+### 6.4 监控配置检查清单
+
+- [ ] 所有 runbook_url 可访问
+- [ ] Alertmanager 路由规则已配置
+- [ ] 告警通知渠道已测试
+- [ ] 告警抑制规则已配置
+- [ ] 自定义指标已正确暴露
+- [ ] 阈值已根据实际负载调整
+- [ ] 告警规则已通过 promtool 验证
 
 ---
 
-## 七、相关文件索引
+## 7. 附录
 
-### 7.1 直接相关文件
-- `monitoring/prometheus-config.yml` - Prometheus 主配置
-- `monitoring/grafana-dashboard.json` - Grafana 仪表板配置
-- `logging/fluentd-config.yml` - 日志收集配置
+### 7.1 告警统计
 
-### 7.2 应用代码相关文件
-- `v1/src/services/metrics.py` - 应用指标服务
-- `v1/src/services/orchestrator.py` - 服务编排器
-- `v1/src/api/routers/health.py` - 健康检查端点
-- `v1/src/api/main.py` - API 主应用（中间件）
+| 分组 | 告警数量 | Critical | Warning |
+|------|----------|----------|---------|
+| wifi-densepose.application | 5 | 2 | 3 |
+| wifi-densepose.infrastructure | 5 | 1 | 4 |
+| wifi-densepose.database | 4 | 1 | 3 |
+| wifi-densepose.redis | 3 | 1 | 2 |
+| wifi-densepose.kubernetes | 5 | 1 | 4 |
+| wifi-densepose.security | 3 | 1 | 2 |
+| wifi-densepose.business | 3 | 0 | 3 |
+| **总计** | **28** | **7** | **21** |
 
-### 7.3 部署相关文件
-- `docker/docker-compose.yml` - Docker 部署配置
-- `docker/Dockerfile.python` - Python 服务镜像
-- `v1/src/config/settings.py` - 应用配置（含监控开关）
+### 7.2 团队责任矩阵
 
----
+| 团队 | 负责告警 |
+|------|----------|
+| platform | 基础设施、Kubernetes、数据库、Redis |
+| security | 未授权访问、可疑活动 |
+| product | 数据处理速率、业务错误率 |
+| ml | 模型推理延迟 |
 
-## 八、总结
+### 7.3 相关文档链接
 
-`alerting-rules.yml` 是 WiFi-DensePose 监控体系的核心组件，通过 28 条精心设计的告警规则实现了：
-
-1. **全栈覆盖**: 从应用到基础设施的完整监控
-2. **分级响应**: warning/critical 两级告警区分紧急程度
-3. **多团队协作**: 通过 `team` 标签实现告警路由
-4. **业务感知**: 包含业务指标（数据处理速率、模型延迟）监控
-
-该配置与 Prometheus、Alertmanager、Grafana 形成完整的可观测性解决方案，为生产环境稳定运行提供保障。
+- [Prometheus Alerting Rules 文档](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
+- [PromQL 查询语言](https://prometheus.io/docs/prometheus/latest/querying/basics/)
+- [Alertmanager 配置](https://prometheus.io/docs/alerting/latest/configuration/)
