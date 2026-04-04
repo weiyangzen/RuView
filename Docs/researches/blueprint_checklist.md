@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:56:28 +0800
+Generated at: 2026-04-05 05:56:33 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -319,7 +319,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] examples/happiness-vector/provision_swarm.sh
 - [x] [FILE] examples/happiness-vector/seed_query.py
 - [x] [FILE] examples/medical/bp_estimator.py
-- [ ] [FILE] examples/medical/vitals_suite.py
+- [x] [FILE] examples/medical/vitals_suite.py
 - [x] [FILE] examples/ruview_live.py
 - [x] [FILE] examples/sleep/apnea_screener.py
 - [x] [FILE] examples/stress/hrv_stress_monitor.py
