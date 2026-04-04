@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:44:05 +0800
+Generated at: 2026-04-05 06:44:10 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -611,7 +611,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/api/websocket.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/breathing.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/ensemble.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/heartbeat.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/heartbeat.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/movement.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection/pipeline.rs
@@ -635,10 +635,10 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/localization/mod.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/localization/triangulation.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/ml/debris_model.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/ml/mod.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/ml/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/ml/vital_signs_classifier.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/tracking/fingerprint.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/tracking/kalman.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/tracking/kalman.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/tracking/lifecycle.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/tracking/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/tracking/tracker.rs
