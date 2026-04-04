@@ -1,117 +1,99 @@
-# ota_update.c 深度研究文档
+# ota_update.c 研究文档
 
 ## 场景与职责
 
-`ota_update.c` 实现了 ESP32-S3 CSI 节点的 HTTP OTA (Over-The-Air) 固件更新功能，基于 ESP-IDF 的原生 OTA API 构建。该模块在端口 8032 上运行轻量级 HTTP 服务器，提供固件上传、状态查询和安全的认证机制，支持固件回滚功能。
+`ota_update.c` 实现 ESP32-S3 CSI Node 的 HTTP OTA (Over-The-Air) 固件更新功能，基于 ADR-050 安全规范：
 
-**核心定位**: OTA 服务 + HTTP 服务器 + 固件管理器
+- **固件上传**: 通过 HTTP POST 接收固件二进制文件
+- **安全验证**: 支持预共享密钥 (PSK) 认证，防止未授权更新
+- **分区管理**: 使用 ESP-IDF OTA API 写入更新分区
+- **状态查询**: 提供当前固件版本和分区信息
+- **自动重启**: 更新成功后自动重启到新固件
+- **WASM 端点共享**: HTTP 服务器被 WASM 上传模块复用
 
 ## 功能点目的
 
-### 1. HTTP OTA 服务
-提供 RESTful API 端点：
-- `GET /ota/status` - 查询当前固件版本和分区信息
-- `POST /ota` - 上传新固件二进制文件
+### 1. 安全认证 (ADR-050)
+- **PSK 机制**: 从 NVS 加载 `security/ota_psk` 作为预共享密钥
+- **Bearer Token**: 通过 `Authorization: Bearer <psk>` 头部验证
+- **常量时间比较**: 防止时序攻击的密钥比对
+- **可选禁用**: 无 PSK 时允许开放访问（开发模式）
 
-### 2. 安全认证 (ADR-050)
-实现基于 PSK (Pre-Shared Key) 的 Bearer Token 认证：
-- 从 NVS "security" 命名空间加载 OTA PSK
-- 常量时间比较防止时序攻击
-- 无 PSK 配置时允许开发模式（宽松策略）
+### 2. HTTP 服务端点
 
-### 3. 固件验证与烧录
-- 验证固件大小（1B - 900KB）
-- 使用 `esp_ota_begin/write/end` 流式写入
-- 自动设置启动分区并重启
+| 方法 | 路径 | 功能 |
+|------|------|------|
+| GET | `/ota/status` | 查询固件版本、分区信息 |
+| POST | `/ota` | 上传并刷写固件二进制 |
 
-### 4. 错误处理与恢复
-- 写入失败时调用 `esp_ota_abort()` 清理
-- 支持固件回滚（由 ESP-IDF bootloader 处理）
-- 详细的错误日志和 HTTP 状态码返回
+### 3. OTA 流程
+```
+1. 认证检查 (ota_check_auth)
+2. 大小验证 (1B - 900KB)
+3. 获取更新分区
+4. 开始 OTA (esp_ota_begin)
+5. 分块接收并写入 (esp_ota_write)
+6. 完成 OTA (esp_ota_end)
+7. 设置启动分区 (esp_ota_set_boot_partition)
+8. 发送响应并重启 (esp_restart)
+```
+
+### 4. 回滚支持
+- ESP-IDF 原生支持固件回滚
+- 新固件首次启动失败时自动回退到旧版本
 
 ## 具体技术实现
 
 ### 关键流程
 
-**初始化流程**:
 ```
-ota_update_init() / ota_update_init_ex()
+ota_update_init()
 ├── 从 NVS 加载 OTA PSK
 │   ├── 打开 "security" 命名空间
-│   ├── 读取 "ota_psk" 键值
-│   └── 记录认证状态日志
+│   ├── 读取 "ota_psk" 键
+│   └── 记录认证状态
 └── ota_start_server()
     ├── 配置 HTTP 服务器 (端口 8032)
-    ├── 设置 URI 处理器数量 (12 个，预留 WASM 端点)
-    ├── 增加接收超时 (30 秒，适应大文件上传)
-    ├── 启动 HTTP 服务器
-    └── 注册 URI 处理器
-        ├── GET /ota/status
-        └── POST /ota
-```
+    ├── 增加 URI 处理器槽位 (支持 WASM 端点)
+    ├── 设置接收超时 30 秒
+    ├── 注册 /ota/status (GET)
+    ├── 注册 /ota (POST)
+    └── 记录服务端点
 
-**固件上传处理流程**:
-```
 ota_upload_handler(req)
-├── ADR-050: 认证检查
-│   └── 失败返回 403 Forbidden
-├── 验证固件大小 (1B - 900KB)
-│   └── 失败返回 400 Bad Request
-├── 获取下一个更新分区
-│   └── 失败返回 500 Internal Server Error
-├── esp_ota_begin() 开始 OTA
-├── 循环接收数据块
-│   ├── httpd_req_recv() 接收数据
-│   ├── esp_ota_write() 写入分区
-│   └── 每 64KB 输出进度日志
-├── esp_ota_end() 验证固件
-├── esp_ota_set_boot_partition() 设置启动分区
+├── ota_check_auth(req)          # ADR-050 认证
+│   ├── 无 PSK → 允许
+│   └── 有 PSK → 验证 Bearer Token (常量时间比较)
+├── 验证 content_length (1 - 900KB)
+├── esp_ota_get_next_update_partition()
+├── esp_ota_begin(OTA_WITH_SEQUENTIAL_WRITES)
+├── while (接收数据)
+│   ├── httpd_req_recv()
+│   └── esp_ota_write()
+├── esp_ota_end()                # 验证固件
+├── esp_ota_set_boot_partition()
 ├── 发送成功响应
-├── 延迟 1 秒确保响应发送
-└── esp_restart() 重启设备
-```
+├── vTaskDelay(1000ms)           # 等待响应发送
+└── esp_restart()
 
-**状态查询处理**:
-```
 ota_status_handler(req)
-├── esp_app_get_description() 获取应用描述
-├── esp_ota_get_running_partition() 获取运行分区
-├── esp_ota_get_next_update_partition() 获取更新分区
-├── 构建 JSON 响应
-│   ├── version: 固件版本
-│   ├── date/time: 编译日期时间
-│   ├── running_partition: 当前分区标签
-│   ├── next_partition: 下一个更新分区标签
-│   └── max_size: 最大固件大小
-└── 发送 JSON 响应
+├── esp_app_get_description()    # 获取应用信息
+├── esp_ota_get_running_partition()
+├── esp_ota_get_next_update_partition()
+└── 返回 JSON 响应
 ```
 
-### 数据结构
+### 关键代码片段
 
-**PSK 存储**:
+**认证检查**:
 ```c
-#define OTA_NVS_NAMESPACE "security"
-#define OTA_NVS_KEY       "ota_psk"
-#define OTA_PSK_MAX_LEN   65   // hex-encoded SHA-256 + null
-
-static char s_ota_psk[OTA_PSK_MAX_LEN] = {0};
-```
-
-**固件大小限制**:
-```c
-#define OTA_MAX_SIZE (900 * 1024)  // 900 KB，匹配 CI 二进制大小门限
-```
-
-### 认证实现
-
-**常量时间比较** (防时序攻击):
-```c
-static bool ota_check_auth(httpd_req_t *req) {
+static bool ota_check_auth(httpd_req_t *req)
+{
     if (s_ota_psk[0] == '\0') {
-        return true;  // 无 PSK，开发模式
+        return true;  // 无 PSK，允许访问
     }
 
-    char auth_header[128] = {0};
+    char auth_header[128];
     if (httpd_req_get_hdr_value_str(req, "Authorization", 
                                      auth_header, sizeof(auth_header)) != ESP_OK) {
         return false;
@@ -123,11 +105,12 @@ static bool ota_check_auth(httpd_req_t *req) {
     }
 
     const char *token = auth_header + strlen(prefix);
+    
+    // 常量时间比较防止时序攻击
     size_t psk_len = strlen(s_ota_psk);
     size_t tok_len = strlen(token);
     if (psk_len != tok_len) return false;
     
-    // 常量时间比较
     volatile uint8_t result = 0;
     for (size_t i = 0; i < psk_len; i++) {
         result |= (uint8_t)(s_ota_psk[i] ^ token[i]);
@@ -136,205 +119,246 @@ static bool ota_check_auth(httpd_req_t *req) {
 }
 ```
 
-### HTTP 服务器配置
-
+**固件上传处理**:
 ```c
-httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-config.server_port = OTA_PORT;           // 8032
-config.max_uri_handlers = 12;            // 预留 WASM 端点槽位
-config.recv_wait_timeout = 30;           // 30 秒接收超时
-```
-
-### 流式写入实现
-
-```c
-char buf[1024];           // 1KB 接收缓冲区
-int received = 0;
-int total = 0;
-
-while (total < req->content_len) {
-    received = httpd_req_recv(req, buf, sizeof(buf));
-    if (received <= 0) {
-        if (received == HTTPD_SOCK_ERR_TIMEOUT) continue;
-        esp_ota_abort(ota_handle);  // 清理
+static esp_err_t ota_upload_handler(httpd_req_t *req)
+{
+    if (!ota_check_auth(req)) {
+        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, ...);
         return ESP_FAIL;
     }
 
-    err = esp_ota_write(ota_handle, buf, received);
-    if (err != ESP_OK) {
-        esp_ota_abort(ota_handle);  // 清理
-        return ESP_FAIL;
+    if (req->content_len <= 0 || req->content_len > OTA_MAX_SIZE) {
+        return ESP_FAIL;  // 大小无效
     }
-    total += received;
+
+    const esp_partition_t *update_partition = 
+        esp_ota_get_next_update_partition(NULL);
     
-    // 每 64KB 输出进度
-    if ((total % (64 * 1024)) == 0) {
-        ESP_LOGI(TAG, "OTA progress: %d / %d bytes (%.0f%%)", ...);
+    esp_ota_handle_t ota_handle;
+    esp_err_t err = esp_ota_begin(update_partition, 
+                                   OTA_WITH_SEQUENTIAL_WRITES, &ota_handle);
+
+    char buf[1024];
+    int received = 0, total = 0;
+    
+    while (total < req->content_len) {
+        received = httpd_req_recv(req, buf, sizeof(buf));
+        if (received <= 0) {
+            esp_ota_abort(ota_handle);
+            return ESP_FAIL;
+        }
+        esp_ota_write(ota_handle, buf, received);
+        total += received;
     }
+
+    err = esp_ota_end(ota_handle);      // 验证固件
+    err = esp_ota_set_boot_partition(update_partition);
+    
+    httpd_resp_send(req, success_msg, ...);
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    esp_restart();
+    return ESP_OK;
 }
 ```
 
-## 关键代码路径与文件引用
+### 关键数据结构
 
-### 头文件依赖
 ```c
-#include "ota_update.h"         // 自身头文件
-#include "esp_log.h"            // 日志
-#include "esp_ota_ops.h"        // OTA API
-#include "esp_http_server.h"    // HTTP 服务器
-#include "esp_app_desc.h"       // 应用描述
-#include "nvs_flash.h"          // NVS
-#include "nvs.h"                // NVS API
+/* OTA 配置常量 */
+#define OTA_PORT 8032                    // HTTP 服务器端口
+#define OTA_MAX_SIZE (900 * 1024)        // 最大固件大小
+#define OTA_NVS_NAMESPACE "security"     // NVS 命名空间
+#define OTA_NVS_KEY "ota_psk"            // PSK 键名
+#define OTA_PSK_MAX_LEN 65               // 十六进制 SHA-256 长度
+
+/* 缓存的 PSK */
+static char s_ota_psk[OTA_PSK_MAX_LEN];
 ```
 
-### 调用关系
+### 常量定义
 
-**被调用方** (导出 API):
-- `ota_update_init()` - `main.c` 简化初始化调用
-- `ota_update_init_ex()` - `main.c:202` 完整初始化（返回服务器句柄）
+| 常量 | 值 | 说明 |
+|------|-----|------|
+| `OTA_PORT` | 8032 | HTTP 服务器端口 |
+| `OTA_MAX_SIZE` | 921600 (900KB) | 最大固件大小，匹配 CI 门禁 |
+| `OTA_PSK_MAX_LEN` | 65 | 十六进制 SHA-256 + null |
+| `config.max_uri_handlers` | 12 | 预留 WASM 端点槽位 |
+| `config.recv_wait_timeout` | 30 | 接收超时秒数 |
 
-**调用方** (WASM 上传模块):
-- `wasm_upload.c` - 复用 OTA HTTP 服务器注册 WASM 端点
+## 关键代码路径与文件引用
 
-### URI 处理器注册
+### 核心调用链
 
-```c
-httpd_uri_t status_uri = {
-    .uri      = "/ota/status",
-    .method   = HTTP_GET,
-    .handler  = ota_status_handler,
-    .user_ctx = NULL,
-};
-httpd_register_uri_handler(server, &status_uri);
+```
+main.c:200-209
+#ifndef CONFIG_CSI_MOCK_SKIP_WIFI_CONNECT
+    └── ota_update_init_ex(&ota_server)
+        ├── ota_update.c:244 ota_update_init_ex()
+        │   └── ota_start_server()
+        │       ├── ota_update.c:247 加载 PSK
+        │       │   └── nvs_open("security")
+        │       │   └── nvs_get_str("ota_psk")
+        │       ├── ota_update.c:260 httpd_start()
+        │       ├── ota_update.c:220 注册 /ota/status
+        │       └── ota_update.c:228 注册 /ota
+        └── 返回 ota_server 供 wasm_upload_register() 使用
 
-httpd_uri_t upload_uri = {
-    .uri      = "/ota",
-    .method   = HTTP_POST,
-    .handler  = ota_upload_handler,
-    .user_ctx = NULL,
-};
-httpd_register_uri_handler(server, &upload_uri);
+[HTTP 请求处理]
+GET /ota/status
+    └── ota_status_handler()
+        ├── esp_app_get_description()
+        ├── esp_ota_get_running_partition()
+        └── esp_ota_get_next_update_partition()
+
+POST /ota
+    └── ota_upload_handler()
+        ├── ota_check_auth()           # ADR-050
+        ├── esp_ota_begin()
+        ├── httpd_req_recv() 循环
+        ├── esp_ota_write()
+        ├── esp_ota_end()
+        ├── esp_ota_set_boot_partition()
+        └── esp_restart()
+```
+
+### 文件依赖关系
+
+```
+ota_update.c
+├── ota_update.h       # 自身头文件
+├── esp_log.h          # 日志
+├── esp_ota_ops.h      # OTA API
+├── esp_http_server.h  # HTTP 服务器
+├── esp_app_desc.h     # 应用描述
+├── nvs_flash.h        # NVS
+├── nvs.h              # NVS API
+└── <string.h>         # 字符串操作
+```
+
+### 被调用方
+
+```
+main.c
+├── ota_update_init_ex(&ota_server)  # 初始化并获取服务器句柄
+
+wasm_upload.c
+└── wasm_upload_register(ota_server) # 在 OTA 服务器上注册 WASM 端点
 ```
 
 ## 依赖与外部交互
 
 ### ESP-IDF 依赖
-- `esp_ota_ops.h` - `esp_ota_begin()`, `esp_ota_write()`, `esp_ota_end()`, `esp_ota_set_boot_partition()`
-- `esp_http_server.h` - HTTP 服务器 API
-- `esp_app_desc.h` - `esp_app_get_description()`
-- `nvs.h` - NVS 配置读取
 
-### 分区表依赖
-- 需要 `ota_0` 和 `ota_1` 分区定义
-- 由 ESP-IDF 分区表 CSV 文件配置
+| 组件 | 用途 |
+|------|------|
+| `esp_ota_ops.h` | OTA 分区操作 |
+| `esp_http_server.h` | HTTP 服务器 |
+| `esp_app_desc.h` | 应用元数据 |
+| `nvs_flash.h` / `nvs.h` | PSK 存储 |
 
-### 网络依赖
-- 依赖 WiFi 连接（STA 模式）
-- 监听所有接口的 8032 端口
+### 内部模块交互
 
-### 外部工具交互
-- `provision.py --ota-psk <key>` 配置 OTA PSK
-- curl/Postman 等 HTTP 客户端用于固件上传
+| 模块 | 交互方式 |
+|------|----------|
+| `main.c` | 调用初始化函数，获取服务器句柄 |
+| `wasm_upload.c` | 复用 HTTP 服务器注册端点 |
+| N/A | 从 NVS "security" 命名空间读取 PSK |
+
+### HTTP 接口
+
+**GET /ota/status**:
+```json
+{
+  "version": "1.2.3",
+  "date": "Jan 15 2024",
+  "time": "12:34:56",
+  "running_partition": "factory",
+  "next_partition": "ota_0",
+  "max_size": 921600
+}
+```
+
+**POST /ota**:
+- 请求头: `Authorization: Bearer <psk>` (如果配置了 PSK)
+- 请求体: 固件二进制 (`application/octet-stream`)
+- 响应: `{"status":"ok","message":"OTA update successful. Rebooting..."}`
 
 ## 风险、边界与改进建议
 
 ### 已知风险
 
-1. **开发模式宽松策略**
-   - 风险: 无 PSK 配置时任何人可上传固件
-   - 缓解: 日志警告提示认证已禁用
-   - 建议: 生产环境强制要求 PSK 配置
+1. **PSK 明文存储**
+   - PSK 以明文形式存储在 NVS
+   - 建议：使用哈希存储或硬件安全模块
 
-2. **内存使用**
-   - 风险: 1KB 接收缓冲区 + HTTP 服务器开销
-   - 现状: ESP32-S3 内存充足，风险较低
+2. **无固件签名验证**
+   - 当前仅验证 PSK，不验证固件签名
+   - 建议：添加 Ed25519 固件签名验证
 
-3. **固件验证有限**
-   - 风险: 仅验证大小和 magic，不验证兼容性
-   - 建议: 添加版本兼容性检查
+3. **大文件内存使用**
+   - 1KB 缓冲区可能导致频繁系统调用
+   - 建议：增大缓冲区到 4-8KB
 
-4. **网络中断处理**
-   - 风险: 上传过程中网络中断可能导致部分写入
-   - 缓解: `esp_ota_end()` 验证固件完整性
+4. **无断点续传**
+   - 上传中断需要重新开始
+   - 建议：支持 Range 请求头
 
-5. **并发上传**
-   - 风险: HTTP 服务器单线程，但无上传状态锁
-   - 现状: 同时多个上传请求可能导致冲突
+5. **重启前无确认**
+   - 成功刷写后立即重启
+   - 建议：添加延迟重启或手动确认选项
 
 ### 边界条件
 
-| 检查项 | 条件 | 处理 |
-|--------|------|------|
-| 固件大小 | <= 0 或 > 900KB | 返回 400 Bad Request |
-| 更新分区 | 无可用分区 | 返回 500 Internal Server Error |
-| OTA 开始 | `esp_ota_begin()` 失败 | 返回 500，记录错误 |
-| 接收超时 | `HTTPD_SOCK_ERR_TIMEOUT` | 重试接收 |
-| 接收错误 | 其他错误码 | 中止 OTA，返回 500 |
-| 写入失败 | `esp_ota_write()` 失败 | 中止 OTA，返回 500 |
-| OTA 结束 | `esp_ota_end()` 失败 | 返回 500，固件无效 |
-| 启动设置 | `esp_ota_set_boot_partition()` 失败 | 返回 500 |
+| 场景 | 处理 |
+|------|------|
+| 无 PSK 配置 | 允许开放访问（记录警告） |
+| 认证失败 | 返回 403 Forbidden |
+| 固件大小 = 0 | 返回 400 Bad Request |
+| 固件大小 > 900KB | 返回 400 Bad Request |
+| 无 OTA 分区 | 返回 500 Internal Server Error |
+| 接收超时 | 中止 OTA，返回错误 |
+| 写入失败 | 中止 OTA，返回错误 |
+| 验证失败 | 返回 500，不重启 |
 
 ### 改进建议
 
-1. **强制认证**
+1. **固件签名验证**
    ```c
-   #ifdef CONFIG_OTA_FORCE_AUTH
-       if (s_ota_psk[0] == '\0') {
-           ESP_LOGE(TAG, "OTA PSK not configured, OTA disabled");
-           return ESP_ERR_INVALID_STATE;
-       }
-   #endif
+   // 添加 Ed25519 签名验证
+   esp_err_t ota_verify_signature(const uint8_t* firmware, 
+                                   size_t len, 
+                                   const uint8_t* signature);
    ```
 
-2. **固件签名验证**
+2. **进度回调**
    ```c
-   // 验证固件数字签名
-   esp_err_t verify_firmware_signature(const uint8_t *firmware, 
-                                        size_t len, 
-                                        const uint8_t *signature);
+   // 支持 WebSocket 或 SSE 进度推送
+   typedef void (*ota_progress_cb_t)(int percent);
+   void ota_set_progress_callback(ota_progress_cb_t cb);
    ```
 
-3. **版本兼容性检查**
+3. **双分区验证**
    ```c
-   // 检查固件版本是否向后兼容
-   bool check_version_compatibility(const char *current, 
-                                     const char *new_version);
+   // 验证两个 OTA 分区都有有效固件
+   esp_err_t ota_verify_both_partitions(void);
    ```
 
-4. **断点续传**
+4. **A/B 测试模式**
    ```c
-   // 支持 Range 头部，实现断点续传
-   esp_err_t handle_partial_upload(httpd_req_t *req, 
-                                   uint32_t offset);
+   // 新固件标记为测试，成功运行 N 分钟后确认
+   esp_err_t ota_mark_test_mode(void);
+   esp_err_t ota_confirm_boot(void);
    ```
 
-5. **上传进度通知**
+5. **降级保护**
    ```c
-   // WebSocket 或 SSE 实时推送进度
-   esp_err_t notify_upload_progress(uint32_t current, 
-                                     uint32_t total);
+   // 防止固件版本降级攻击
+   bool ota_check_version(const char* new_version);
    ```
 
-6. **双分区验证**
+6. **HTTP 基本认证支持**
    ```c
-   // 启动前验证两个分区都有有效固件
-   esp_err_t verify_both_partitions(void);
-   ```
-
-7. **回滚控制 API**
-   ```c
-   // 手动触发回滚到上一版本
-   esp_err_t ota_rollback(void);
-   
-   // 确认当前固件工作正常，取消回滚标记
-   esp_err_t ota_confirm(void);
-   ```
-
-8. **上传速率限制**
-   ```c
-   // 防止暴力破解 PSK 或 DoS
-   static uint32_t s_last_upload_time;
-   if (esp_timer_get_time() - s_last_upload_time < MIN_UPLOAD_INTERVAL_US) {
-       return ESP_ERR_NOT_ALLOWED;
-   }
+   // 除 Bearer Token 外支持 Basic Auth
+   // 便于与标准工具（curl）集成
    ```

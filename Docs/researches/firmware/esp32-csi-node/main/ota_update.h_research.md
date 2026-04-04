@@ -1,176 +1,181 @@
-# ota_update.h 深度研究文档
+# ota_update.h 研究文档
 
 ## 场景与职责
 
-`ota_update.h` 是 ESP32-S3 CSI 节点 OTA (Over-The-Air) 固件更新模块的公共接口头文件，定义了 OTA 服务初始化函数声明。该头文件作为 OTA 子系统与应用程序其他模块之间的契约，特别是支持 WASM 上传模块复用 OTA HTTP 服务器。
+`ota_update.h` 是 OTA 固件更新模块的公共接口头文件，定义了：
 
-**核心定位**: OTA 接口契约 + HTTP 服务器句柄导出
+- **初始化 API**: 启动 OTA HTTP 服务器的两种变体
+- **服务器句柄暴露**: 支持其他模块（如 WASM 上传）复用 HTTP 服务器
+- **错误码**: 使用标准 `esp_err_t` 返回状态
+
+该头文件是 OTA 模块与主程序之间的契约，支持固件无线更新和模块扩展。
 
 ## 功能点目的
 
-### 1. 初始化接口声明
-提供两个初始化函数：
-- `ota_update_init()`: 简化初始化，不返回服务器句柄
-- `ota_update_init_ex()`: 完整初始化，返回 HTTP 服务器句柄供其他模块使用
-
-### 2. HTTP 服务器共享
-通过 `ota_update_init_ex()` 导出 `httpd_handle_t`，使 WASM 上传模块能够在同一端口（8032）注册额外的 URI 处理器，避免启动多个 HTTP 服务器。
-
-### 3. 模块解耦
-头文件仅暴露初始化接口，隐藏内部实现细节：
-- 端口号（8032）在实现中定义
-- URI 路径（/ota, /ota/status）在实现中定义
-- 认证机制（PSK）在实现中定义
-
-## 具体技术实现
-
-### API 接口
-
-**简化初始化**:
+### 1. 基础初始化 (`ota_update_init`)
 ```c
 esp_err_t ota_update_init(void);
 ```
-- 功能: 启动 OTA HTTP 服务器
-- 返回: `ESP_OK` 成功
-- 使用场景: 仅需 OTA 功能，无需与其他模块共享服务器
+- 启动 HTTP 服务器（端口 8032）
+- 注册 OTA 端点（`/ota`, `/ota/status`）
+- 不暴露服务器句柄
 
-**扩展初始化**:
+### 2. 扩展初始化 (`ota_update_init_ex`)
 ```c
 esp_err_t ota_update_init_ex(void **out_server);
 ```
-- 参数: `out_server` - 输出 HTTP 服务器句柄（可为 NULL）
-- 返回: `ESP_OK` 成功
-- 使用场景: 需要与其他模块（如 WASM）共享 HTTP 服务器
+- 与基础版本相同功能
+- 额外返回 `httpd_handle_t` 供其他模块使用
+- 被 `main.c` 使用以支持 WASM 端点注册
 
-### 头文件保护
+## 具体技术实现
+
+### API 设计
+
 ```c
-#ifndef OTA_UPDATE_H
-#define OTA_UPDATE_H
+/**
+ * 初始化 OTA 更新 HTTP 服务器
+ * 
+ * 在端口 8032 启动轻量级 HTTP 服务器，接受 POST /ota 固件二进制
+ *
+ * @return ESP_OK 成功
+ */
+esp_err_t ota_update_init(void);
 
-#include "esp_err.h"
-
-// API 声明...
-
-#endif /* OTA_UPDATE_H */
+/**
+ * 初始化 OTA 更新 HTTP 服务器并返回句柄
+ * 
+ * 与 ota_update_init() 相同，但暴露 httpd_handle_t
+ * 以便其他模块（如 WASM 上传）注册额外端点
+ *
+ * @param out_server  输出：HTTP 服务器句柄（失败时可能为 NULL）
+ * @return ESP_OK 成功
+ */
+esp_err_t ota_update_init_ex(void **out_server);
 ```
 
-### 类型依赖
-- `esp_err.h` - `esp_err_t` 错误码类型
-- `void **` - HTTP 服务器句柄的不透明指针
+### 设计决策
+
+1. **双 API 设计**
+   - `ota_update_init`: 简单场景，不关心服务器句柄
+   - `ota_update_init_ex`: 扩展场景，需要注册额外端点
+   - 保持向后兼容
+
+2. **不透明句柄**
+   - 使用 `void*` 而非 `httpd_handle_t`
+   - 减少头文件依赖（无需包含 `esp_http_server.h`）
+   - 实际实现中转换为 `httpd_handle_t`
 
 ## 关键代码路径与文件引用
 
-### 包含的头文件
-```c
-#include "esp_err.h"   // ESP-IDF 错误码
+### 包含关系
+
+```
+ota_update.h
+└── esp_err.h       // ESP-IDF 错误码
 ```
 
 ### 被包含关系
 
-**直接包含此头文件的源文件**:
-- `ota_update.c` - 实现文件
-- `main.c` - 调用 `ota_update_init_ex()`
-- `wasm_upload.h` - 引用 HTTP 服务器句柄类型
-
-### 使用场景
-
-| 函数 | 使用位置 | 用途 |
-|------|----------|------|
-| `ota_update_init_ex()` | `main.c:202` | 初始化 OTA 并获取服务器句柄 |
-| `out_server` 参数 | `main.c:217` | 传递给 `wasm_upload_register()` |
-
-### 调用流程
-
 ```
 main.c
-├── ota_update_init_ex(&ota_server)
-│   └── 启动 HTTP 服务器，返回句柄
-├── wasm_runtime_init()
-│   └── 初始化 WASM 运行时
-└── wasm_upload_register(ota_server)
-    └── 在 OTA 服务器上注册 WASM URI 处理器
-        ├── POST /wasm/upload
-        ├── GET /wasm/list
-        ├── POST /wasm/start/*
-        ├── POST /wasm/stop/*
-        └── DELETE /wasm/*
+├── ota_update.h      // 主程序初始化 OTA
+
+ota_update.c
+├── ota_update.h      // 实现声明
+
+wasm_upload.c (可能)
+├── ota_update.h      // 了解 API 存在
+```
+
+### 使用示例
+
+```c
+// main.c 中的典型用法
+#include "ota_update.h"
+
+httpd_handle_t ota_server = NULL;
+#ifndef CONFIG_CSI_MOCK_SKIP_WIFI_CONNECT
+    esp_err_t ota_ret = ota_update_init_ex((void**)&ota_server);
+    if (ota_ret != ESP_OK) {
+        ESP_LOGW(TAG, "OTA server init failed");
+    }
+#endif
+
+// 后续：WASM 模块复用服务器
+if (ota_server != NULL) {
+    wasm_upload_register(ota_server);
+}
 ```
 
 ## 依赖与外部交互
 
 ### ESP-IDF 依赖
-- `esp_err.h` - 错误码定义
 
-### 无项目内依赖
-作为基础服务头文件，不依赖项目内其他模块。
+| 头文件 | 用途 |
+|--------|------|
+| `esp_err.h` | 错误码类型 |
 
-### 外部模块使用
-- `wasm_upload.c` - 复用 OTA HTTP 服务器
+### 模块交互
+
+| 模块 | 交互方式 |
+|------|----------|
+| `main.c` | 调用初始化 API |
+| `ota_update.c` | 实现声明的 API |
+| `wasm_upload.c` | 使用返回的服务器句柄 |
 
 ## 风险、边界与改进建议
 
 ### 已知风险
 
-1. **句柄类型不透明**
-   - 风险: `void **` 类型丢失类型安全
-   - 实际: 实际类型为 `httpd_handle_t`，在实现文件中转换
+1. **不透明指针类型安全**
+   - `void**` 转换可能引入类型错误
+   - 建议：使用 `httpd_handle_t*` 并包含相应头文件
 
-2. **生命周期管理**
-   - 风险: 导出的句柄在 OTA 模块外使用，生命周期需协调
-   - 现状: HTTP 服务器生命周期与系统相同，无问题
+2. **无服务器关闭 API**
+   - 只有初始化，没有关闭/清理函数
+   - 建议：添加 `ota_update_stop()`
+
+3. **无配置参数**
+   - 端口、PSK 等硬编码或从 NVS 读取
+   - 建议：添加配置结构体参数
 
 ### 边界条件
 
 | 场景 | 处理 |
 |------|------|
-| `out_server = NULL` | 等效于 `ota_update_init()` |
-| 服务器启动失败 | 返回错误码，`*out_server = NULL` |
+| `out_server == NULL` | 实现中允许，不返回句柄 |
+| 重复初始化 | 实现中可能失败或返回已有句柄 |
+| 网络未连接 | 初始化可能失败 |
 
 ### 改进建议
 
-1. **显式类型定义**
-   ```c
-   // 使用前置声明提供类型安全
-   struct httpd_data;
-   typedef struct httpd_data *ota_httpd_handle_t;
-   
-   esp_err_t ota_update_init_ex(ota_httpd_handle_t *out_server);
-   ```
-
-2. **服务器配置选项**
+1. **统一配置接口**
    ```c
    typedef struct {
-       uint16_t port;              // 默认 8032
-       uint8_t max_handlers;       // 默认 12
-       uint32_t recv_timeout_sec;  // 默认 30
-       bool auth_required;         // 默认 true
+       uint16_t port;
+       const char* psk;
+       bool require_auth;
    } ota_config_t;
    
-   esp_err_t ota_update_init_with_config(const ota_config_t *config,
-                                          void **out_server);
+   esp_err_t ota_update_init_with_config(const ota_config_t* cfg, 
+                                          void** out_server);
    ```
 
-3. **服务器状态查询**
-   ```c
-   typedef enum {
-       OTA_SERVER_STOPPED,
-       OTA_SERVER_RUNNING,
-       OTA_SERVER_ERROR,
-   } ota_server_state_t;
-   
-   ota_server_state_t ota_update_get_state(void);
-   ```
-
-4. **优雅关闭接口**
+2. **生命周期管理**
    ```c
    esp_err_t ota_update_stop(void);
-   // 关闭 HTTP 服务器，释放资源
+   esp_err_t ota_update_restart(void);
    ```
 
-5. **URI 注册辅助函数**
+3. **状态查询**
    ```c
-   esp_err_t ota_register_uri_handler(const char *uri, 
-                                       httpd_method_t method,
-                                       httpd_uri_func_t handler);
-   // 简化其他模块注册 URI
+   bool ota_update_is_running(void);
+   uint16_t ota_update_get_port(void);
+   ```
+
+4. **事件回调**
+   ```c
+   typedef void (*ota_event_cb_t)(ota_event_t event, void* arg);
+   esp_err_t ota_update_set_callback(ota_event_cb_t cb, void* arg);
    ```

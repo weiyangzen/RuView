@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:25:03 +0800
+Generated at: 2026-04-05 06:25:08 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -514,18 +514,18 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-config/src/lib.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-core/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-core/src/error.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-core/src/lib.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-core/src/lib.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-core/src/traits.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-core/src/types.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-core/src/utils.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-db/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-db/src/lib.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/.claude-flow/daemon-state.json
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/.claude-flow/sessions/current.json
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/.claude-flow/daemon-state.json
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/.claude-flow/sessions/current.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/.claude-flow/sessions/session-1773100562538.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/.claude-flow/sessions/session-1773101285009.json
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/Cargo.toml
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/build.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/Cargo.toml
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/build.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/capabilities/default.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/gen/schemas/acl-manifests.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/gen/schemas/capabilities.json
