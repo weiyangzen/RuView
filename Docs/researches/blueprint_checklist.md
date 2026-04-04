@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:47:40 +0800
+Generated at: 2026-04-05 05:48:05 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -250,7 +250,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude-flow/metrics/consolidation.json
 - [x] [FILE] .claude-flow/metrics/learning.json
 - [x] [FILE] .claude-flow/metrics/security-audit.json
-- [ ] [FILE] .claude-flow/metrics/swarm-activity.json
+- [x] [FILE] .claude-flow/metrics/swarm-activity.json
 - [ ] [FILE] .claude-flow/metrics/v3-progress.json
 - [x] [FILE] .claude-flow/security/audit-status.json
 - [x] [FILE] .claude/agents/browser/browser-agent.yaml
@@ -261,8 +261,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/daemon-manager.sh
 - [x] [FILE] .claude/helpers/ddd-tracker.sh
 - [x] [FILE] .claude/helpers/github-safe.js
-- [ ] [FILE] .claude/helpers/github-setup.sh
-- [ ] [FILE] .claude/helpers/guidance-hook.sh
+- [x] [FILE] .claude/helpers/github-setup.sh
+- [x] [FILE] .claude/helpers/guidance-hook.sh
 - [ ] [FILE] .claude/helpers/guidance-hooks.sh
 - [ ] [FILE] .claude/helpers/health-monitor.sh
 - [ ] [FILE] .claude/helpers/hook-handler.cjs
@@ -275,7 +275,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/pattern-consolidator.sh
 - [x] [FILE] .claude/helpers/perf-worker.sh
 - [ ] [FILE] .claude/helpers/quick-start.sh
-- [ ] [FILE] .claude/helpers/router.js
+- [x] [FILE] .claude/helpers/router.js
 - [ ] [FILE] .claude/helpers/security-scanner.sh
 - [ ] [FILE] .claude/helpers/session.js
 - [ ] [FILE] .claude/helpers/setup-mcp.sh
