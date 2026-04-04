@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:47:35 +0800
+Generated at: 2026-04-05 05:47:40 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -249,7 +249,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude-flow/metrics/codebase-map.json
 - [x] [FILE] .claude-flow/metrics/consolidation.json
 - [x] [FILE] .claude-flow/metrics/learning.json
-- [ ] [FILE] .claude-flow/metrics/security-audit.json
+- [x] [FILE] .claude-flow/metrics/security-audit.json
 - [ ] [FILE] .claude-flow/metrics/swarm-activity.json
 - [ ] [FILE] .claude-flow/metrics/v3-progress.json
 - [x] [FILE] .claude-flow/security/audit-status.json
@@ -258,9 +258,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/auto-commit.sh
 - [x] [FILE] .claude/helpers/auto-memory-hook.mjs
 - [x] [FILE] .claude/helpers/checkpoint-manager.sh
-- [ ] [FILE] .claude/helpers/daemon-manager.sh
-- [ ] [FILE] .claude/helpers/ddd-tracker.sh
-- [ ] [FILE] .claude/helpers/github-safe.js
+- [x] [FILE] .claude/helpers/daemon-manager.sh
+- [x] [FILE] .claude/helpers/ddd-tracker.sh
+- [x] [FILE] .claude/helpers/github-safe.js
 - [ ] [FILE] .claude/helpers/github-setup.sh
 - [ ] [FILE] .claude/helpers/guidance-hook.sh
 - [ ] [FILE] .claude/helpers/guidance-hooks.sh
@@ -271,9 +271,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/learning-optimizer.sh
 - [x] [FILE] .claude/helpers/learning-service.mjs
 - [x] [FILE] .claude/helpers/memory.js
-- [ ] [FILE] .claude/helpers/metrics-db.mjs
-- [ ] [FILE] .claude/helpers/pattern-consolidator.sh
-- [ ] [FILE] .claude/helpers/perf-worker.sh
+- [x] [FILE] .claude/helpers/metrics-db.mjs
+- [x] [FILE] .claude/helpers/pattern-consolidator.sh
+- [x] [FILE] .claude/helpers/perf-worker.sh
 - [ ] [FILE] .claude/helpers/quick-start.sh
 - [ ] [FILE] .claude/helpers/router.js
 - [ ] [FILE] .claude/helpers/security-scanner.sh
@@ -283,8 +283,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] .claude/helpers/statusline-hook.sh
 - [x] [FILE] .claude/helpers/statusline.cjs
 - [x] [FILE] .claude/helpers/statusline.js
-- [ ] [FILE] .claude/helpers/swarm-comms.sh
-- [ ] [FILE] .claude/helpers/swarm-hooks.sh
+- [x] [FILE] .claude/helpers/swarm-comms.sh
+- [x] [FILE] .claude/helpers/swarm-hooks.sh
 - [ ] [FILE] .claude/helpers/swarm-monitor.sh
 - [ ] [FILE] .claude/helpers/sync-v3-metrics.sh
 - [ ] [FILE] .claude/helpers/update-v3-progress.sh
@@ -294,7 +294,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/worker-manager.sh
 - [x] [FILE] .claude/settings.json
 - [x] [FILE] .claude/settings.local.json
-- [ ] [FILE] .claude/skills/skill-builder/.claude-flow/metrics/agent-metrics.json
+- [x] [FILE] .claude/skills/skill-builder/.claude-flow/metrics/agent-metrics.json
 - [ ] [FILE] .claude/skills/skill-builder/.claude-flow/metrics/performance.json
 - [ ] [FILE] .claude/skills/skill-builder/.claude-flow/metrics/task-metrics.json
 - [ ] [FILE] .github/workflows/cd.yml
