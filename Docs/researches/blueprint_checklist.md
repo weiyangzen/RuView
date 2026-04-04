@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:46:03 +0800
+Generated at: 2026-04-05 05:47:35 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -292,8 +292,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] .claude/helpers/v3.sh
 - [ ] [FILE] .claude/helpers/validate-v3-config.sh
 - [x] [FILE] .claude/helpers/worker-manager.sh
-- [ ] [FILE] .claude/settings.json
-- [ ] [FILE] .claude/settings.local.json
+- [x] [FILE] .claude/settings.json
+- [x] [FILE] .claude/settings.local.json
 - [ ] [FILE] .claude/skills/skill-builder/.claude-flow/metrics/agent-metrics.json
 - [ ] [FILE] .claude/skills/skill-builder/.claude-flow/metrics/performance.json
 - [ ] [FILE] .claude/skills/skill-builder/.claude-flow/metrics/task-metrics.json
