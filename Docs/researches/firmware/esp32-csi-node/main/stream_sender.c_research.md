@@ -3,52 +3,49 @@
 ## 1. 场景与职责
 
 ### 1.1 功能定位
-`stream_sender.c` 是 ESP32 CSI 节点固件中的 **UDP 流发送器**，负责将序列化的 CSI 帧数据通过 UDP 协议发送到聚合器（Aggregator）。它是 ADR-018 架构中的关键网络传输组件，位于 CSI 数据流的末端。
+`stream_sender.c` 是 ESP32 CSI 节点的 UDP 数据流发送模块，负责将序列化的 CSI 帧通过 UDP 协议发送到聚合器（Aggregator）。该模块实现了 ADR-018 帧格式的网络传输层。
 
-### 1.2 架构位置
-```
-CSI 采集 (Core 0) → Edge 处理 (Core 1) → 序列化 → [stream_sender] → UDP → 聚合器
-                                        ↑
-                                   WASM 运行时输出
-```
+### 1.2 运行环境
+- **硬件平台**: ESP32-S3
+- **网络栈**: lwIP (Lightweight IP)
+- **运行上下文**: 主要在 Core 0 (WiFi 任务上下文) 调用，也可在 DSP Core 1 的 WASM 输出路径中调用
+- **依赖配置**: `CONFIG_CSI_TARGET_IP`, `CONFIG_CSI_TARGET_PORT`
 
 ### 1.3 核心职责
-1. **UDP Socket 管理**：创建/销毁 UDP socket，维护目标地址
-2. **可靠发送**：处理发送失败，特别是 ENOMEM 内存不足场景
-3. **背压控制**：实现指数退避机制防止 lwIP pbuf 池耗尽
-4. **多场景初始化**：支持编译时配置和运行时 NVS 配置
+1. UDP Socket 生命周期管理（创建、配置、关闭）
+2. CSI 帧数据的发送（非阻塞）
+3. **关键可靠性机制**: ENOMEM 退避策略 - 防止 lwIP pbuf 池耗尽导致的 Guru Meditation 崩溃
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 UDP Socket 初始化
+### 2.1 UDP 发送器初始化
 | 函数 | 用途 |
 |------|------|
-| `stream_sender_init()` | 使用 sdkconfig 中的 `CONFIG_CSI_TARGET_IP/PORT` 初始化 |
-| `stream_sender_init_with(ip, port)` | 运行时从 NVS 加载配置后初始化 |
+| `stream_sender_init()` | 使用 Kconfig 配置的 IP/端口初始化 |
+| `stream_sender_init_with()` | 运行时从 NVS 加载配置后初始化 |
 
 ### 2.2 数据发送
-- **函数**: `stream_sender_send(data, len)`
-- **返回值**: 成功返回发送字节数，失败返回 -1
-- **ADR-018 帧格式**: 通过 `stream_sender_send()` 发送的数据应遵循 ADR-018 二进制协议
+- `stream_sender_send()`: 核心发送函数，包含完整的 ENOMEM 退避逻辑
 
-### 2.3 ENOMEM 背压机制
-**问题背景**：
-- 快速 CSI 回调可能耗尽 lwIP 的 pbuf 池
-- 导致 Guru Meditation 崩溃
+### 2.3 资源释放
+- `stream_sender_deinit()`: 关闭 socket，释放资源
 
-**解决方案**：
+### 2.4 ENOMEM 退避机制（关键设计）
+**问题背景**: 在高帧率 CSI 回调场景下，快速连续调用 `sendto()` 可能耗尽 lwIP 的 pbuf 包缓冲区，导致返回 ENOMEM (errno 12)。如果不处理，持续的重试会导致系统崩溃（Guru Meditation）。
+
+**解决方案**:
 ```c
-#define ENOMEM_COOLDOWN_MS  100   // 背压冷却时间
-#define ENOMEM_LOG_INTERVAL 50    // 每 N 次抑制记录一次日志
+#define ENOMEM_COOLDOWN_MS  100   // 退避冷却期 100ms
+#define ENOMEM_LOG_INTERVAL 50    // 每 50 次抑制记录一次日志
 ```
 
-当 `sendto()` 返回 ENOMEM (errno 12) 时：
-1. 启动 100ms 冷却期
-2. 期间所有发送请求被抑制
-3. 冷却结束后恢复发送
-4. 记录被抑制的发送次数
+**状态机**:
+1. 正常发送 → 成功，继续
+2. 遇到 ENOMEM → 启动退避计时器，记录日志
+3. 退避期间 → 抑制所有发送请求，计数丢弃的包
+4. 退避结束 → 恢复发送，输出统计信息
 
 ---
 
@@ -57,120 +54,142 @@ CSI 采集 (Core 0) → Edge 处理 (Core 1) → 序列化 → [stream_sender] �
 ### 3.1 关键数据结构
 
 ```c
-static int s_sock = -1;                    // UDP socket 文件描述符
-static struct sockaddr_in s_dest_addr;     // 目标地址结构
-static int64_t s_backoff_until_us = 0;     // 背压恢复时间戳
-static uint32_t s_enomem_suppressed = 0;   // 被抑制的计数器
+static int s_sock = -1;                    // UDP socket 描述符
+static struct sockaddr_in s_dest_addr;     // 目标地址（聚合器）
+static int64_t s_backoff_until_us = 0;     // 退避结束时间戳
+static uint32_t s_enomem_suppressed = 0;   // 被抑制的包计数
 ```
 
-### 3.2 初始化流程
-```c
-sender_init_internal(ip, port)
-  ├── socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)  // 创建 UDP socket
-  ├── inet_pton(AF_INET, ip, &addr)             // 解析 IP 地址
-  └── 返回 0 (成功) 或 -1 (失败)
+### 3.2 核心流程
+
+#### 初始化流程 (`sender_init_internal`)
+```
+socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+    ↓
+inet_pton() 转换 IP 地址
+    ↓
+存储目标地址到 s_dest_addr
+    ↓
+返回 0 (成功) 或 -1 (失败)
 ```
 
-### 3.3 发送流程
-```c
-stream_sender_send(data, len)
-  ├── 检查 socket 有效性 (s_sock >= 0)
-  ├── ENOMEM 背压检查
-  │   ├── 如果在冷却期内 → 增加抑制计数，返回 -1
-  │   └── 如果冷却期已过 → 重置计数器，继续发送
-  ├── sendto() 发送数据
-  │   ├── 成功 → 返回发送字节数
-  │   └── 失败 ENOMEM → 启动背压，返回 -1
-  └── 其他错误 → 记录日志，返回 -1
+#### 发送流程 (`stream_sender_send`)
+```
+检查 socket 有效性
+    ↓
+检查退避状态
+    ├── 在退避期内 → 增加抑制计数，返回 -1
+    └── 退避期结束 → 重置状态，继续
+    ↓
+sendto() 发送数据
+    ↓
+处理返回值
+    ├── 成功 → 返回发送字节数
+    └── ENOMEM → 启动退避，返回 -1
+    └── 其他错误 → 记录日志，返回 -1
 ```
 
-### 3.4 背压算法细节
-```c
-// 发送前检查
-if (s_backoff_until_us > 0) {
-    int64_t now = esp_timer_get_time();
-    if (now < s_backoff_until_us) {
-        // 仍在冷却期，抑制发送
-        s_enomem_suppressed++;
-        if ((s_enomem_suppressed % ENOMEM_LOG_INTERVAL) == 1) {
-            ESP_LOGW(TAG, "sendto suppressed (ENOMEM backoff, %lu dropped)", ...);
-        }
-        return -1;
-    }
-    // 冷却期结束，恢复发送
-    ESP_LOGI(TAG, "ENOMEM backoff expired, resuming sends (%lu were suppressed)", ...);
-    s_backoff_until_us = 0;
-    s_enomem_suppressed = 0;
-}
+### 3.3 协议与格式
 
-// 发送失败处理
-if (errno == ENOMEM) {
-    s_backoff_until_us = esp_timer_get_time() + (int64_t)ENOMEM_COOLDOWN_MS * 1000;
-    ESP_LOGW(TAG, "sendto ENOMEM — backing off for %d ms", ENOMEM_COOLDOWN_MS);
-}
-```
+**传输协议**: UDP (用户数据报协议)
+- **优点**: 低延迟、无连接、开销小
+- **缺点**: 不可靠、无序、可能丢包
+
+**目标地址配置**:
+- IP: `CONFIG_CSI_TARGET_IP` (默认从 Kconfig 或 NVS 加载)
+- Port: `CONFIG_CSI_TARGET_PORT`
+
+**发送的数据格式**: 
+由调用方决定，通常是以下之一：
+- ADR-018 CSI 帧 (来自 `csi_collector.c`)
+- 32字节 Vitals 包 (来自 `edge_processing.c`)
+- WASM 输出包 (来自 `wasm_runtime.c`)
+
+### 3.4 关键代码路径
+
+**文件**: `firmware/esp32-csi-node/main/stream_sender.c`
+
+| 行号范围 | 功能描述 |
+|---------|---------|
+| 28-31 | ENOMEM 退避状态变量定义 |
+| 33-54 | 内部初始化函数 |
+| 66-107 | 发送函数（含退避逻辑）|
+| 75-90 | 退避状态检查与恢复 |
+| 92-106 | sendto 调用与错误处理 |
+| 109-116 | 资源释放函数 |
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 内部调用关系
+### 4.1 调用关系图
+
 ```
 stream_sender.c
-├── sender_init_internal() [私有]
-│   └── socket(), inet_pton(), close()
-├── stream_sender_init()
-│   └── sender_init_internal(CONFIG_CSI_TARGET_IP, CONFIG_CSI_TARGET_PORT)
-├── stream_sender_init_with(ip, port)
-│   └── sender_init_internal(ip, port)
-├── stream_sender_send()
-│   ├── esp_timer_get_time()
-│   └── sendto()
-└── stream_sender_deinit()
-    └── close()
+    ↑
+    ├── main.c:153 (初始化)
+    │   └── stream_sender_init_with(g_nvs_config.target_ip, g_nvs_config.target_port)
+    │
+    ├── edge_processing.c:636 (Vitals 包发送)
+    │   └── stream_sender_send((const uint8_t *)&pkt, sizeof(pkt))
+    │
+    ├── edge_processing.c:450 (压缩帧发送)
+    │   └── stream_sender_send(pkt, pkt_size)
+    │
+    ├── edge_processing.c:701 (特征向量发送)
+    │   └── stream_sender_send((const uint8_t *)&pkt, sizeof(pkt))
+    │
+    └── wasm_runtime.c:394 (WASM 输出事件发送)
+        └── stream_sender_send((const uint8_t *)&pkt, pkt_size)
 ```
 
-### 4.2 被调用方
-| 调用者文件 | 调用函数 | 场景 |
-|-----------|---------|------|
-| `main.c` | `stream_sender_init_with()` | 启动时使用 NVS 配置初始化 |
-| `main.c` | `stream_sender_init()` | 备选初始化路径 |
-| `edge_processing.c` | `stream_sender_send()` | 发送生命体征数据包 |
-| `wasm_runtime.c` | `stream_sender_send()` | 发送 WASM 模块输出事件 |
+### 4.2 配置依赖
 
-### 4.3 配置依赖
-```c
-// sdkconfig.h (通过 Kconfig 生成)
-CONFIG_CSI_TARGET_IP="192.168.1.20"    // 默认目标 IP
-CONFIG_CSI_TARGET_PORT=12345           // 默认目标端口
-```
+**Kconfig 选项** (通过 `sdkconfig.h` 引入):
+- `CONFIG_CSI_TARGET_IP`: 目标 IP 地址字符串
+- `CONFIG_CSI_TARGET_PORT`: 目标端口 (默认 5005)
+
+**NVS 配置** (运行时覆盖):
+- `target_ip`: 从 NVS 加载的 IP
+- `target_port`: 从 NVS 加载的端口
 
 ---
 
 ## 5. 依赖与外部交互
 
 ### 5.1 头文件依赖
+
 ```c
-#include <string.h>          // 标准字符串操作
-#include "esp_log.h"         // ESP-IDF 日志系统
-#include "esp_timer.h"       // 高精度计时器 (背压时间戳)
-#include "lwip/sockets.h"    // lwIP BSD socket API
-#include "lwip/netdb.h"      // 网络数据库 (inet_pton)
-#include "sdkconfig.h"       // 编译时配置
+#include "stream_sender.h"          // 自身头文件
+#include <string.h>                  // memset
+#include "esp_log.h"                 // ESP_LOGx 宏
+#include "esp_timer.h"               // esp_timer_get_time()
+#include "lwip/sockets.h"            // socket API
+#include "lwip/netdb.h"              // inet_pton
+#include "sdkconfig.h"               // Kconfig 配置
 ```
 
-### 5.2 外部系统交互
-| 系统 | 交互方式 | 用途 |
-|------|---------|------|
-| lwIP | socket API | UDP 数据包发送 |
-| ESP-IDF Timer | `esp_timer_get_time()` | 微秒级时间戳 |
-| 日志系统 | `ESP_LOGI/LOGW/LOGE` | 状态记录和调试 |
+### 5.2 ESP-IDF 组件依赖
 
-### 5.3 协议规范
-- **传输层**: UDP (无连接，低延迟)
-- **地址族**: AF_INET (IPv4)
-- **端口**: 可配置，默认 12345
-- **数据格式**: ADR-018 二进制帧格式
+| 组件 | 用途 |
+|------|------|
+| lwIP | UDP socket 实现、pbuf 内存管理 |
+| esp_timer | 高精度时间戳（微秒级） |
+| esp_log | 日志输出 |
+
+### 5.3 外部模块调用
+
+**被调用方**:
+- `stream_sender_send()` 被以下模块调用：
+  - `edge_processing.c`: 发送 Vitals 包、压缩帧、特征向量
+  - `wasm_runtime.c`: 发送 WASM 模块输出事件
+
+### 5.4 线程安全
+
+**注意**: 该模块 **非线程安全**
+- Socket 操作没有互斥锁保护
+- 静态变量 `s_sock`, `s_dest_addr` 是全局状态
+- 调用者需确保不会在多线程中并发调用（当前设计为单线程调用）
 
 ---
 
@@ -178,77 +197,57 @@ CONFIG_CSI_TARGET_PORT=12345           // 默认目标端口
 
 ### 6.1 已知风险
 
-#### 风险 1: lwIP pbuf 池耗尽
-- **症状**: `sendto()` 返回 ENOMEM，设备可能崩溃
-- **缓解**: 已实现 100ms 背压机制
-- **残余风险**: 持续高负载下仍可能丢帧
-
-#### 风险 2: 网络不可达无感知
-- **症状**: UDP 发送"成功"但数据未到达
-- **影响**: 数据静默丢失，无重传机制
-- **缓解**: 应用层需实现心跳/确认机制
-
-#### 风险 3: 单点 Socket 故障
-- **症状**: socket 创建失败或中途断开
-- **影响**: 所有后续发送失败
-- **缓解**: 需要外部监控和重启机制
+| 风险 | 严重程度 | 描述 |
+|------|---------|------|
+| lwIP pbuf 耗尽 | 高 | 高帧率下可能导致 ENOMEM，已用退避机制缓解 |
+| 无连接状态检测 | 中 | UDP 无连接，无法感知对端是否可达 |
+| 非线程安全 | 低 | 当前调用模式是单线程，但需警惕未来改动 |
+| 无发送确认 | 低 | 丢包无法感知，需应用层处理 |
 
 ### 6.2 边界条件
 
-| 边界条件 | 行为 |
-|---------|------|
-| `s_sock < 0` (未初始化) | 直接返回 -1 |
-| `data = NULL` 或 `len = 0` | 发送空包（由调用者保证有效性） |
-| 目标 IP 不可达 | UDP 无连接特性，sendto 仍"成功" |
-| 连续 ENOMEM | 每 100ms 冷却期，最多记录每 50 次抑制 |
-| 快速连续调用 | 受背压机制限制，避免崩溃 |
+1. **最大数据包大小**: 受限于 lwIP 配置和 MTU (通常 1500 字节)
+2. **退避期间**: 所有发送请求被丢弃，可能导致数据丢失
+3. **Socket 未初始化**: 返回 -1，调用者需处理
+4. **IP 地址无效**: 初始化失败，返回 -1
 
 ### 6.3 改进建议
 
-#### 建议 1: 添加发送统计
-```c
-typedef struct {
-    uint32_t sent_bytes;
-    uint32_t sent_packets;
-    uint32_t dropped_packets;
-    uint32_t enomem_events;
-    uint32_t max_backoff_ms;
-} stream_sender_stats_t;
-```
+#### 短期改进
+1. **添加发送统计接口**
+   ```c
+   void stream_sender_get_stats(uint32_t *sent, uint32_t *dropped, uint32_t *enomem);
+   ```
 
-#### 建议 2: 动态背压调整
-根据 ENOMEM 频率动态调整冷却时间：
-```c
-// 指数退避
-static uint32_t s_cooldown_ms = ENOMEM_COOLDOWN_MS;
-if (errno == ENOMEM) {
-    s_cooldown_ms = MIN(s_cooldown_ms * 2, MAX_COOLDOWN_MS);
-} else {
-    s_cooldown_ms = ENOMEM_COOLDOWN_MS;  // 恢复默认值
-}
-```
+2. **可配置退避参数**
+   - 将 `ENOMEM_COOLDOWN_MS` 和 `ENOMEM_LOG_INTERVAL` 改为 Kconfig 选项
 
-#### 建议 3: 批量发送优化
-对于高频小数据包，考虑合并多个帧：
-```c
-// 伪代码
-stream_sender_send_batch(frames[], n_frames)
-```
+3. **批量发送优化**
+   - 考虑添加小数据包合并机制，减少系统调用次数
 
-#### 建议 4: 连接状态检测
-添加简单的 ICMP Echo (ping) 机制检测网络可达性：
-```c
-bool stream_sender_is_reachable(void);
-```
+#### 中期改进
+1. **添加 QoS 标记**
+   - 对不同类型的数据（Vitals vs CSI 帧）设置不同的发送优先级
 
-#### 建议 5: 多目标支持
-支持主/备聚合器故障转移：
-```c
-int stream_sender_add_fallback(const char *ip, uint16_t port);
-```
+2. **连接健康检查**
+   - 添加周期性心跳或 ICMP ping 检测网络连通性
+
+3. **多目标支持**
+   - 支持同时向多个聚合器发送（主备或广播模式）
+
+#### 长期架构改进
+1. **可靠传输层**
+   - 考虑在应用层实现简单的重传/确认机制（针对关键 Vitals 数据）
+
+2. **动态速率控制**
+   - 根据网络状况自动调整 CSI 帧发送频率
+
+3. **零拷贝优化**
+   - 探索 lwIP 的零拷贝 API 减少内存复制
 
 ### 6.4 测试建议
-1. **压力测试**: 模拟 1000Hz 发送频率，验证背压机制
-2. **网络中断测试**: 断开网络后恢复，验证自动恢复
-3. **内存压力测试**: 同时运行多个内存密集型任务
-4. **长时间稳定性**: 7x24 小时连续运行测试
+
+1. **压力测试**: 模拟 100Hz+ 帧率，验证 ENOMEM 退避机制
+2. **网络中断测试**: 断开网络连接，观察行为是否符合预期
+3. **内存压力测试**: 在系统内存紧张时验证稳定性
+4. **长时间运行测试**: 验证无内存泄漏和状态漂移
