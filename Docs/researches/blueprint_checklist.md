@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:42:32 +0800
+Generated at: 2026-04-05 07:42:56 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -977,7 +977,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/__tests__/components/OccupancyGrid.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/components/SignalBar.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/components/SparklineChart.test.tsx
-- [ ] [FILE] ui/mobile/src/__tests__/components/StatusDot.test.tsx
+- [x] [FILE] ui/mobile/src/__tests__/components/StatusDot.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/hooks/usePoseStream.test.ts
 - [x] [FILE] ui/mobile/src/__tests__/hooks/useRssiScanner.test.ts
 - [x] [FILE] ui/mobile/src/__tests__/hooks/useServerReachability.test.ts
