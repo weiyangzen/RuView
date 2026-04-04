@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:23:24 +0800
+Generated at: 2026-04-05 07:23:28 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -853,15 +853,15 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/correlator.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/fingerprint_matcher.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/mod.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/motion_estimator.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/motion_estimator.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/orchestrator.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/predictive_gate.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/quality_gate.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/port/mod.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/port/scan_port.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/port/scan_port.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/data/adaptive_model.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/data/recordings/rec_1772470567081-20260302_165607.csi.meta.json
-- [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/Cargo.lock
+- [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/Cargo.lock
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/Cargo.toml
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/error.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/lib.rs
