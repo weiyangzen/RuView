@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:28:04 +0800
+Generated at: 2026-04-05 06:28:09 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -530,9 +530,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/gen/schemas/acl-manifests.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/gen/schemas/capabilities.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/gen/schemas/desktop-schema.json
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/gen/schemas/macOS-schema.json
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/gen/schemas/macOS-schema.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/gen/schemas/windows-schema.json
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/discovery.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/discovery.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/flash.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/ota.rs
@@ -544,7 +544,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/domain/firmware.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/domain/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/domain/node.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/lib.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/lib.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/main.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/state.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/tauri.conf.json

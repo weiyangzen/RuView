@@ -1,309 +1,286 @@
-# rvf_parser.h 深度研究文档
+# rvf_parser.h 研究文档
 
 ## 场景与职责
 
-`rvf_parser.h` 是 RVF (RuVector Format) 容器解析器的公共接口头文件，定义了 RVF 格式常量、头部和清单结构体、能力标志以及解析函数声明。RVF 是 RuView 项目定义的 WASM 感知模块容器格式，将 WASM 二进制与元数据、签名和测试向量打包。
+`rvf_parser.h` 是 RVF (RuVector Format) 容器解析器的公共接口头文件，定义了：
 
-**核心定位**: RVF 格式规范 + 数据结构定义 + 解析接口契约
+- **魔数和版本常量**: RVF 格式标识和版本控制
+- **能力标志位**: WASM 模块能力声明
+- **二进制结构定义**: Header、Manifest、解析结果的结构体
+- **解析 API**: 容器解析、签名验证、格式检测
+
+该头文件是 RVF 安全容器与 WASM 运行时之间的契约，确保模块来源可信、功能明确。
 
 ## 功能点目的
 
-### 1. RVF 格式常量定义
-定义 RVF 容器格式的魔数、版本和大小常量：
-- `RVF_MAGIC`: 0x01465652 ("RVF\x01")
-- `RVF_FORMAT_VERSION`: 1
-- `RVF_HEADER_SIZE`: 32 字节
-- `RVF_MANIFEST_SIZE`: 96 字节
-- `RVF_SIGNATURE_LEN`: 64 字节 (Ed25519)
-
-### 2. 能力标志系统
-定义 WASM 模块可请求的主机 API 能力：
-- 读取 CSI 数据（相位、幅度、方差）
-- 读取生命体征（心率、呼吸率、存在）
-- 读取历史数据
-- 发射事件
-- 日志输出
-
-### 3. 头部标志定义
-- `RVF_FLAG_HAS_SIGNATURE`: 包含签名
-- `RVF_FLAG_HAS_TEST_VECTORS`: 包含测试向量
-
-### 4. 数据结构定义
-定义打包的结构体用于解析 RVF 容器：
-- `rvf_header_t`: 32 字节头部
-- `rvf_manifest_t`: 96 字节清单
-- `rvf_parsed_t`: 解析结果（指针集合）
-
-### 5. 解析 API 声明
-提供完整的解析和验证接口：
-- `rvf_parse()`: 解析 RVF 容器
-- `rvf_verify_signature()`: 验证 Ed25519 签名
-- `rvf_is_rvf()`: 检测 RVF 魔数
-- `rvf_is_raw_wasm()`: 检测原始 WASM
-
-## 具体技术实现
-
-### 常量定义
-
-**魔数和版本**:
+### 1. 格式标识常量
 ```c
-#define RVF_MAGIC           0x01465652   // "RVF\x01" 小端序
+#define RVF_MAGIC           0x01465652  // "RVF\x01" 小端序
 #define RVF_FORMAT_VERSION  1
 #define RVF_HEADER_SIZE     32
 #define RVF_MANIFEST_SIZE   96
 #define RVF_HOST_API_V1     1
-#define RVF_SIGNATURE_LEN   64           // Ed25519 签名长度
+#define RVF_SIGNATURE_LEN   64
 ```
 
-**原始 WASM 魔数**:
+### 2. 能力标志系统
 ```c
-#define WASM_BINARY_MAGIC   0x6D736100   // "\0asm" 小端序
-```
-
-**能力标志**:
-```c
-#define RVF_CAP_READ_PHASE     (1 << 0)   // 读取相位
-#define RVF_CAP_READ_AMPLITUDE (1 << 1)   // 读取幅度
-#define RVF_CAP_READ_VARIANCE  (1 << 2)   // 读取方差
-#define RVF_CAP_READ_VITALS    (1 << 3)   // 读取生命体征
-#define RVF_CAP_READ_HISTORY   (1 << 4)   // 读取历史数据
-#define RVF_CAP_EMIT_EVENTS    (1 << 5)   // 发射事件
-#define RVF_CAP_LOG            (1 << 6)   // 日志输出
+#define RVF_CAP_READ_PHASE     (1 << 0)   // csi_get_phase
+#define RVF_CAP_READ_AMPLITUDE (1 << 1)   // csi_get_amplitude
+#define RVF_CAP_READ_VARIANCE  (1 << 2)   // csi_get_variance
+#define RVF_CAP_READ_VITALS    (1 << 3)   // csi_get_bpm_*, presence
+#define RVF_CAP_READ_HISTORY   (1 << 4)   // csi_get_phase_history
+#define RVF_CAP_EMIT_EVENTS    (1 << 5)   // csi_emit_event
+#define RVF_CAP_LOG            (1 << 6)   // csi_log
 #define RVF_CAP_ALL            0x7F
 ```
 
-**头部标志**:
-```c
-#define RVF_FLAG_HAS_SIGNATURE    (1 << 0)
-#define RVF_FLAG_HAS_TEST_VECTORS (1 << 1)
-```
+### 3. 二进制结构定义
 
-### 数据结构
-
-**RVF 头部** (32 字节，packed):
+**Header (32 bytes)**:
 ```c
 typedef struct __attribute__((packed)) {
-    uint32_t magic;             // RVF_MAGIC
-    uint16_t format_version;    // RVF_FORMAT_VERSION
-    uint16_t flags;             // RVF_FLAG_* 位掩码
-    uint32_t manifest_len;      // 固定 RVF_MANIFEST_SIZE
-    uint32_t wasm_len;          // WASM 负载大小
-    uint32_t signature_len;     // 0 或 RVF_SIGNATURE_LEN
-    uint32_t test_vectors_len;  // 0 或测试向量大小
-    uint32_t total_len;         // 所有段总和
-    uint32_t reserved;          // 必须为 0
+    uint32_t magic;
+    uint16_t format_version;
+    uint16_t flags;
+    uint32_t manifest_len;
+    uint32_t wasm_len;
+    uint32_t signature_len;
+    uint32_t test_vectors_len;
+    uint32_t total_len;
+    uint32_t reserved;
 } rvf_header_t;
-
-_Static_assert(sizeof(rvf_header_t) == RVF_HEADER_SIZE, 
-               "RVF header must be 32 bytes");
 ```
 
-**RVF 清单** (96 字节，packed):
+**Manifest (96 bytes)**:
 ```c
 typedef struct __attribute__((packed)) {
-    char     module_name[32];       // 模块名称（null 结尾 ASCII）
-    uint16_t required_host_api;     // 所需主机 API 版本
-    uint32_t capabilities;          // RVF_CAP_* 位掩码
-    uint32_t max_frame_us;          // 每帧预算（微秒，0=默认）
-    uint16_t max_events_per_sec;    // 事件速率限制（0=无限制）
-    uint16_t memory_limit_kb;       // WASM 堆限制（0=默认）
-    uint16_t event_schema_version;  // 事件模式版本
-    uint8_t  build_hash[32];        // WASM 负载的 SHA-256
-    uint16_t min_subcarriers;       // 最小所需子载波（0=任意）
-    uint16_t max_subcarriers;       // 最大预期子载波（0=任意）
-    char     author[10];            // 作者（null 填充 ASCII）
-    uint8_t  _reserved[2];          // 填充到 96 字节
+    char     module_name[32];
+    uint16_t required_host_api;
+    uint32_t capabilities;
+    uint32_t max_frame_us;
+    uint16_t max_events_per_sec;
+    uint16_t memory_limit_kb;
+    uint16_t event_schema_version;
+    uint8_t  build_hash[32];
+    uint16_t min_subcarriers;
+    uint16_t max_subcarriers;
+    char     author[10];
+    uint8_t  _reserved[2];
 } rvf_manifest_t;
-
-_Static_assert(sizeof(rvf_manifest_t) == RVF_MANIFEST_SIZE,
-               "RVF manifest must be 96 bytes");
 ```
 
 **解析结果**:
 ```c
 typedef struct {
-    const rvf_header_t   *header;       // 指向输入缓冲区
-    const rvf_manifest_t *manifest;     // 指向输入缓冲区
-    const uint8_t        *wasm_data;    // 指向 WASM 负载
-    uint32_t              wasm_len;     // WASM 长度
-    const uint8_t        *signature;    // 指向签名（或 NULL）
-    const uint8_t        *test_vectors; // 指向测试向量（或 NULL）
+    const rvf_header_t   *header;
+    const rvf_manifest_t *manifest;
+    const uint8_t        *wasm_data;
+    uint32_t              wasm_len;
+    const uint8_t        *signature;
+    const uint8_t        *test_vectors;
     uint32_t              test_vectors_len;
 } rvf_parsed_t;
 ```
 
-### API 接口
+### 4. 公共 API
+- `rvf_parse()`: 解析 RVF 容器
+- `rvf_verify_signature()`: 验证 Ed25519 签名
+- `rvf_is_rvf()`: 检测 RVF 格式
+- `rvf_is_raw_wasm()`: 检测原始 WASM
 
-**解析函数**:
+## 具体技术实现
+
+### API 设计
+
 ```c
+/**
+ * 从字节缓冲区解析 RVF 容器
+ *
+ * 验证头魔数、版本、大小和 SHA-256 构建哈希
+ * 不验证 Ed25519 签名（需单独调用 rvf_verify_signature）
+ *
+ * @param data     包含完整 RVF 的输入缓冲区
+ * @param data_len 输入缓冲区长度
+ * @param out      解析结果，指针指向输入缓冲区
+ * @return ESP_OK 结构有效
+ */
 esp_err_t rvf_parse(const uint8_t *data, uint32_t data_len, rvf_parsed_t *out);
-```
-- 验证头部、清单、WASM 完整性
-- 不验证签名（需单独调用 `rvf_verify_signature`）
-- 所有输出指针指向输入缓冲区
 
-**签名验证**:
-```c
+/**
+ * 验证 RVF 的 Ed25519 签名
+ *
+ * @param parsed   rvf_parse() 的结果
+ * @param data     原始输入缓冲区
+ * @param pubkey   32 字节 Ed25519 公钥
+ * @return ESP_OK 签名有效
+ */
 esp_err_t rvf_verify_signature(const rvf_parsed_t *parsed, 
                                 const uint8_t *data,
                                 const uint8_t *pubkey);
-```
-- 验证 Ed25519/SHA-256-HMAC 签名
-- `pubkey`: 32 字节公钥
-- 签名覆盖 header + manifest + wasm
 
-**魔数检测**:
-```c
+/**
+ * 检查缓冲区是否以 RVF 魔数开头
+ */
 bool rvf_is_rvf(const uint8_t *data, uint32_t data_len);
+
+/**
+ * 检查缓冲区是否以原始 WASM 魔数开头
+ */
 bool rvf_is_raw_wasm(const uint8_t *data, uint32_t data_len);
 ```
-- 检查前 4 字节魔数
-- 数据长度至少 4 字节
 
-### 头文件保护
+### 编译时断言
 ```c
-#ifndef RVF_PARSER_H
-#define RVF_PARSER_H
-
-#include <stdint.h>
-#include <stdbool.h>
-#include "esp_err.h"
-
-// ... 内容 ...
-
-#endif /* RVF_PARSER_H */
+_Static_assert(sizeof(rvf_header_t) == RVF_HEADER_SIZE, 
+               "RVF header must be 32 bytes");
+_Static_assert(sizeof(rvf_manifest_t) == RVF_MANIFEST_SIZE,
+               "RVF manifest must be 96 bytes");
 ```
 
 ## 关键代码路径与文件引用
 
-### 包含的头文件
-```c
-#include <stdint.h>     // 固定宽度整数
-#include <stdbool.h>    // 布尔类型
-#include "esp_err.h"    // ESP-IDF 错误码
+### 包含关系
+
+```
+rvf_parser.h
+├── <stdint.h>       // 固定宽度整数
+├── <stdbool.h>      // bool 类型
+└── esp_err.h        // ESP-IDF 错误码
 ```
 
 ### 被包含关系
 
-**直接包含此头文件的源文件**:
-- `rvf_parser.c` - 实现文件
-- `wasm_upload.c` - WASM 上传处理
-- `wasm_runtime.h` - 可能引用能力标志
+```
+rvf_parser.c
+├── rvf_parser.h      // 实现声明
 
-### 使用场景
+wasm_upload.c (推测)
+├── rvf_parser.h      // 上传处理
 
-| 常量/类型 | 使用位置 | 用途 |
-|-----------|----------|------|
-| `RVF_MAGIC` | `rvf_parser.c`, `wasm_upload.c` | 格式检测 |
-| `RVF_CAP_*` | `wasm_runtime.c` | 能力检查 |
-| `rvf_header_t` | `rvf_parser.c` | 头部解析 |
-| `rvf_manifest_t` | `rvf_parser.c`, `wasm_upload.c` | 清单处理 |
-| `rvf_parsed_t` | `rvf_parser.c`, `wasm_upload.c` | 解析结果传递 |
-| `rvf_parse()` | `wasm_upload.c:101` | 容器解析 |
-| `rvf_verify_signature()` | `wasm_upload.c:129` | 签名验证 |
+wasm_runtime.h
+├── rvf_parser.h (可能)  // 使用 RVF_CAP_* 常量
+```
+
+### 使用示例
+
+```c
+// WASM 上传处理中的典型用法
+#include "rvf_parser.h"
+
+uint8_t upload_buf[256*1024];
+size_t len = receive_upload(upload_buf, sizeof(upload_buf));
+
+if (rvf_is_rvf(upload_buf, len)) {
+    rvf_parsed_t parsed;
+    esp_err_t err = rvf_parse(upload_buf, len, &parsed);
+    if (err != ESP_OK) {
+        return err;  // 解析失败
+    }
+    
+    // 验证签名（如果启用）
+    if (g_nvs_config.wasm_verify && g_nvs_config.wasm_pubkey_valid) {
+        err = rvf_verify_signature(&parsed, upload_buf, 
+                                    g_nvs_config.wasm_pubkey);
+        if (err != ESP_OK) {
+            return err;  // 签名验证失败
+        }
+    }
+    
+    // 加载 WASM
+    wasm_runtime_load(parsed.wasm_data, parsed.wasm_len, &module_id);
+} else if (rvf_is_raw_wasm(upload_buf, len)) {
+    // 原始 WASM（仅开发模式）
+    if (g_nvs_config.wasm_verify) {
+        return ESP_ERR_NOT_SUPPORTED;  // 生产环境拒绝原始 WASM
+    }
+    wasm_runtime_load(upload_buf, len, &module_id);
+}
+```
 
 ## 依赖与外部交互
 
 ### 标准库依赖
-- `<stdint.h>` - 整数类型
-- `<stdbool.h>` - 布尔类型
+
+| 头文件 | 用途 |
+|--------|------|
+| `<stdint.h>` | 固定宽度整数 |
+| `<stdbool.h>` | bool 类型 |
 
 ### ESP-IDF 依赖
-- `esp_err.h` - 错误码类型
 
-### 无项目内依赖
-作为基础格式定义头文件，不依赖项目内其他模块。
+| 头文件 | 用途 |
+|--------|------|
+| `esp_err.h` | 错误码类型 |
 
-### 外部工具交互
-- RVF 构建工具（生成 RVF 容器）
-- 签名工具（生成 Ed25519 签名）
+### 模块交互
+
+| 模块 | 交互方式 |
+|------|----------|
+| `rvf_parser.c` | 实现声明的 API |
+| `wasm_upload.c` | 调用解析和验证 |
+| `wasm_runtime.c` | 接收解析后的数据 |
 
 ## 风险、边界与改进建议
 
 ### 已知风险
 
-1. **Packed 结构体对齐**
-   - 风险: `__attribute__((packed))` 可能导致未对齐访问
-   - 缓解: ESP32 支持未对齐访问，但性能略降
-   - 建议: 使用 `memcpy` 访问字段以确保安全
+1. **结构体打包依赖**
+   - 使用 `__attribute__((packed))` 但依赖编译器特定扩展
+   - 建议：添加 `#pragma pack` 备用方案
 
-2. **字节序假设**
-   - 风险: RVF 使用小端序，与 ESP32 匹配
-   - 注意: 若在其他平台解析需字节序转换
+2. **小端序假设**
+   - 所有多字节字段假设小端序
+   - ESP32 是小端，但文档应明确说明
 
-3. **静态断言依赖**
-   - 使用 `_Static_assert` (C11) 验证结构体大小
-   - 需要支持 C11 的编译器
+3. **指针生命周期**
+   - `rvf_parsed_t` 指针依赖输入缓冲区
+   - 缓冲区释放后指针失效
+   - 建议：文档化生命周期要求
 
-4. **签名长度固定**
-   - `RVF_SIGNATURE_LEN` 固定为 64 字节
-   - 不支持其他签名算法（如 ECDSA 的 71-72 字节）
+4. **无版本协商**
+   - 仅支持单一版本
+   - 建议：添加版本兼容性检查函数
 
 ### 边界条件
 
 | 场景 | 处理 |
 |------|------|
-| module_name 过长 | 截断到 31 字符 + null |
-| author 过长 | 截断到 9 字符 + null |
-| reserved 非零 | 解析器忽略，但建议设为 0 |
-| max_frame_us = 0 | 使用全局默认预算 |
-| memory_limit_kb = 0 | 使用全局默认限制 |
+| data_len < 4 | `rvf_is_rvf/rvf_is_raw_wasm` 返回 false |
+| data == NULL | 实现中检查并返回错误 |
+| 头大小不匹配 | 编译时断言失败 |
+| Manifest 大小不匹配 | 编译时断言失败 |
 
 ### 改进建议
 
-1. **版本兼容性宏**
+1. **版本兼容性**
    ```c
-   #define RVF_FORMAT_VERSION_1 1
-   #define RVF_FORMAT_VERSION_CURRENT RVF_FORMAT_VERSION_1
+   #define RVF_FORMAT_VERSION_MIN 1
+   #define RVF_FORMAT_VERSION_MAX 1
    
-   // 未来版本
-   #define RVF_FORMAT_VERSION_2 2
+   bool rvf_version_supported(uint16_t version);
    ```
 
-2. **扩展标志位**
+2. **序列化支持**
    ```c
-   #define RVF_FLAG_WASM_COMPRESSED (1 << 2)
-   #define RVF_FLAG_DEBUG_BUILD     (1 << 3)
-   #define RVF_FLAG_RESERVED_MASK   0xFFF0
+   esp_err_t rvf_serialize(const rvf_parsed_t* parsed, 
+                           uint8_t* out, 
+                           uint32_t* out_len);
    ```
 
-3. **清单扩展字段**
+3. **Manifest 验证辅助**
    ```c
-   typedef struct __attribute__((packed)) {
-       // ... 现有字段 ...
-       uint32_t created_at;          // Unix 时间戳
-       uint32_t expires_at;          // 过期时间（0=永不过期）
-       uint8_t  dependencies_hash[32]; // 依赖哈希
-   } rvf_manifest_v2_t;
+   bool rvf_manifest_valid(const rvf_manifest_t* m);
    ```
 
-4. **能力标志扩展**
+4. **能力检查宏**
    ```c
-   #define RVF_CAP_NETWORK_ACCESS   (1 << 7)   // 网络访问
-   #define RVF_CAP_FILE_SYSTEM      (1 << 8)   // 文件系统访问
-   #define RVF_CAP_GPIO_ACCESS      (1 << 9)   // GPIO 控制
+   #define RVF_HAS_CAP(manifest, cap) \
+       ((manifest)->capabilities & (cap))
    ```
 
-5. **多架构支持**
+5. **人类可读输出**
    ```c
-   typedef enum {
-       RVF_ARCH_WASM32 = 0,          // wasm32-unknown-unknown
-       RVF_ARCH_WASM64 = 1,          // wasm64 (未来)
-       RVF_ARCH_RISCV32 = 2,         // RISC-V 32位 (未来)
-   } rvf_arch_t;
-   
-   // 添加到清单
-   rvf_arch_t target_arch;
-   ```
-
-6. **文档生成支持**
-   ```c
-   /**
-    * @brief RVF 容器头部
-    * @schema {
-    *   "magic": { "type": "uint32", "value": "0x01465652" },
-    *   "format_version": { "type": "uint16", "min": 1, "max": 1 }
-    * }
-    */
-   typedef struct { ... } rvf_header_t;
+   void rvf_header_to_json(const rvf_header_t* h, char* buf, size_t len);
+   void rvf_manifest_to_json(const rvf_manifest_t* m, char* buf, size_t len);
    ```
