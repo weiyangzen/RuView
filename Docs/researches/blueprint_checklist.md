@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 04:54:25 +0800
+Generated at: 2026-04-05 04:54:30 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -188,7 +188,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [DIR] ui/mobile/src/__tests__/stores
 - [x] [DIR] ui/mobile/src/__tests__/utils
 - [x] [DIR] ui/mobile/src/components
-- [ ] [DIR] ui/mobile/src/constants
+- [x] [DIR] ui/mobile/src/constants
 - [ ] [DIR] ui/mobile/src/hooks
 - [x] [DIR] ui/mobile/src/navigation
 - [ ] [DIR] ui/mobile/src/screens
