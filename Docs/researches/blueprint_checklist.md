@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 04:10:18 +0800
+Generated at: 2026-04-05 04:10:35 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -56,7 +56,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-decoder
-- [ ] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-decoder/src
+- [x] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-decoder/src
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-embed
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-embed/src
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-esp32
