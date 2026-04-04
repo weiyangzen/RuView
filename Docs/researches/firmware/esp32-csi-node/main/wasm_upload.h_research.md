@@ -3,86 +3,76 @@
 ## 1. 场景与职责
 
 ### 1.1 功能定位
-`wasm_upload.h` 是 ADR-040 WASM 模块 HTTP 管理接口的公共头文件，定义了 WASM 上传和管理端点的注册接口。该模块与 OTA 更新服务器集成，提供 RESTful API 用于远程管理 ESP32 上的 WASM 模块。
+`wasm_upload.h` 是 ESP32 CSI 节点中 **WASM 模块上传和管理模块的公共接口头文件**（ADR-040）。它定义了 HTTP 端点注册函数，是 `main.c` 初始化 WASM 上传功能的唯一入口点。
 
-### 1.2 设计目标
-- **简洁接口**: 单一注册函数，隐藏内部 HTTP 处理细节
-- **服务器集成**: 与现有 OTA HTTP 服务器无缝集成
-- **条件编译**: 支持完全禁用以节省代码空间
+### 1.2 设计原则
+- **极简接口**: 仅暴露一个注册函数，降低集成复杂度
+- **依赖注入**: 接收 HTTP 服务器句柄，复用现有基础设施
+- **条件编译**: 通过 `CONFIG_WASM_ENABLE` 控制功能开关
 
-### 1.3 在系统中的位置
+### 1.3 架构位置
 ```
-OTA HTTP Server (port 8032)
-    ├── /ota (ota_update.c)
-    ├── /ota/status (ota_update.c)
-    ├── /wasm/upload (wasm_upload.c) ← 本模块
-    ├── /wasm/list (wasm_upload.c)
-    ├── /wasm/start/:id (wasm_upload.c)
-    ├── /wasm/stop/:id (wasm_upload.c)
-    └── /wasm/:id (wasm_upload.c)
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                            软件分层架构                                      │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│  Application Layer (main.c)                                                 │
+│                              │                                               │
+│                              ▼                                               │
+│  ┌───────────────────────────────────────────────────────────────────────┐ │
+│  │                    wasm_upload.h (本文件 - 接口定义)                   │ │
+│  │                                                                        │ │
+│  │  wasm_upload_register(httpd_handle_t server)                           │ │
+│  │                                                                        │ │
+│  └───────────────────────────────────────────────────────────────────────┘ │
+│                              │                                               │
+│                              ▼                                               │
+│  Implementation Layer (wasm_upload.c)                                       │
+│                              │                                               │
+│                              ▼                                               │
+│  ESP HTTP Server (ESP-IDF)                                                  │
+│                                                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 核心接口
+### 2.1 核心功能
 
+| 元素 | 目的 | 说明 |
+|------|------|------|
+| `wasm_upload_register()` | 注册 HTTP 端点 | 在现有服务器上添加 WASM 管理路由 |
+| `httpd_handle_t` | HTTP 服务器句柄 | 复用 OTA 服务器，避免端口冲突 |
+| `CONFIG_WASM_ENABLE` | 功能开关 | 条件编译控制代码包含 |
+
+### 2.2 设计决策分析
+
+#### 2.2.1 单函数接口设计
 ```c
+// 极简接口：只需一个函数即可完成集成
 esp_err_t wasm_upload_register(httpd_handle_t server);
 ```
+- **原因**: 降低调用方集成复杂度
+- **实现**: 内部注册 5 个 URI 处理器
+- **依赖**: 调用方需先初始化 HTTP 服务器
 
-**功能**: 在指定的 HTTP 服务器上注册所有 WASM 管理端点
-
-**参数**:
-- `server`: 已初始化的 HTTP 服务器句柄（来自 `ota_update_init_ex`）
-
-**返回值**:
-- `ESP_OK`: 成功
-- `ESP_ERR_INVALID_ARG`: 服务器句柄无效
-
-### 2.2 端点概览
-
-| 端点 | 方法 | 功能 | 请求体 | 响应 |
-|------|------|------|--------|------|
-| `/wasm/upload` | POST | 上传模块 | RVF 或 WASM 二进制 | JSON 状态 |
-| `/wasm/list` | GET | 列表查询 | 无 | JSON 数组 |
-| `/wasm/start/:id` | POST | 启动模块 | 无 | JSON 状态 |
-| `/wasm/stop/:id` | POST | 停止模块 | 无 | JSON 状态 |
-| `/wasm/:id` | DELETE | 卸载模块 | 无 | JSON 状态 |
-
-### 2.3 设计决策
-
-**为什么只有一个注册函数？**
-- 简化调用者代码（main.c 只需一行）
-- 内部端点实现细节封装
-- 便于添加/移除端点而不影响接口
-
-**为什么依赖外部服务器？**
-- 复用 OTA 服务器的基础设施
-- 节省内存（一个服务器实例）
-- 统一端口管理（8032）
+#### 2.2.2 服务器复用设计
+```c
+// 复用 OTA HTTP 服务器（端口 8032）
+httpd_handle_t ota_server = NULL;
+ota_update_init_ex(&ota_server);
+wasm_upload_register(ota_server);  // 在同一服务器上添加端点
+```
+- **优势**: 避免多端口管理，减少资源占用
+- **约束**: 必须在 OTA 服务器初始化后调用
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 接口契约
-
-**前置条件**:
-- HTTP 服务器已初始化并运行
-- `CONFIG_WASM_ENABLE` 已启用
-- WASM 运行时已初始化（`wasm_runtime_init` 成功）
-
-**后置条件**:
-- 5 个 URI 处理程序已注册到服务器
-- 客户端可通过 HTTP 访问管理接口
-
-**线程安全**:
-- 注册函数本身线程安全（仅修改服务器内部结构）
-- HTTP 处理函数在系统任务上下文中执行
-
-### 3.2 条件编译
+### 3.1 接口定义
 
 ```c
 #ifndef WASM_UPLOAD_H
@@ -91,113 +81,175 @@ esp_err_t wasm_upload_register(httpd_handle_t server);
 #include "esp_err.h"
 #include "esp_http_server.h"
 
-#if defined(CONFIG_WASM_ENABLE)
-    // 完整声明
-    esp_err_t wasm_upload_register(httpd_handle_t server);
-#else
-    // 存根声明（内联空实现）
-    static inline esp_err_t wasm_upload_register(httpd_handle_t server) {
-        (void)server;
-        return ESP_OK;
-    }
-#endif
+/**
+ * Register WASM management HTTP endpoints on the given server.
+ *
+ * Registers the following endpoints:
+ *   POST   /wasm/upload    - Upload a .wasm binary (max 128 KB)
+ *   GET    /wasm/list      - List loaded modules with status
+ *   POST   /wasm/start/:id - Start a loaded module
+ *   POST   /wasm/stop/:id  - Stop a running module
+ *   DELETE /wasm/:id       - Unload a module
+ *
+ * @param server  HTTP server handle (from OTA init).
+ * @return ESP_OK on success.
+ */
+esp_err_t wasm_upload_register(httpd_handle_t server);
 
-#endif
+#endif /* WASM_UPLOAD_H */
 ```
 
-**注意**: 实际代码中存根实现在 `.c` 文件中，而非头文件内联。
+### 3.2 参数说明
 
-### 3.3 依赖类型
+| 参数 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| `server` | `httpd_handle_t` | 非 NULL | 已初始化的 HTTP 服务器句柄 |
+| 返回值 | `esp_err_t` | ESP_OK / ESP_ERR_INVALID_ARG | 注册结果 |
+
+### 3.3 内部端点映射
+
+调用 `wasm_upload_register()` 后，以下端点被注册：
 
 ```c
-#include "esp_err.h"           // ESP-IDF 错误码
-#include "esp_http_server.h"   // HTTP 服务器句柄类型
+// 在 wasm_upload.c 中实现的内部映射
+httpd_uri_t upload_uri = {
+    .uri      = "/wasm/upload",
+    .method   = HTTP_POST,
+    .handler  = wasm_upload_handler,
+};
+
+httpd_uri_t list_uri = {
+    .uri      = "/wasm/list",
+    .method   = HTTP_GET,
+    .handler  = wasm_list_handler,
+};
+
+httpd_uri_t start_uri = {
+    .uri      = "/wasm/start/*",
+    .method   = HTTP_POST,
+    .handler  = wasm_start_handler,
+};
+
+httpd_uri_t stop_uri = {
+    .uri      = "/wasm/stop/*",
+    .method   = HTTP_POST,
+    .handler  = wasm_stop_handler,
+};
+
+httpd_uri_t delete_uri = {
+    .uri      = "/wasm/*",
+    .method   = HTTP_DELETE,
+    .handler  = wasm_delete_handler,
+};
 ```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 头文件包含关系
+### 4.1 包含关系图
 
 ```
 wasm_upload.h
-    ↑
-    ├── wasm_upload.c (实现)
     │
-    └── main.c:28 (应用层)
-        #include "wasm_upload.h"
+    ├── "esp_err.h"          // ESP-IDF 错误码
+    ├── "esp_http_server.h"  // HTTP 服务器 API
+    │
+    └── 被以下文件包含:
+        ├── wasm_upload.c       // 实现文件
+        └── main.c              // 系统初始化
 ```
 
-### 4.2 使用场景
+### 4.2 使用示例
 
-#### 场景: 初始化注册 (main.c)
+#### 4.2.1 标准集成（main.c）
 ```c
-// main.c:211-219
-esp_err_t wasm_ret = wasm_runtime_init();
-if (wasm_ret != ESP_OK) {
-    ESP_LOGW(TAG, "WASM runtime init failed: %s", esp_err_to_name(wasm_ret));
-} else {
-    // 注册 WASM 上传端点到 OTA 服务器
-    if (ota_server != NULL) {
-        wasm_upload_register(ota_server);
+// main.c
+#include "wasm_upload.h"
+
+void app_main(void) {
+    // 初始化 OTA HTTP 服务器
+    httpd_handle_t ota_server = NULL;
+    esp_err_t ota_ret = ota_update_init_ex(&ota_server);
+    
+    if (ota_ret == ESP_OK) {
+        // 初始化 WASM 运行时
+        esp_err_t wasm_ret = wasm_runtime_init();
+        if (wasm_ret == ESP_OK) {
+            // 注册 WASM 上传端点
+            wasm_upload_register(ota_server);
+            ESP_LOGI(TAG, "WASM upload endpoints registered");
+        }
     }
-    // ... 创建定时器
 }
 ```
 
-### 4.3 调用时序
-
-```
-系统启动
-    ↓
-nvs_flash_init()
-    ↓
-wifi_init_sta()
-    ↓
-ota_update_init_ex(&ota_server)  ← 创建 HTTP 服务器
-    ↓
-wasm_runtime_init()              ← 初始化 WASM 运行时
-    ↓
-wasm_upload_register(ota_server) ← 注册端点（本接口）
-    ↓
-系统运行，接受 HTTP 请求
+#### 4.2.2 条件编译使用
+```c
+// 如果 CONFIG_WASM_ENABLE 未设置，wasm_upload_register 为空操作
+#ifdef CONFIG_WASM_ENABLE
+    wasm_upload_register(ota_server);
+#else
+    ESP_LOGW(TAG, "WASM upload disabled");
+#endif
 ```
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 ESP-IDF 依赖
+### 5.1 头文件依赖
 
-```c
-#include "esp_err.h"           // esp_err_t, ESP_OK
-#include "esp_http_server.h"   // httpd_handle_t
+| 头文件 | 来源 | 用途 |
+|--------|------|------|
+| `esp_err.h` | ESP-IDF | `esp_err_t` 错误码类型 |
+| `esp_http_server.h` | ESP-IDF | `httpd_handle_t` 和 HTTP 服务器 API |
+
+### 5.2 模块间依赖
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                            模块依赖图                                        │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│  ┌───────────────────────────────────────────────────────────────────────┐ │
+│  │                    wasm_upload.h                                       │ │
+│  │              (本文件 - 接口定义)                                        │ │
+│  └───────────────────────────────────────────────────────────────────────┘ │
+│           ▲              ▲                                                   │
+│           │              │                                                   │
+│  ┌────────┴──────┐ ┌─────┴────────┐                                         │
+│  │  main.c       │ │ wasm_upload.c│                                         │
+│  │  (调用方)      │ │  (实现)      │                                         │
+│  └───────────────┘ └──────────────┘                                         │
+│                         │                                                    │
+│                         ▼                                                    │
+│              ┌─────────────────────┐                                        │
+│              │  ESP HTTP Server    │                                        │
+│              │  (ESP-IDF)          │                                        │
+│              └─────────────────────┘                                        │
+│                                                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 5.2 类型定义
+### 5.3 配置系统集成
 
-**`httpd_handle_t`**:
-- ESP-IDF HTTP 服务器不透明句柄类型
-- 由 `httpd_start()` 创建
-- 传递给 `httpd_register_uri_handler()` 注册端点
+```c
+// sdkconfig 中的 WASM 配置
+CONFIG_WASM_ENABLE=y                    // 启用 WASM 功能
 
-**`esp_err_t`**:
-- ESP-IDF 标准错误码类型
-- `ESP_OK` (0) 表示成功
-- 负值表示各种错误
-
-### 5.3 无内部模块依赖
-
-本头文件设计为 **纯接口声明**，不依赖其他项目内部模块：
-- 不依赖 `wasm_runtime.h`
-- 不依赖 `rvf_parser.h`
-- 不依赖 `nvs_config.h`
-
-这种设计的好处：
-1. 编译隔离（修改实现不影响接口）
-2. 可移植性（理论上可用于其他项目）
-3. 前向兼容（内部实现可自由变更）
+// 代码中的条件编译（wasm_upload.c）
+#if defined(CONFIG_WASM_ENABLE)
+    // 完整实现
+#else
+    // 空桩实现
+    esp_err_t wasm_upload_register(httpd_handle_t server) {
+        (void)server;
+        ESP_LOGW("wasm_upload", "WASM upload disabled");
+        return ESP_OK;
+    }
+#endif
+```
 
 ---
 
@@ -205,130 +257,65 @@ wasm_upload_register(ota_server) ← 注册端点（本接口）
 
 ### 6.1 接口设计风险
 
-| 风险 | 描述 | 影响 |
+| 风险 | 描述 | 建议 |
 |------|------|------|
-| 服务器生命周期 | 调用者需确保服务器在注册时有效 | 低（启动时调用） |
-| 重复注册 | 同一服务器多次调用行为未定义 | 低（通常只调用一次） |
-| 服务器关闭 | 注册后端点如何清理？ | 低（服务器关闭时自动清理） |
+| 无返回值检查 | 调用方可能忽略注册失败 | 文档强调检查返回值 |
+| 服务器句柄无效 | 传入 NULL 或未初始化句柄 | 内部添加 NULL 检查 |
+| 重复注册 | 同一服务器多次调用 | 内部添加已注册检查或幂等设计 |
 
 ### 6.2 边界条件
 
-1. **server = NULL**: 返回 `ESP_ERR_INVALID_ARG`
-2. **重复注册**: ESP-IDF HTTP 服务器可能返回错误或覆盖
-3. **内存不足**: 注册失败，返回 `ESP_ERR_NO_MEM`
-4. **WASM 禁用**: 存根实现直接返回 `ESP_OK`
+1. **服务器句柄**: 必须为有效的 `httpd_handle_t`，NULL 会导致错误
+2. **调用时机**: 必须在 HTTP 服务器启动后调用
+3. **端点冲突**: 如果 `/wasm/*` 路径已被占用，注册会失败
 
 ### 6.3 改进建议
 
-#### 接口增强
-
-1. **反注册接口**
-   ```c
-   // 支持动态启用/禁用管理接口
-   esp_err_t wasm_upload_unregister(httpd_handle_t server);
-   ```
-
-2. **配置注册选项**
-   ```c
-   typedef struct {
-       uint8_t enable_upload;      // 启用上传端点
-       uint8_t enable_management;  // 启用 start/stop/unload
-       uint8_t require_auth;       // 需要认证
-       const char *api_prefix;     // 自定义前缀（默认 "/wasm"）
-   } wasm_upload_config_t;
-   
-   esp_err_t wasm_upload_register_ex(httpd_handle_t server,
-                                     const wasm_upload_config_t *config);
-   ```
-
-3. **注册回调**
-   ```c
-   typedef void (*wasm_upload_event_cb_t)(const char *endpoint,
-                                          esp_err_t result,
-                                          void *user_data);
-   
-   void wasm_upload_set_event_callback(wasm_upload_event_cb_t cb,
-                                       void *user_data);
-   ```
-
-#### 安全增强
-
-1. **强制认证**
-   ```c
-   // 在注册时要求提供认证回调
-   typedef bool (*wasm_auth_cb_t)(httpd_req_t *req);
-   
-   esp_err_t wasm_upload_register_secure(httpd_handle_t server,
-                                         wasm_auth_cb_t auth_cb);
-   ```
-
-2. **IP 白名单**
-   ```c
-   typedef struct {
-       uint32_t allowed_ips[4];
-       uint8_t ip_count;
-   } wasm_upload_acl_t;
-   ```
-
-#### 文档改进
-
-1. **完整 API 文档**
-   ```c
-   /**
-    * @brief 在 HTTP 服务器上注册 WASM 管理端点
-    * 
-    * 注册的端点包括：
-    *   POST /wasm/upload   - 上传 RVF 或 WASM 模块
-    *   GET  /wasm/list     - 查询所有模块状态
-    *   POST /wasm/start/:id - 启动模块
-    *   POST /wasm/stop/:id  - 停止模块
-    *   DELETE /wasm/:id     - 卸载模块
-    * 
-    * @param server 已初始化的 HTTP 服务器句柄
-    * @return ESP_OK 成功
-    * @return ESP_ERR_INVALID_ARG server 为 NULL
-    * @return ESP_ERR_NO_MEM 内存不足
-    * 
-    * @note 必须在 wasm_runtime_init() 成功后调用
-    * @note 服务器必须保持运行状态，端点才可用
-    * 
-    * @example
-    *   httpd_handle_t server = NULL;
-    *   ESP_ERROR_CHECK(ota_update_init_ex(&server));
-    *   ESP_ERROR_CHECK(wasm_runtime_init());
-    *   ESP_ERROR_CHECK(wasm_upload_register(server));
-    */
-   esp_err_t wasm_upload_register(httpd_handle_t server);
-   ```
-
-2. **使用示例文件**
-   ```c
-   // examples/wasm_upload_example.c
-   // 展示如何集成到自定义 HTTP 服务器
-   ```
-
-### 6.4 版本兼容性
-
-当前接口简单稳定，未来扩展建议：
-
+#### 6.3.1 API 增强
 ```c
-// 版本宏
-#define WASM_UPLOAD_API_VERSION 1
+// 建议添加：反注册功能（用于动态启停）
+esp_err_t wasm_upload_unregister(httpd_handle_t server);
 
-// 未来版本
-#if WASM_UPLOAD_API_VERSION >= 2
-esp_err_t wasm_upload_register_v2(httpd_handle_t server,
-                                  const wasm_upload_config_v2_t *config);
-#endif
+// 建议添加：配置选项
+typedef struct {
+    uint16_t max_upload_size;      // 最大上传大小
+    uint8_t require_signature;     // 是否要求签名
+    uint32_t rate_limit_ms;        // 上传速率限制
+} wasm_upload_config_t;
+
+esp_err_t wasm_upload_register_with_config(httpd_handle_t server, 
+                                           const wasm_upload_config_t *config);
 ```
 
-### 6.5 集成检查清单
+#### 6.3.2 错误码细化
+```c
+// 建议添加：更详细的错误码
+typedef enum {
+    WASM_UPLOAD_OK = 0,
+    WASM_UPLOAD_ERR_INVALID_SERVER,
+    WASM_UPLOAD_ERR_ALREADY_REGISTERED,
+    WASM_UPLOAD_ERR_NO_MEMORY,
+    WASM_UPLOAD_ERR_URI_CONFLICT,
+} wasm_upload_err_t;
+```
 
-```
-□ CONFIG_WASM_ENABLE=y
-□ HTTP 服务器已初始化
-□ wasm_runtime_init() 成功
-□ 调用 wasm_upload_register()
-□ 验证端点可访问（curl 测试）
-□ 配置防火墙规则（限制 8032 端口）
-```
+---
+
+## 7. 相关文档
+
+- **ADR-040**: WASM Programmable Sensing 架构决策
+- **wasm_upload.c**: 实现文件
+- **esp_http_server.h**: ESP-IDF HTTP 服务器 API
+
+---
+
+## 8. 总结
+
+`wasm_upload.h` 是一个设计极简的模块接口头文件，仅暴露一个注册函数 `wasm_upload_register()`。这种设计降低了集成复杂度，同时通过依赖注入模式复用了现有的 HTTP 服务器基础设施。对于需要 WASM 热更新功能的 ESP32 CSI 节点，这是集成上传功能的唯一入口点。
+
+主要特点：
+- ✅ 极简单函数接口
+- ✅ 复用现有 HTTP 服务器
+- ✅ 条件编译支持
+- ⚠️ 无反注册功能
+- ⚠️ 无配置选项
