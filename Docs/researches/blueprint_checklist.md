@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:34:19 +0800
+Generated at: 2026-04-05 07:34:24 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -937,7 +937,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/components/HardwareTab.js
 - [ ] [FILE] ui/components/LiveDemoTab.js
 - [ ] [FILE] ui/components/ModelPanel.js
-- [ ] [FILE] ui/components/PoseDetectionCanvas.js
+- [x] [FILE] ui/components/PoseDetectionCanvas.js
 - [ ] [FILE] ui/components/SensingTab.js
 - [ ] [FILE] ui/components/SettingsPanel.js
 - [ ] [FILE] ui/components/TabManager.js
