@@ -1,8 +1,9 @@
-# v1/src/hardware 目录深度研究报告
+# v1/src/hardware 深度研究文档
 
-> 研究范围：WiFi-DensePose 系统的硬件抽象层 (HAL)
-> 研究对象：CSI 数据提取器、路由器接口、以及相关测试和配置
-> 执行器：kimi (k2p5)
+**研究范围**: `v1/src/hardware/` 目录及其上下文依赖  
+**研究执行器**: kimi (k2p5)  
+**生成时间**: 2026-04-05  
+**文档版本**: 1.0
 
 ---
 
@@ -10,35 +11,39 @@
 
 ### 1.1 模块定位
 
-`v1/src/hardware` 是 WiFi-DensePose 系统的**硬件抽象层 (Hardware Abstraction Layer)**，负责与底层 WiFi 硬件设备交互，采集 Channel State Information (CSI) 数据。该模块是整个系统数据流的起点，将物理世界的 WiFi 信号转换为可用于人体姿态估计的结构化数据。
+`v1/src/hardware/` 是 WiFi-DensePose 系统的**硬件抽象层 (HAL)**，负责与物理 WiFi 设备（路由器、ESP32 节点）通信，提取 **CSI (Channel State Information)** 数据。CSI 是 WiFi 信号在传播过程中的信道状态信息，包含幅度和相位数据，是后续人体姿态估计的原始输入。
 
 ### 1.2 核心职责
 
 | 职责 | 说明 |
 |------|------|
-| **CSI 数据采集** | 从 ESP32 设备或 WiFi 路由器提取原始 CSI 数据 |
-| **数据解析** | 支持多种硬件格式的 CSI 数据解析（ESP32 文本/二进制、Atheros 等） |
-| **硬件连接管理** | 通过 SSH/UDP 与路由器/ESP32 建立和维护连接 |
-| **数据验证** | 对采集的 CSI 数据进行结构和数值有效性验证 |
-| **流式数据支持** | 支持连续 CSI 数据流的采集和回调处理 |
+| CSI 数据提取 | 从 ESP32 节点或路由器获取原始 CSI 数据 |
+| 数据解析 | 支持多种格式：ESP32 文本格式、ADR-018 二进制格式、Atheros 路由器格式 |
+| 硬件连接管理 | SSH 连接路由器、UDP 接收 ESP32 数据、连接状态维护 |
+| 数据验证 | 验证 CSI 数据的完整性、合理性（频率、带宽、SNR 等） |
+| 流式采集 | 支持持续流式 CSI 数据采集 |
 
-### 1.3 在系统架构中的位置
+### 1.3 系统架构位置
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                    WiFi-DensePose 系统                       │
+│                    WiFi-DensePose System                    │
 ├─────────────────────────────────────────────────────────────┤
-│  API Layer (v1/src/api/routers/pose.py, stream.py)          │
+│  API Layer (FastAPI)                                        │
+│    └── pose_service.py → 调用硬件服务                        │
 ├─────────────────────────────────────────────────────────────┤
-│  Service Layer (v1/src/services/hardware_service.py)        │
+│  Service Layer                                               │
+│    └── hardware_service.py → 管理多个路由器接口              │
 ├─────────────────────────────────────────────────────────────┤
-│  Core Processing (v1/src/core/csi_processor.py)             │
+│  Core Layer                                                  │
+│    └── csi_processor.py → 处理 CSIData                      │
 ├─────────────────────────────────────────────────────────────┤
-│  **Hardware Layer (v1/src/hardware/)** ← 本研究对象         │
-│    - csi_extractor.py: CSI 数据提取和解析                   │
-│    - router_interface.py: 路由器 SSH 接口                   │
+│  Hardware Layer (本模块)                                      │
+│    ├── csi_extractor.py → CSIExtractor, CSIData             │
+│    └── router_interface.py → RouterInterface (SSH)          │
 ├─────────────────────────────────────────────────────────────┤
-│  Physical Hardware (ESP32 / WiFi Router / Atheros)          │
+│  Firmware Layer (ESP32)                                      │
+│    └── csi_collector.c → ADR-018 二进制帧格式               │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -46,81 +51,9 @@
 
 ## 2. 功能点目的
 
-### 2.1 CSIExtractor - CSI 数据提取器
+### 2.1 CSI 数据提取器 (`csi_extractor.py`)
 
-**文件**: `v1/src/hardware/csi_extractor.py` (516 行)
-
-#### 2.1.1 核心功能
-
-| 功能点 | 目的 | 关键方法 |
-|--------|------|----------|
-| **多硬件支持** | 支持 ESP32（文本/二进制）和 Router（Atheros）两种硬件类型 | `__init__()` 中根据 `hardware_type` 选择解析器 |
-| **数据解析** | 将原始字节流解析为结构化的 CSIData 对象 | `ESP32CSIParser.parse()`, `ESP32BinaryParser.parse()` |
-| **连接管理** | 建立/断开与硬件设备的连接 | `connect()`, `disconnect()` |
-| **流式采集** | 支持连续数据流的异步采集 | `start_streaming()`, `stop_streaming()` |
-| **数据验证** | 验证 CSI 数据的完整性和有效性 | `validate_csi_data()` |
-| **重试机制** | 对临时连接失败进行自动重试 | `extract_csi()` 中的 retry 循环 |
-
-#### 2.1.2 支持的硬件格式
-
-**ESP32 文本格式** (`ESP32CSIParser`):
-```
-CSI_DATA:timestamp,antennas,subcarriers,freq,bw,snr,[amplitude...],[phase...]
-```
-
-**ESP32 二进制格式** (`ESP32BinaryParser`, ADR-018):
-```
-Offset  Size  Field
-0       4     Magic: 0xC5110001 (LE)
-4       1     Node ID
-5       1     Number of antennas
-6       2     Number of subcarriers (LE u16)
-8       4     Frequency MHz (LE u32)
-12      4     Sequence number (LE u32)
-16      1     RSSI (i8)
-17      1     Noise floor (i8)
-18      2     Reserved
-20      N*2   I/Q pairs (n_antennas * n_subcarriers * 2 bytes)
-```
-
-### 2.2 RouterInterface - 路由器接口
-
-**文件**: `v1/src/hardware/router_interface.py` (241 行)
-
-#### 2.2.1 核心功能
-
-| 功能点 | 目的 | 关键方法 |
-|--------|------|----------|
-| **SSH 连接** | 通过 asyncssh 与路由器建立安全连接 | `connect()`, `disconnect()` |
-| **命令执行** | 在路由器上执行 CSI 相关命令 | `execute_command()` |
-| **CSI 获取** | 从路由器获取 CSI 数据 | `get_csi_data()` |
-| **状态监控** | 获取路由器系统状态 | `get_router_status()` |
-| **CSI 配置** | 配置 CSI 监控参数（信道等） | `configure_csi_monitoring()` |
-| **健康检查** | 验证路由器连接健康状态 | `health_check()` |
-
-#### 2.2.2 配置参数
-
-```python
-{
-    'host': str,           # 路由器 IP 地址
-    'port': int,           # SSH 端口（默认 22）
-    'username': str,       # SSH 用户名
-    'password': str,       # SSH 密码
-    'command_timeout': int,     # 命令超时（默认 30s）
-    'connection_timeout': int,  # 连接超时（默认 10s）
-    'max_retries': int,         # 最大重试次数（默认 3）
-    'retry_delay': float        # 重试间隔（默认 1.0s）
-}
-```
-
----
-
-## 3. 具体技术实现
-
-### 3.1 关键数据结构
-
-#### 3.1.1 CSIData - CSI 数据容器
-
+#### 2.1.1 CSIData 数据类
 ```python
 @dataclass
 class CSIData:
@@ -131,113 +64,163 @@ class CSIData:
     bandwidth: float         # 带宽 (Hz)
     num_subcarriers: int     # 子载波数量
     num_antennas: int        # 天线数量
-    snr: float              # 信噪比 (dB)
-    metadata: Dict[str, Any] # 元数据（源设备、节点ID等）
+    snr: float               # 信噪比 (dB)
+    metadata: Dict[str, Any] # 元数据（源设备、序列号等）
 ```
 
-#### 3.1.2 异常类层次
+**设计目的**: 统一不同硬件源的 CSI 数据格式，为下游处理提供标准接口。
 
-```
-Exception
-├── CSIParseError          # CSI 解析错误（格式错误、魔数不匹配等）
-├── CSIValidationError     # CSI 数据验证错误（范围检查失败）
-└── CSIExtractionError     # CSI 提取错误（连接超时、硬件未配置等）
-```
+#### 2.1.2 CSIExtractor 主类
 
-### 3.2 关键流程
+**核心功能**:
+- **连接管理**: `connect()` / `disconnect()` - 建立/断开硬件连接
+- **数据提取**: `extract_csi()` - 单次采集 CSI 数据
+- **流式采集**: `start_streaming()` / `stop_streaming()` - 持续采集
+- **数据验证**: `validate_csi_data()` - 验证数据有效性
 
-#### 3.2.1 CSI 数据采集流程
-
-```
-┌──────────────┐     ┌──────────────┐     ┌──────────────┐
-│   调用方     │────▶│ CSIExtractor │────▶│   Parser     │
-│ (Service层)  │     │              │     │ (硬件特定)   │
-└──────────────┘     └──────────────┘     └──────────────┘
-                            │                    │
-                            ▼                    ▼
-                     ┌──────────────┐     ┌──────────────┐
-                     │  UDP/SSH     │◀────│  原始字节    │
-                     │  传输层      │     │  数据        │
-                     └──────────────┘     └──────────────┘
-                            │
-                            ▼
-                     ┌──────────────┐
-                     │   CSIData    │
-                     │  结构化对象  │
-                     └──────────────┘
+**配置参数**:
+```python
+config = {
+    'hardware_type': 'esp32',      # 或 'router'
+    'parser_format': 'binary',     # 或 'text' (默认)
+    'sampling_rate': 100,          # 采样率 (Hz)
+    'buffer_size': 1024,           # 缓冲区大小
+    'timeout': 5.0,                # 超时时间 (秒)
+    'validation_enabled': True,    # 是否启用验证
+    'retry_attempts': 3,           # 重试次数
+    'aggregator_host': '0.0.0.0',  # UDP 接收地址
+    'aggregator_port': 5005,       # UDP 端口
+}
 ```
 
-**代码路径**: `v1/src/hardware/csi_extractor.py:361-389`
+#### 2.1.3 解析器体系
+
+| 解析器 | 用途 | 输入格式 |
+|--------|------|----------|
+| `ESP32CSIParser` | 解析 ESP32 文本格式 | `CSI_DATA:timestamp,antennas,subcarriers,freq,bw,snr,[amp],[phase]` |
+| `ESP32BinaryParser` | 解析 ADR-018 二进制帧 | 20字节头部 + I/Q 数据 (Magic: 0xC5110001) |
+| `RouterCSIParser` | 解析路由器 CSI 格式 | Atheros CSI Tool 格式（未完全实现） |
+
+### 2.2 路由器接口 (`router_interface.py`)
+
+#### 2.2.1 RouterInterface 类
+
+**功能**: 通过 SSH 连接到 WiFi 路由器，执行命令获取 CSI 数据。
+
+**关键方法**:
+- `connect()` - 建立 SSH 连接 (使用 `asyncssh` 库)
+- `execute_command()` - 执行远程命令
+- `get_csi_data()` - 获取 CSI 数据
+- `configure_csi_monitoring()` - 配置 CSI 监控参数（信道等）
+- `health_check()` - 健康检查
+
+**配置参数**:
+```python
+config = {
+    'host': '192.168.1.1',
+    'port': 22,
+    'username': 'admin',
+    'password': 'password',
+    'command_timeout': 30,
+    'connection_timeout': 10,
+    'max_retries': 3,
+    'retry_delay': 1.0,
+}
+```
+
+---
+
+## 3. 具体技术实现
+
+### 3.1 ADR-018 二进制帧协议
+
+#### 3.1.1 帧格式定义
+
+```c
+// firmware/esp32-csi-node/main/csi_collector.h
+#define CSI_MAGIC        0xC5110001
+#define CSI_HEADER_SIZE  20
+#define CSI_MAX_FRAME_SIZE (CSI_HEADER_SIZE + 4 * 256 * 2)
+```
+
+**帧结构** (20字节头部 + 变长 I/Q 数据):
+
+| 偏移 | 大小 | 字段 | 说明 |
+|------|------|------|------|
+| 0 | 4 | Magic | 0xC5110001 (Little Endian) |
+| 4 | 1 | Node ID | ESP32 节点标识 |
+| 5 | 1 | Num Antennas | 天线数量 |
+| 6 | 2 | Num Subcarriers | 子载波数量 (LE u16) |
+| 8 | 4 | Frequency MHz | 频率 (LE u32) |
+| 12 | 4 | Sequence Number | 序列号 (LE u32) |
+| 16 | 1 | RSSI | 信号强度 (i8, dBm) |
+| 17 | 1 | Noise Floor | 噪声底 (i8, dBm) |
+| 18 | 2 | Reserved | 保留 |
+| 20 | N*2 | I/Q Pairs | n_antennas * n_subcarriers * 2 bytes |
+
+#### 3.1.2 Python 解析实现
 
 ```python
-async def extract_csi(self) -> CSIData:
-    if not self.is_connected:
-        raise CSIParseError("Not connected to hardware")
-    
-    for attempt in range(self.retry_attempts):
-        try:
-            raw_data = await self._read_raw_data()  # UDP/Placeholder
-            csi_data = self.parser.parse(raw_data)   # 解析
-            if self.validation_enabled:
-                self.validate_csi_data(csi_data)     # 验证
-            return csi_data
-        except ConnectionError as e:
-            if attempt < self.retry_attempts - 1:
-                await asyncio.sleep(0.1)
-            else:
-                raise CSIParseError(f"Extraction failed: {e}")
+# v1/src/hardware/csi_extractor.py:133-231
+class ESP32BinaryParser:
+    MAGIC = 0xC5110001
+    HEADER_SIZE = 20
+    HEADER_FMT = '<IBBHIIBB2x'  # magic, node_id, n_ant, n_sc, freq, seq, rssi, noise
+
+    def parse(self, raw_data: bytes) -> CSIData:
+        # 1. 验证帧长度
+        if len(raw_data) < self.HEADER_SIZE:
+            raise CSIParseError(f"Frame too short: need {self.HEADER_SIZE} bytes")
+        
+        # 2. 解包头部
+        magic, node_id, n_antennas, n_subcarriers, freq_mhz, sequence, rssi_u8, noise_u8 = \
+            struct.unpack_from(self.HEADER_FMT, raw_data, 0)
+        
+        # 3. 验证 Magic
+        if magic != self.MAGIC:
+            raise CSIParseError(f"Invalid magic: expected 0x{self.MAGIC:08X}, got 0x{magic:08X}")
+        
+        # 4. 转换有符号字节
+        rssi = rssi_u8 if rssi_u8 < 128 else rssi_u8 - 256
+        noise_floor = noise_u8 if noise_u8 < 128 else noise_u8 - 256
+        
+        # 5. 解析 I/Q 数据
+        iq_count = n_antennas * n_subcarriers
+        iq_raw = struct.unpack_from(f'<{iq_count * 2}b', raw_data, self.HEADER_SIZE)
+        i_vals = np.array(iq_raw[0::2], dtype=np.float64).reshape(n_antennas, n_subcarriers)
+        q_vals = np.array(iq_raw[1::2], dtype=np.float64).reshape(n_antennas, n_subcarriers)
+        
+        # 6. 计算幅度和相位
+        amplitude = np.sqrt(i_vals ** 2 + q_vals ** 2)
+        phase = np.arctan2(q_vals, i_vals)
+        
+        # 7. 推断带宽
+        if n_subcarriers <= 56:
+            bandwidth = 20e6
+        elif n_subcarriers <= 114:
+            bandwidth = 40e6
+        elif n_subcarriers <= 242:
+            bandwidth = 80e6
+        else:
+            bandwidth = 160e6
+        
+        return CSIData(...)
 ```
 
-#### 3.2.2 ESP32 二进制帧解析流程
+### 3.2 UDP 数据接收机制
 
-**代码路径**: `v1/src/hardware/csi_extractor.py:154-230`
-
-```python
-def parse(self, raw_data: bytes) -> CSIData:
-    # 1. 验证帧长度
-    if len(raw_data) < self.HEADER_SIZE:
-        raise CSIParseError(f"Frame too short: {len(raw_data)}")
-    
-    # 2. 解析头部 (struct.unpack)
-    magic, node_id, n_antennas, n_subcarriers, freq_mhz, sequence, rssi_u8, noise_u8 = \
-        struct.unpack_from(self.HEADER_FMT, raw_data, 0)
-    
-    # 3. 验证魔数
-    if magic != self.MAGIC:
-        raise CSIParseError(f"Invalid magic: expected 0x{self.MAGIC:08X}")
-    
-    # 4. 转换有符号数 (i8)
-    rssi = rssi_u8 if rssi_u8 < 128 else rssi_u8 - 256
-    noise_floor = noise_u8 if noise_u8 < 128 else noise_u8 - 256
-    
-    # 5. 解析 I/Q 数据
-    iq_raw = struct.unpack_from(f'<{iq_count * 2}b', raw_data, self.HEADER_SIZE)
-    i_vals = np.array(iq_raw[0::2], dtype=np.float64).reshape(n_antennas, n_subcarriers)
-    q_vals = np.array(iq_raw[1::2], dtype=np.float64).reshape(n_antennas, n_subcarriers)
-    
-    # 6. 计算幅度和相位
-    amplitude = np.sqrt(i_vals ** 2 + q_vals ** 2)
-    phase = np.arctan2(q_vals, i_vals)
-    
-    # 7. 推断带宽
-    bandwidth = self._infer_bandwidth(n_subcarriers)
-    
-    # 8. 构建 CSIData
-    return CSIData(...)
-```
-
-#### 3.2.3 UDP 数据读取流程
-
-**代码路径**: `v1/src/hardware/csi_extractor.py:472-516`
+#### 3.2.1 异步 UDP 接收
 
 ```python
+# v1/src/hardware/csi_extractor.py:472-516
 async def _read_udp_data(self) -> bytes:
+    """Read a single UDP packet from the aggregator."""
     host = self.config.get('aggregator_host', '0.0.0.0')
     port = self.config.get('aggregator_port', 5005)
     
     loop = asyncio.get_event_loop()
     
-    # 创建 UDP 端点（使用 DatagramProtocol）
+    # 创建 UDP endpoint（缓存 transport 避免重复创建）
     if not hasattr(self, '_udp_transport'):
         self._udp_future: asyncio.Future = loop.create_future()
         
@@ -245,166 +228,228 @@ async def _read_udp_data(self) -> bytes:
             def datagram_received(self, data, addr):
                 if not self._future.done():
                     self._future.set_result(data)
+            
+            def error_received(self, exc):
+                if not self._future.done():
+                    self._future.set_exception(exc)
         
         transport, protocol = await loop.create_datagram_endpoint(
             lambda: _UdpProtocol(self._udp_future),
             local_addr=(host, port),
         )
         self._udp_transport = transport
+        self._udp_protocol = protocol
     
-    # 等待数据或超时
     try:
         data = await asyncio.wait_for(self._udp_future, timeout=self.timeout)
-        self._udp_future = loop.create_future()  # 重置 future
+        # 重置 future 用于下一次读取
+        self._udp_future = loop.create_future()
+        self._udp_protocol._future = self._udp_future
         return data
     except asyncio.TimeoutError:
         raise CSIExtractionError(f"UDP read timed out after {self.timeout}s")
 ```
 
-### 3.3 协议与命令
+### 3.3 数据验证逻辑
 
-#### 3.3.1 SSH 命令集 (RouterInterface)
+```python
+# v1/src/hardware/csi_extractor.py:391-424
+def validate_csi_data(self, csi_data: CSIData) -> bool:
+    """Validate CSI data structure and values."""
+    if csi_data.amplitude.size == 0:
+        raise CSIValidationError("Empty amplitude data")
+    
+    if csi_data.phase.size == 0:
+        raise CSIValidationError("Empty phase data")
+    
+    if csi_data.frequency <= 0:
+        raise CSIValidationError("Invalid frequency")
+    
+    if csi_data.bandwidth <= 0:
+        raise CSIValidationError("Invalid bandwidth")
+    
+    if csi_data.num_subcarriers <= 0:
+        raise CSIValidationError("Invalid number of subcarriers")
+    
+    if csi_data.num_antennas <= 0:
+        raise CSIValidationError("Invalid number of antennas")
+    
+    if csi_data.snr < -50 or csi_data.snr > 50:  # 合理 SNR 范围
+        raise CSIValidationError("Invalid SNR value")
+    
+    return True
+```
 
-| 命令用途 | 实际命令 | 代码位置 |
-|----------|----------|----------|
-| CSI 数据获取 | `iwlist scan \| grep CSI` | `get_csi_data()` L147 |
-| 系统状态 | `cat /proc/stat && free && iwconfig` | `get_router_status()` L162 |
-| 信道配置 | `iwconfig wlan0 channel {channel}` | `configure_csi_monitoring()` L181 |
-| 健康检查 | `echo 'ping' && echo 'pong'` | `health_check()` L195 |
+### 3.4 重试机制
 
-#### 3.3.2 UDP 协议 (ESP32 Binary)
-
-- **端口**: 可配置，默认 5005
-- **传输**: 单帧单包，无分片
-- **字节序**: 小端 (Little Endian)
-- **I/Q 数据**: 有符号 8 位整数 (i8)
+```python
+# v1/src/hardware/csi_extractor.py:361-389
+async def extract_csi(self) -> CSIData:
+    if not self.is_connected:
+        raise CSIParseError("Not connected to hardware")
+    
+    # 重试机制应对临时故障
+    for attempt in range(self.retry_attempts):
+        try:
+            raw_data = await self._read_raw_data()
+            csi_data = self.parser.parse(raw_data)
+            
+            if self.validation_enabled:
+                self.validate_csi_data(csi_data)
+            
+            return csi_data
+            
+        except ConnectionError as e:
+            if attempt < self.retry_attempts - 1:
+                self.logger.warning(f"Extraction attempt {attempt + 1} failed, retrying: {e}")
+                await asyncio.sleep(0.1)  # 短暂延迟后重试
+            else:
+                raise CSIParseError(f"Extraction failed after {self.retry_attempts} attempts: {e}")
+```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 核心文件
+### 4.1 文件清单
 
-| 文件 | 行数 | 核心职责 |
-|------|------|----------|
-| `v1/src/hardware/csi_extractor.py` | 516 | CSI 提取器、解析器实现 |
-| `v1/src/hardware/router_interface.py` | 241 | 路由器 SSH 接口 |
-| `v1/src/hardware/__init__.py` | 1 | 模块标识 |
+| 文件路径 | 行数 | 说明 |
+|----------|------|------|
+| `v1/src/hardware/__init__.py` | 1 | 模块初始化，仅包含 docstring |
+| `v1/src/hardware/csi_extractor.py` | 516 | CSI 提取器核心实现 |
+| `v1/src/hardware/router_interface.py` | 241 | SSH 路由器接口 |
 
-### 4.2 关键类与方法索引
+### 4.2 关键类与函数
 
-#### CSIExtractor 类
+#### CSI 提取器 (`csi_extractor.py`)
 
-| 方法 | 行号 | 功能 |
-|------|------|------|
-| `__init__` | 280-314 | 初始化，选择解析器 |
-| `_validate_config` | 316-338 | 配置验证 |
-| `connect` | 340-353 | 建立硬件连接 |
-| `disconnect` | 355-359 | 断开连接 |
-| `extract_csi` | 361-389 | 提取 CSI 数据（带重试） |
-| `validate_csi_data` | 391-424 | 数据验证 |
-| `start_streaming` | 426-442 | 启动流式采集 |
-| `stop_streaming` | 444-446 | 停止流式采集 |
-| `_read_raw_data` | 458-470 | 读取原始数据 |
-| `_read_udp_data` | 472-516 | UDP 数据读取 |
+| 类/函数 | 行号 | 功能 |
+|---------|------|------|
+| `CSIData` | 31-42 | CSI 数据数据结构 |
+| `CSIParseError` | 12-14 | 解析异常 |
+| `CSIValidationError` | 17-19 | 验证异常 |
+| `CSIExtractionError` | 22-28 | 提取异常 |
+| `CSIParser` (Protocol) | 45-50 | 解析器协议 |
+| `ESP32CSIParser` | 53-130 | ESP32 文本格式解析器 |
+| `ESP32BinaryParser` | 133-231 | ADR-018 二进制解析器 |
+| `RouterCSIParser` | 233-274 | 路由器格式解析器 |
+| `CSIExtractor` | 277-516 | 主提取器类 |
+| `CSIExtractor.__init__` | 280-314 | 初始化，创建解析器 |
+| `CSIExtractor.connect` | 340-353 | 建立连接 |
+| `CSIExtractor.extract_csi` | 361-389 | 提取 CSI 数据 |
+| `CSIExtractor.validate_csi_data` | 391-424 | 验证数据 |
+| `CSIExtractor.start_streaming` | 426-442 | 流式采集 |
+| `CSIExtractor._read_udp_data` | 472-516 | UDP 数据接收 |
 
-#### ESP32BinaryParser 类
+#### 路由器接口 (`router_interface.py`)
 
-| 方法 | 行号 | 功能 |
-|------|------|------|
-| `parse` | 154-230 | 解析 ADR-018 二进制帧 |
-| `_infer_bandwidth` | 隐含 | 根据子载波数推断带宽 |
+| 类/函数 | 行号 | 功能 |
+|---------|------|------|
+| `RouterConnectionError` | 17-19 | 连接异常 |
+| `RouterInterface` | 22-241 | SSH 路由器接口 |
+| `RouterInterface.__init__` | 25-52 | 初始化 |
+| `RouterInterface.connect` | 72-93 | SSH 连接 |
+| `RouterInterface.execute_command` | 103-135 | 执行命令 |
+| `RouterInterface.get_csi_data` | 137-150 | 获取 CSI 数据 |
+| `RouterInterface.configure_csi_monitoring` | 167-186 | 配置监控 |
+| `RouterInterface.health_check` | 188-199 | 健康检查 |
 
-#### RouterInterface 类
+### 4.3 调用链路
 
-| 方法 | 行号 | 功能 |
-|------|------|------|
-| `__init__` | 25-52 | 初始化连接参数 |
-| `_validate_config` | 54-70 | 配置验证 |
-| `connect` | 72-93 | SSH 连接 |
-| `disconnect` | 95-101 | 断开 SSH |
-| `execute_command` | 103-135 | 执行 SSH 命令（带重试） |
-| `get_csi_data` | 137-150 | 获取 CSI 数据 |
-| `get_router_status` | 152-165 | 获取路由器状态 |
-| `configure_csi_monitoring` | 167-186 | 配置 CSI 监控 |
-| `health_check` | 188-199 | 健康检查 |
+#### 链路 1: 通过 HardwareService 获取 CSI
 
-### 4.3 测试文件
+```
+api/routers/pose.py:20
+  → services/hardware_service.py:HardwareService
+    → src/core/router_interface.py:RouterInterface
+      → src/hardware/csi_extractor.py:CSIData (返回类型)
+```
 
-| 文件 | 行数 | 测试范围 |
-|------|------|----------|
-| `v1/tests/unit/test_csi_extractor.py` | 264 | CSIExtractor 单元测试 |
-| `v1/tests/unit/test_router_interface.py` | 244 | RouterInterface 单元测试 |
-| `v1/tests/unit/test_esp32_binary_parser.py` | 206 | ESP32 二进制解析器测试 |
-| `v1/tests/integration/test_hardware_integration.py` | 663 | 硬件集成测试 |
-| `v1/tests/mocks/hardware_mocks.py` | 712 | 硬件模拟器 |
-| `v1/tests/fixtures/csi_data.py` | 487 | CSI 测试数据生成器 |
+#### 链路 2: CSI 处理流程
+
+```
+services/hardware_service.py:_collect_data_from_routers()
+  → core/router_interface.py:get_csi_data()
+    → (mock_mode) → testing/mock_csi_generator.py:MockCSIGenerator
+    → (real) → [未实现，抛出 RuntimeError]
+  → core/csi_processor.py:process_csi_data()
+    → hardware/csi_extractor.py:CSIData (输入类型)
+```
+
+#### 链路 3: ESP32 UDP 数据采集
+
+```
+hardware/csi_extractor.py:CSIExtractor.extract_csi()
+  → _read_raw_data()
+    → _read_udp_data() (当 parser_format='binary')
+      → asyncio.DatagramProtocol
+      → ESP32BinaryParser.parse()
+        → CSIData
+```
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 内部依赖
+### 5.1 Python 依赖
+
+| 依赖包 | 用途 | 版本要求 |
+|--------|------|----------|
+| `numpy` | 矩阵运算、CSI 数据处理 | >=1.20 |
+| `asyncssh` | SSH 连接路由器 | >=2.0 |
+| `scipy` | 信号处理 (csi_processor 使用) | >=1.7 |
+
+### 5.2 内部模块依赖
 
 ```
 v1/src/hardware/
-├── 依赖: v1/src/config/settings.py
-│   └── 使用: Settings.mock_hardware, wifi_interface, hardware_polling_interval
-│
-├── 依赖: v1/src/config/domains.py
-│   └── 使用: RouterConfig, HardwareType, DomainConfig.get_all_routers()
-│
-├── 依赖: v1/src/core/router_interface.py
-│   └── 被依赖: HardwareService 使用核心 RouterInterface
-│
-├── 依赖: v1/src/core/csi_processor.py
-│   └── 使用: CSIData 数据类
-│
-├── 依赖: v1/src/services/hardware_service.py
-│   └── 被依赖: HardwareService 封装 hardware 模块功能
-│
-├── 依赖: v1/src/testing/mock_csi_generator.py
-│   └── 使用: MockCSIGenerator（mock 模式）
-│
-└── 依赖: v1/src/sensing/rssi_collector.py
-    └── 并行: 独立的 RSSI 采集实现
+├── __init__.py
+├── csi_extractor.py
+│   └── 依赖: numpy, asyncio, struct, datetime, typing, dataclasses, logging
+└── router_interface.py
+    ├── 依赖: asyncio, asyncssh, numpy, datetime
+    └── 导入: src.hardware.csi_extractor.CSIData
+
+被依赖方:
+├── v1/src/services/hardware_service.py → 使用 CSIExtractor, RouterInterface
+├── v1/src/core/csi_processor.py → 使用 CSIData 作为输入
+├── v1/src/core/router_interface.py → 独立的 RouterInterface (同名但不同实现)
+└── v1/tests/ → 各类测试文件
 ```
 
-### 5.2 外部依赖
+### 5.3 固件交互
 
-| 包 | 用途 | 版本要求 |
-|----|------|----------|
-| `numpy` | 矩阵运算、I/Q 数据处理 | >=1.20 |
-| `asyncssh` | SSH 连接（RouterInterface） | >=2.0 |
-| `scipy` | 信号处理（CSIProcessor 使用） | >=1.7 |
+| 固件文件 | 交互方式 | 说明 |
+|----------|----------|------|
+| `firmware/esp32-csi-node/main/csi_collector.c` | UDP 数据报 | 发送 ADR-018 二进制帧 |
+| `firmware/esp32-csi-node/main/stream_sender.c` | UDP Socket | 管理 UDP 发送 |
+| `firmware/esp32-csi-node/main/csi_collector.h` | 协议定义 | Magic、帧结构常量 |
 
-### 5.3 配置依赖
-
-**Settings 相关配置** (`v1/src/config/settings.py`):
-
-```python
-# 硬件设置 (L76-81)
-wifi_interface: str = "wlan0"
-csi_buffer_size: int = 1000
-hardware_polling_interval: float = 0.1
-router_ssh_username: str = "admin"
-router_ssh_password: str = ""
-
-# CSI 处理设置 (L84-90)
-csi_sampling_rate: int = 1000
-csi_window_size: int = 512
-csi_overlap: float = 0.5
-csi_noise_threshold: float = 0.1
-csi_human_detection_threshold: float = 0.8
-
-# 开发设置 (L146-148)
-mock_hardware: bool = False
-mock_pose_data: bool = False
+**数据流**:
+```
+ESP32 CSI 回调 (wifi_csi_callback)
+  → csi_serialize_frame() → ADR-018 二进制帧
+    → stream_sender_send() → UDP 发送
+      → Python CSIExtractor._read_udp_data() → 接收
+        → ESP32BinaryParser.parse() → CSIData
 ```
 
-**DomainConfig 路由器配置** (`v1/src/config/domains.py`):
+### 5.4 配置依赖
 
 ```python
+# v1/src/config/settings.py (76-81行)
+# 硬件相关配置
+wifi_interface: str = Field(default="wlan0")
+csi_buffer_size: int = Field(default=1000)
+hardware_polling_interval: float = Field(default=0.1)
+router_ssh_username: str = Field(default="admin")
+router_ssh_password: str = Field(default="")
+mock_hardware: bool = Field(default=False)  # 开发模式
+```
+
+```python
+# v1/src/config/domains.py (85-149行)
+# RouterConfig 数据类
 @dataclass
 class RouterConfig:
     router_id: str
@@ -417,206 +462,211 @@ class RouterConfig:
     csi_rate: int = 100  # Hz
     csi_subcarriers: int = 56
     antenna_count: int = 3
-    # ... 位置、校准等配置
-```
-
-### 5.4 调用关系图
-
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│                           调用方 (Callers)                           │
-├─────────────────────────────────────────────────────────────────────┤
-│  v1/src/services/hardware_service.py                                │
-│    - HardwareService._initialize_routers()                          │
-│    - HardwareService._collect_data_from_routers()                   │
-│    - 使用 RouterInterface 和 CSIExtractor                          │
-├─────────────────────────────────────────────────────────────────────┤
-│  v1/src/services/orchestrator.py                                    │
-│    - ServiceOrchestrator._initialize_application_services()         │
-│    - 通过 get_hardware_service() 间接使用                           │
-├─────────────────────────────────────────────────────────────────────┤
-│  v1/src/core/csi_processor.py                                       │
-│    - CSIProcessor.process_csi_data() 接收 CSIData                   │
-│    - 从 hardware 模块导入 CSIData 数据类                            │
-└─────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                    v1/src/hardware/ (本模块)                         │
-├─────────────────────────────────────────────────────────────────────┤
-│  csi_extractor.py                                                   │
-│    ├── ESP32CSIParser (文本格式)                                    │
-│    ├── ESP32BinaryParser (ADR-018 二进制格式)                       │
-│    ├── RouterCSIParser (Atheros 格式 - 未实现)                      │
-│    └── CSIExtractor (主提取器)                                      │
-├─────────────────────────────────────────────────────────────────────┤
-│  router_interface.py                                                │
-│    └── RouterInterface (SSH 连接管理)                               │
-└─────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                        被调用方 (Callees)                            │
-├─────────────────────────────────────────────────────────────────────┤
-│  v1/src/testing/mock_csi_generator.py                               │
-│    - MockCSIGenerator (mock 模式下生成测试数据)                     │
-├─────────────────────────────────────────────────────────────────────┤
-│  外部库                                                              │
-│    - asyncssh: SSH 连接                                             │
-│    - numpy: 数据处理                                                │
-│    - asyncio: 异步 I/O                                              │
-└─────────────────────────────────────────────────────────────────────┘
+    # ... 其他字段
 ```
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 已知风险
+### 6.1 当前风险
 
-#### 6.1.1 功能未实现风险
+#### 风险 1: 真实硬件支持不完整
 
-| 风险项 | 位置 | 影响 | 状态 |
-|--------|------|------|------|
-| Atheros CSI 解析未实现 | `RouterCSIParser._parse_atheros_format()` L259-274 | 无法使用 Atheros 路由器采集真实 CSI | 明确抛出 CSIExtractionError |
-| 真实 CSI 采集未实现 | `core/router_interface.py:_collect_real_csi_data()` L152-169 | 非 mock 模式下无法获取真实数据 | 明确抛出 RuntimeError |
-| CSI 响应解析未实现 | `router_interface.py:_parse_csi_response()` L201-222 | 无法解析路由器返回的 CSI 数据 | 明确抛出 RouterConnectionError |
+**问题**: 
+- `RouterInterface._parse_csi_response()` 和 `_collect_real_csi_data()` 抛出 `NotImplementedError`
+- Atheros CSI 格式解析未实现
 
-#### 6.1.2 设计风险
+**代码证据**:
+```python
+# router_interface.py:201-222
+def _parse_csi_response(self, response: str) -> CSIData:
+    raise RouterConnectionError(
+        "Real CSI data parsing from router responses is not yet implemented. "
+        "Collecting CSI data from a router requires: "
+        "(1) a router with CSI-capable firmware..."
+    )
+```
 
-| 风险项 | 位置 | 说明 |
-|--------|------|------|
-| UDP 端点缓存问题 | `csi_extractor.py:484-504` | UDP transport 被缓存但无显式关闭逻辑，可能导致资源泄漏 |
-| SSH 连接无保活 | `router_interface.py` | 无心跳/保活机制，长连接可能静默断开 |
-| 缺乏硬件热插拔支持 | 整体设计 | 不支持运行时的硬件设备添加/移除 |
+**影响**: 生产环境必须使用 ESP32 或 mock 模式。
 
-#### 6.1.3 性能边界
+#### 风险 2: SSH 安全凭证管理
 
-| 边界项 | 限制 | 说明 |
-|--------|------|------|
-| UDP 单帧限制 | 受限于 MTU (~1500 bytes) | 大子载波数配置可能导致分片 |
-| 采样率上限 | 依赖硬件能力 | ESP32 通常支持 100-1000 Hz |
-| 内存使用 | `buffer_size` 配置 | CSI 历史缓存可能占用大量内存 |
+**问题**: 路由器密码以明文形式存储在配置中。
 
-### 6.2 测试覆盖分析
+**代码位置**: `router_interface.py:44`
 
-#### 6.2.1 已覆盖场景
+**建议**: 使用密钥认证或环境变量注入，避免硬编码密码。
 
-- ✅ ESP32 文本格式解析
-- ✅ ESP32 二进制格式解析 (ADR-018)
-- ✅ UDP 数据读取（含超时）
-- ✅ 配置验证
-- ✅ 重试机制
-- ✅ Mock 数据生成
+#### 风险 3: UDP 数据丢失
 
-#### 6.2.2 未覆盖/薄弱场景
+**问题**: 
+- UDP 是无连接协议，不保证送达
+- 高速率 CSI 数据（1000Hz）可能导致丢包
+- 缺乏丢包检测和重传机制
 
-- ❌ 真实 SSH 连接测试（依赖 mock）
-- ❌ 大流量压力测试
-- ❌ 网络分区/故障恢复测试
-- ❌ 多硬件并发采集测试
-- ❌ 长时间运行稳定性测试
+**代码位置**: `csi_extractor.py:472-516`
+
+#### 风险 4: 单点故障
+
+**问题**: `CSIExtractor` 只连接单个 UDP 端口，没有负载均衡或故障转移。
+
+### 6.2 边界条件
+
+| 边界 | 当前处理 | 潜在问题 |
+|------|----------|----------|
+| 空数据 | 抛出 `CSIParseError` | 正常 |
+| 超时 | 抛出 `CSIExtractionError` | 正常 |
+| 无效 Magic | 抛出 `CSIParseError` | 正常 |
+| SNR 超出范围 (-50~50) | 抛出 `CSIValidationError` | 范围可能过于严格 |
+| 重试耗尽 | 抛出 `CSIParseError` | 正常 |
+| 连接断开 | 返回 `False` | 需要上层重连逻辑 |
 
 ### 6.3 改进建议
 
-#### 6.3.1 高优先级
+#### 建议 1: 实现完整的路由器 CSI 支持
 
-1. **实现 Atheros CSI 解析器**
-   - 参考 Atheros CSI Tool 二进制格式规范
-   - 支持常见的 Atheros 芯片组（AR9580, AR9590 等）
-   - 代码位置: `RouterCSIParser._parse_atheros_format()`
+**优先级**: 高
 
-2. **完善 UDP 资源管理**
-   ```python
-   # 建议添加显式清理
-   async def disconnect(self):
-       if hasattr(self, '_udp_transport'):
-           self._udp_transport.close()
-           del self._udp_transport
-           del self._udp_protocol
-   ```
-
-3. **添加 SSH 连接保活**
-   - 实现心跳检测（类似 `router_interface.py:health_check()`）
-   - 自动重连机制
-
-#### 6.3.2 中优先级
-
-4. **支持硬件热插拔**
-   - 添加设备发现机制
-   - 动态添加/移除路由器接口
-
-5. **优化内存使用**
-   - CSI 历史数据持久化到磁盘
-   - 压缩/量化 CSI 数据
-
-6. **增强错误处理**
-   - 区分可恢复错误和致命错误
-   - 添加错误码体系
-
-#### 6.3.3 低优先级
-
-7. **支持更多硬件类型**
-   - Intel WiFi 芯片组 CSI
-   - Qualcomm 芯片组 CSI
-   - 软件定义无线电 (SDR)
-
-8. **性能优化**
-   - 批量 CSI 处理
-   - 零拷贝数据传输
-
-### 6.4 配置建议
+**实现方案**:
+1. 集成 Atheros CSI Tool 的解析器
+2. 支持 Nexmon CSI 固件
+3. 实现二进制格式解析
 
 ```python
-# 生产环境推荐配置
-HARDWARE_CONFIG = {
-    'hardware_type': 'esp32',
-    'parser_format': 'binary',      # 二进制格式更高效
-    'sampling_rate': 1000,
-    'buffer_size': 10000,           # 根据内存调整
-    'timeout': 5.0,
-    'validation_enabled': True,
-    'retry_attempts': 5,
-    'aggregator_host': '0.0.0.0',
-    'aggregator_port': 5005,
-}
-
-# 开发/测试配置
-DEV_CONFIG = {
-    'hardware_type': 'esp32',
-    'parser_format': 'binary',
-    'sampling_rate': 100,
-    'buffer_size': 1000,
-    'timeout': 2.0,
-    'validation_enabled': True,
-    'retry_attempts': 3,
-}
+# 建议添加
+class AtherosCSIParser:
+    """Parser for Atheros CSI Tool binary format."""
+    def parse(self, raw_data: bytes) -> CSIData:
+        # 实现 Atheros 格式解析
+        pass
 ```
+
+#### 建议 2: 添加数据包序列号检查
+
+**优先级**: 中
+
+**目的**: 检测 UDP 丢包
+
+```python
+# 在 CSIData 中添加
+@dataclass
+class CSIData:
+    # ... 现有字段
+    sequence_number: int = 0
+    expected_sequence: int = 0
+    
+    def detect_packet_loss(self, previous: 'CSIData') -> int:
+        """返回丢失的数据包数量"""
+        return self.sequence_number - previous.sequence_number - 1
+```
+
+#### 建议 3: 实现连接池管理
+
+**优先级**: 中
+
+**目的**: 支持多路由器、多 ESP32 节点
+
+```python
+class CSIConnectionPool:
+    """管理多个 CSI 数据源连接"""
+    def __init__(self):
+        self.connections: Dict[str, CSIExtractor] = {}
+    
+    async def add_connection(self, conn_id: str, config: Dict) -> CSIExtractor:
+        extractor = CSIExtractor(config)
+        await extractor.connect()
+        self.connections[conn_id] = extractor
+        return extractor
+    
+    async def collect_from_all(self) -> Dict[str, CSIData]:
+        """从所有连接采集数据"""
+        results = {}
+        for conn_id, extractor in self.connections.items():
+            try:
+                results[conn_id] = await extractor.extract_csi()
+            except Exception as e:
+                logger.error(f"Failed to collect from {conn_id}: {e}")
+        return results
+```
+
+#### 建议 4: 添加数据质量指标
+
+**优先级**: 低
+
+**目的**: 监控 CSI 数据质量
+
+```python
+class CSIDataQuality:
+    """CSI 数据质量评估"""
+    def __init__(self):
+        self.packet_loss_rate: float = 0.0
+        self.average_snr: float = 0.0
+        self.out_of_order_packets: int = 0
+    
+    def update(self, csi_data: CSIData, expected_seq: int):
+        """更新质量指标"""
+        if csi_data.metadata.get('sequence', 0) != expected_seq:
+            self.out_of_order_packets += 1
+```
+
+#### 建议 5: 支持更多 CSI 数据源
+
+**优先级**: 低
+
+- Intel 5300 NIC CSI
+- Qualcomm 芯片 CSI
+- 商用 WiFi 芯片 CSI (通过定制固件)
+
+### 6.4 测试覆盖
+
+当前测试文件:
+- `v1/tests/unit/test_csi_extractor.py` - 基础测试
+- `v1/tests/unit/test_csi_extractor_direct.py` - 直接导入测试 (588行)
+- `v1/tests/unit/test_csi_extractor_tdd.py` - TDD 测试
+- `v1/tests/unit/test_csi_extractor_tdd_complete.py` - 完整 TDD 测试
+- `v1/tests/unit/test_router_interface.py` - 路由器接口测试
+- `v1/tests/unit/test_esp32_binary_parser.py` - ADR-018 解析测试 (206行)
+- `v1/tests/integration/test_hardware_integration.py` - 集成测试 (663行)
+- `v1/tests/mocks/hardware_mocks.py` - 硬件模拟 (712行)
+
+**测试建议**:
+1. 添加真实 ESP32 硬件的集成测试
+2. 添加压力测试（高频率数据采集）
+3. 添加网络故障模拟测试
 
 ---
 
 ## 7. 附录
 
-### 7.1 相关 ADR 参考
+### 7.1 异常类层次
 
-- **ADR-018**: ESP32 Binary CSI Frame Format (ESP32BinaryParser 实现)
-- **ADR-049**: WiFi Collector Factory Pattern (rssi_collector.py)
+```
+Exception
+├── CSIParseError (csi_extractor.py:12)
+├── CSIValidationError (csi_extractor.py:17)
+├── CSIExtractionError (csi_extractor.py:22)
+└── RouterConnectionError (router_interface.py:17)
+```
 
-### 7.2 硬件设置文档
+### 7.2 配置常量
 
-- 文档位置: `docs/hardware-setup.md`（被错误消息引用）
-- 包含 ESP32 CSI 配置说明
+| 常量 | 值 | 位置 |
+|------|-----|------|
+| CSI_MAGIC | 0xC5110001 | csi_collector.h:15 |
+| CSI_HEADER_SIZE | 20 | csi_collector.h:18 |
+| CSI_MAX_FRAME_SIZE | 20 + 4*256*2 = 2068 | csi_collector.h:21 |
+| CSI_HOP_CHANNELS_MAX | 6 | csi_collector.h:24 |
+| CSI_MIN_SEND_INTERVAL_US | 20000 (50Hz) | csi_collector.c:52 |
 
-### 7.3 文件变更历史
+### 7.3 相关 ADR 文档
 
-| 日期 | 变更 | 文件 |
-|------|------|------|
-| 2024 | 添加 ESP32BinaryParser | csi_extractor.py |
-| 2024 | 添加 UDP 读取支持 | csi_extractor.py |
-| 2024 | 添加 asyncssh 依赖 | router_interface.py |
+- **ADR-018**: 二进制 CSI 帧格式
+- **ADR-029**: 多频段感知（信道跳变、NDP 帧注入）
+- **ADR-039**: 边缘处理环形缓冲区
+- **ADR-057**: CSI 启用检查
+- **ADR-060**: MAC 地址过滤和信道覆盖
 
 ---
 
-*报告生成时间: 2026-04-05*
-*研究范围: v1/src/hardware/*
-*排除范围: README、docs、Docs 目录（按研究要求）*
+*文档结束*

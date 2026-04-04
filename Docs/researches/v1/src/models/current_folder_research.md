@@ -10,73 +10,86 @@
 
 ### 1.1 模块定位
 
-`v1/src/models/` 是 WiFi-DensePose 系统的**核心神经网络模型层**，负责实现从 CSI (Channel State Information) 数据到人体姿态估计的深度学习推理 pipeline。该模块处于系统架构的"智能核心"位置，承接特征提取层的输出，输出可用于业务层的人体姿态预测结果。
+`v1/src/models/` 是 WiFi-DensePose 系统的**核心神经网络模型层**，负责实现从 WiFi CSI (Channel State Information) 数据到人体姿态估计的端到端深度学习推理。该模块位于系统架构的"AI 推理层"，承接上游 CSI 数据处理结果，输出下游姿态估计服务所需的视觉特征和 DensePose 预测。
 
 ### 1.2 核心职责
 
 | 职责 | 说明 |
 |------|------|
 | **模态转换** | 将 WiFi CSI 数据（射频信号）转换为视觉特征空间表示 |
-| **姿态估计** | 基于 DensePose 架构预测人体部位分割和 UV 坐标 |
-| **多任务学习** | 同时输出人体部位分类和密集姿态坐标回归 |
-| **可配置架构** | 支持 FPN、注意力机制、不同归一化/激活函数的可插拔配置 |
+| **人体部位分割** | 预测人体 24 个部位的像素级分割掩码 |
+| **UV 坐标回归** | 回归人体表面 UV 坐标，实现密集姿态估计 |
+| **特征提取** | 提取多尺度特征用于下游姿态分析 |
 
-### 1.3 在系统中的位置
+### 1.3 业务场景
 
-```
-硬件层 (ESP32/路由器 CSI 采集)
-    ↓
-CSI 提取层 (v1/src/hardware/csi_extractor.py)
-    ↓
-CSI 处理层 (v1/src/core/csi_processor.py)
-    ↓
-相位清洗层 (v1/src/core/phase_sanitizer.py)
-    ↓
-【模型层】v1/src/models/  ← 当前研究目标
-    ├─ ModalityTranslationNetwork: CSI → 视觉特征
-    └─ DensePoseHead: 视觉特征 → 姿态估计
-    ↓
-服务层 (v1/src/services/pose_service.py)
-    ↓
-API 层 (v1/src/api/routers/pose.py)
-```
+1. **实时姿态估计**: 从 WiFi 信号实时估计室内人员姿态
+2. **多目标跟踪**: 支持最多 10 人同时检测 (`pose_max_persons`)
+3. **活动识别**: 基于姿态特征识别站立、行走、坐下、躺下等活动
+4. **区域监控**: 支持多区域 (zone) 的独立姿态监控
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 ModalityTranslationNetwork - 模态转换网络
+### 2.1 ModalityTranslationNetwork (模态转换网络)
 
-**目的**: 解决 WiFi 信号与视觉图像之间的**跨模态映射问题**。CSI 数据是射频域的复数矩阵，而 DensePose 需要类似图像的特征表示。该网络作为"翻译器"，将 CSI 的时频特征转换为 DensePose 可处理的视觉特征。
+**文件**: `v1/src/models/modality_translation.py` (301 行)
 
-**核心功能**:
-- **编码器-解码器架构**: 编码器提取 CSI 层次化特征，解码器上采样至视觉特征空间
-- **注意力增强**: 可选 MultiheadAttention 机制增强特征表示
-- **灵活配置**: 支持 BatchNorm/InstanceNorm/LayerNorm 切换，ReLU/LeakyReLU/GELU 激活函数切换
+#### 目的
+解决 WiFi CSI 数据与视觉数据之间的**模态鸿沟**问题。CSI 数据是射频域的复数信道状态信息，而 DensePose 模型期望视觉特征输入。该网络实现跨模态特征对齐。
 
-**输入输出**:
+#### 核心功能
+
+| 功能 | 描述 |
+|------|------|
+| `encode()` | 编码器将 CSI 数据压缩为层次化特征表示 |
+| `decode()` | 解码器将特征映射到视觉特征空间 |
+| `compute_translation_loss()` | 计算模态转换损失 (MSE/L1/Smooth L1) |
+| `get_intermediate_features()` | 提取中间特征用于可视化分析 |
+
+#### 配置参数
+
 ```python
-输入: (batch_size, input_channels, height, width)  # CSI 数据，如 (4, 6, 56, 100)
-输出: (batch_size, output_channels, height, width)  # 视觉特征，如 (4, 256, 56, 100)
+{
+    'input_channels': 6,        # 3 天线 × (实部+虚部)
+    'hidden_channels': [64, 128, 256],  # 编码器通道数
+    'output_channels': 256,     # 输出视觉特征通道数
+    'use_attention': True,      # 启用 MultiheadAttention
+    'attention_heads': 8,       # 注意力头数
+    'normalization': 'batch',   # 归一化类型: batch/instance/layer
+    'activation': 'relu'        # 激活函数: relu/leaky_relu/gelu
+}
 ```
 
-### 2.2 DensePoseHead - 密集姿态估计头
+### 2.2 DensePoseHead (DensePose 预测头)
 
-**目的**: 实现 Facebook DensePose 论文中的核心思想，在像素级别预测人体部位和 UV 坐标（将人体表面参数化为 2D 平面）。
+**文件**: `v1/src/models/densepose_head.py` (279 行)
 
-**核心功能**:
-- **双分支结构**: 
-  - 分割分支: 预测 24 个人体部位 + 1 背景 = 25 类像素分类
-  - UV 回归分支: 预测每个像素的 U、V 坐标（人体表面参数化坐标）
-- **FPN 支持**: 可选 Feature Pyramid Network 增强多尺度特征
-- **上采样**: 通过 ConvTranspose2d 将低分辨率特征恢复至高分辨率输出
+#### 目的
+实现 Facebook Research DensePose 算法的核心预测头，输出人体部位分割和 UV 坐标回归，实现"从像素到 3D 人体表面"的映射。
 
-**输入输出**:
+#### 核心功能
+
+| 功能 | 描述 |
+|------|------|
+| `forward()` | 前向传播，输出分割 logits 和 UV 坐标 |
+| `compute_segmentation_loss()` | 人体部位分割的交叉熵损失 |
+| `compute_uv_loss()` | UV 坐标回归的 L1 损失 |
+| `get_prediction_confidence()` | 预测置信度估计 |
+| `post_process_predictions()` | 后处理输出为可用格式 |
+
+#### 配置参数
+
 ```python
-输入: (batch_size, input_channels, height, width)  # 视觉特征，如 (4, 256, 56, 56)
-输出: {
-    'segmentation': (batch_size, 25, H, W),     # 部位分割 logits
-    'uv_coordinates': (batch_size, 2, H, W)     # UV 坐标 (已 sigmoid 归一化到 [0,1])
+{
+    'input_channels': 256,      # 输入特征通道数
+    'num_body_parts': 24,       # 人体部位数 (DensePose 标准)
+    'num_uv_coordinates': 2,    # UV 坐标维度
+    'hidden_channels': [128, 64],  # 共享卷积层通道
+    'use_fpn': True,            # 启用特征金字塔网络
+    'fpn_levels': [2, 3, 4, 5], # FPN 层级
+    'dropout_rate': 0.1         # Dropout 比率
 }
 ```
 
@@ -84,191 +97,326 @@ API 层 (v1/src/api/routers/pose.py)
 
 ## 3. 具体技术实现
 
-### 3.1 关键流程
+### 3.1 网络架构详解
 
-#### 3.1.1 模态转换网络前向流程
-
-```
-输入 CSI 张量
-    ↓
-[Encoder Layer 1] Conv2d + Norm + Activation + Dropout
-    ↓ (stride=1)
-[Encoder Layer 2] Conv2d + Norm + Activation + Dropout  
-    ↓ (stride=2, 下采样)
-[Encoder Layer N] ...
-    ↓
-[Optional Attention] MultiheadAttention (batch_first=True)
-    ↓
-[Decoder Layer 1] ConvTranspose2d + Norm + Activation + Dropout
-    ↓ (stride=2, 上采样)
-[Decoder Layer 2] ConvTranspose2d + Norm + Activation + Dropout
-    ↓
-[Final Layer] Conv2d + Tanh
-    ↓
-输出视觉特征张量
-```
-
-**关键代码路径** (`v1/src/models/modality_translation.py`):
-- 编码器构建: `_build_encoder()` (lines 69-89)
-- 解码器构建: `_build_decoder()` (lines 91-122)
-- 注意力机制: `_build_attention()` (lines 146-153)
-- 前向传播: `forward()` → `encode()` → `decode()` (lines 166-229)
-
-#### 3.1.2 DensePose Head 前向流程
+#### 3.1.1 ModalityTranslationNetwork 架构
 
 ```
-输入视觉特征
-    ↓
-[Optional FPN] 多尺度特征融合
-    ↓
-[Shared Conv] 共享特征提取层 (多层 Conv+BN+ReLU+Dropout)
-    ↓
-┌──────────────────┬──────────────────┐
-↓                  ↓                  ↓
-[Seg Head]      [UV Head]         (并行分支)
-Conv+BN+ReLU    Conv+BN+ReLU
-    ↓               ↓
-ConvTranspose     ConvTranspose  (2x 上采样)
-    ↓               ↓
-Conv2d(25)      Conv2d(2)       (输出层)
-    ↓               ↓
-Softmax(隐含)   Sigmoid(显式)
-    ↓               ↓
-分割 logits     UV 坐标 [0,1]
+输入: CSI 数据 (B, C_in, H, W)
+    │
+    ▼
+[Encoder Layer 1] Conv2d(C_in, 64, k=3, s=1) → BN → ReLU → Dropout
+    │
+    ▼ (stride=2 downsample)
+[Encoder Layer 2] Conv2d(64, 128, k=3, s=2) → BN → ReLU → Dropout
+    │
+    ▼ (stride=2 downsample)
+[Encoder Layer 3] Conv2d(128, 256, k=3, s=2) → BN → ReLU → Dropout
+    │
+    ▼
+[Attention] MultiheadAttention(embed_dim=256, num_heads=8) [可选]
+    │
+    ▼
+[Decoder Layer 1] ConvTranspose2d(256, 128, k=3, s=2) → BN → ReLU
+    │
+    ▼
+[Decoder Layer 2] ConvTranspose2d(128, 64, k=3, s=2) → BN → ReLU
+    │
+    ▼
+[Output Layer] Conv2d(64, C_out, k=3) → Tanh
+    │
+输出: 视觉特征 (B, C_out, H, W)
 ```
 
-**关键代码路径** (`v1/src/models/densepose_head.py`):
-- 共享层构建: `_build_shared_layers()` (lines 79-95)
-- 分割头构建: `_build_segmentation_head()` (lines 97-117)
-- UV 头构建: `_build_uv_regression_head()` (lines 119-138)
-- FPN 构建: `_build_fpn()` (lines 72-77)
-- 前向传播: `forward()` (lines 151-184)
+**关键技术点**:
+- **编码器-解码器结构**: 类似 U-Net 但无 skip connection
+- **注意力机制**: 在 bottleneck 处使用自注意力增强全局建模能力
+- **输出归一化**: Tanh 将输出限制在 [-1, 1] 范围
 
-### 3.2 数据结构
+#### 3.1.2 DensePoseHead 架构
 
-#### 3.2.1 配置字典结构
+```
+输入: 视觉特征 (B, 256, H, W)
+    │
+    ▼
+[FPN Level 2] Conv2d(256, 256, k=1) [可选]
+    │
+    ▼
+[Shared Conv] Sequential(
+    Conv2d(256, 128) → BN → ReLU → Dropout
+    Conv2d(128, 64) → BN → ReLU → Dropout
+)
+    │
+    ├──► [Segmentation Head]
+    │       Conv2d(64, 32) → BN → ReLU → Dropout
+    │       ConvTranspose2d(32, 16, k=4, s=2) → BN → ReLU
+    │       Conv2d(16, 25, k=1)  # 24 parts + background
+    │
+    └──► [UV Regression Head]
+            Conv2d(64, 32) → BN → ReLU → Dropout
+            ConvTranspose2d(32, 16, k=4, s=2) → BN → ReLU
+            Conv2d(16, 2, k=1)  # U, V coordinates
+            Sigmoid()  # 归一化到 [0, 1]
 
-**ModalityTranslationNetwork 配置**:
-```python
-{
-    'input_channels': int,      # 必需: 输入通道数 (如 6 = 3天线×2[实部/虚部])
-    'hidden_channels': List[int], # 必需: 隐藏层通道列表 (如 [64, 128, 256])
-    'output_channels': int,     # 必需: 输出通道数 (如 256)
-    'kernel_size': int,         # 可选: 卷积核大小 (默认 3)
-    'stride': int,              # 可选: 步幅 (默认 1)
-    'padding': int,             # 可选: 填充 (默认 1)
-    'dropout_rate': float,      # 可选: Dropout 率 (默认 0.1)
-    'activation': str,          # 可选: 'relu'|'leaky_relu'|'gelu' (默认 'relu')
-    'normalization': str,       # 可选: 'batch'|'instance'|'layer' (默认 'batch')
-    'use_attention': bool,      # 可选: 是否使用注意力 (默认 False)
-    'attention_heads': int,     # 可选: 注意力头数 (默认 8)
+输出: {
+    'segmentation': (B, 25, H', W'),
+    'uv_coordinates': (B, 2, H', W')
 }
 ```
 
-**DensePoseHead 配置**:
+**关键技术点**:
+- **双分支结构**: 分割分支和 UV 回归分支共享底层特征
+- **上采样**: 使用 ConvTranspose2d 恢复空间分辨率
+- **UV 归一化**: Sigmoid 确保 UV 坐标在有效范围内
+
+### 3.2 数据流与关键流程
+
+#### 3.2.1 推理流程 (Inference Pipeline)
+
 ```python
+# v1/tests/integration/test_inference_pipeline.py 中的完整流程
+
+1. CSI 数据预处理
+   raw_csi (complex64) → CSIProcessor.process_csi_batch() → processed_csi
+
+2. 相位清洗
+   processed_csi → PhaseSanitizer.sanitize_phase_batch() → sanitized_csi
+
+3. 模态转换
+   sanitized_csi → ModalityTranslationNetwork.forward() → visual_features
+
+4. DensePose 预测
+   visual_features → DensePoseHead.forward() → {
+       segmentation: (B, 25, H, W),
+       uv_coordinates: (B, 2, H, W)
+   }
+
+5. 后处理
+   → DensePoseHead.post_process_predictions() → {
+       body_parts: (B, H, W),      # 类别索引
+       uv_coordinates: (B, 2, H, W),
+       confidence_scores: dict
+   }
+```
+
+#### 3.2.2 训练流程
+
+```python
+# 前向传播
+visual_features = modality_translator(csi_input)
+predictions = densepose_head(visual_features)
+
+# 损失计算
+seg_loss = densepose_head.compute_segmentation_loss(
+    predictions['segmentation'], 
+    target_masks
+)
+uv_loss = densepose_head.compute_uv_loss(
+    predictions['uv_coordinates'], 
+    target_uv
+)
+total_loss = seg_weight * seg_loss + uv_weight * uv_loss
+
+# 反向传播
+total_loss.backward()
+optimizer.step()
+```
+
+### 3.3 数据结构
+
+#### 3.3.1 输入数据结构
+
+**CSI 数据** (来自 `v1/src/hardware/csi_extractor.py`):
+```python
+@dataclass
+class CSIData:
+    timestamp: datetime
+    amplitude: np.ndarray      # Shape: (num_antennas, num_subcarriers)
+    phase: np.ndarray          # Shape: (num_antennas, num_subcarriers)
+    frequency: float           # GHz
+    bandwidth: float           # MHz
+    num_subcarriers: int       # 默认 56
+    num_antennas: int          # 默认 3
+    snr: float                 # dB
+    metadata: Dict[str, Any]
+```
+
+**模型输入张量**:
+```python
+# ModalityTranslationNetwork 输入
+csi_tensor: torch.Tensor     # Shape: (B, 6, 56, T)
+#   B: batch size
+#   6: 3 antennas × (real + imaginary)
+#   56: subcarriers
+#   T: time samples
+
+# DensePoseHead 输入
+visual_features: torch.Tensor  # Shape: (B, 256, H, W)
+```
+
+#### 3.3.2 输出数据结构
+
+```python
+# DensePoseHead 输出
 {
-    'input_channels': int,      # 必需: 输入通道数
-    'num_body_parts': int,      # 必需: 人体部位数 (如 24)
-    'num_uv_coordinates': int,  # 必需: UV 坐标维度 (通常为 2)
-    'hidden_channels': List[int], # 可选: 隐藏层通道 (默认 [128, 64])
-    'kernel_size': int,         # 可选: 卷积核大小 (默认 3)
-    'padding': int,             # 可选: 填充 (默认 1)
-    'dropout_rate': float,      # 可选: Dropout 率 (默认 0.1)
-    'use_deformable_conv': bool, # 可选: 可变形卷积 (默认 False, 未实现)
-    'use_fpn': bool,            # 可选: 是否使用 FPN (默认 False)
-    'fpn_levels': List[int],    # 可选: FPN 层级 (默认 [2,3,4,5])
-    'output_stride': int,       # 可选: 输出步幅 (默认 4)
+    'segmentation': torch.Tensor,      # (B, 25, H, W) - logits
+    'uv_coordinates': torch.Tensor     # (B, 2, H, W) - [0, 1]
+}
+
+# 后处理输出
+{
+    'body_parts': torch.Tensor,        # (B, H, W) - class indices
+    'uv_coordinates': torch.Tensor,    # (B, 2, H, W)
+    'confidence_scores': {
+        'segmentation_confidence': torch.Tensor,  # (B, H, W)
+        'uv_confidence': torch.Tensor             # (B, H, W)
+    }
 }
 ```
 
-### 3.3 协议与接口
+### 3.4 关键算法与协议
 
-#### 3.3.1 异常类型
+#### 3.4.1 权重初始化
 
 ```python
-# v1/src/models/modality_translation.py
-class ModalityTranslationError(Exception):
-    """模态转换错误，如输入通道不匹配"""
+# v1/src/models/densepose_head.py:140-149
+# v1/src/models/modality_translation.py:155-164
 
-# v1/src/models/densepose_head.py  
-class DensePoseError(Exception):
-    """DensePose 头错误，如输入维度验证失败"""
+for m in self.modules():
+    if isinstance(m, nn.Conv2d):
+        nn.init.kaiming_normal_(m.weight, mode='fan_out', nonlinearity='relu')
+        if m.bias is not None:
+            nn.init.constant_(m.bias, 0)
+    elif isinstance(m, nn.BatchNorm2d):
+        nn.init.constant_(m.weight, 1)
+        nn.init.constant_(m.bias, 0)
 ```
 
-#### 3.3.2 公共方法接口
+#### 3.4.2 置信度计算
 
-**ModalityTranslationNetwork**:
-| 方法 | 签名 | 说明 |
-|------|------|------|
-| `forward` | `(x: torch.Tensor) -> torch.Tensor` | 前向传播 |
-| `encode` | `(x) -> List[torch.Tensor]` | 编码器输出各层特征 |
-| `decode` | `(features) -> torch.Tensor` | 解码器重建 |
-| `compute_translation_loss` | `(pred, target, loss_type) -> torch.Tensor` | 计算转换损失 |
-| `get_feature_statistics` | `(features) -> Dict[str, float]` | 特征统计分析 |
-| `get_intermediate_features` | `(x) -> Dict[str, Any]` | 获取中间特征（可视化用） |
+**分割置信度**: Softmax 最大概率
+```python
+seg_probs = F.softmax(seg_logits, dim=1)
+seg_confidence = torch.max(seg_probs, dim=1)[0]
+```
 
-**DensePoseHead**:
-| 方法 | 签名 | 说明 |
-|------|------|------|
-| `forward` | `(x) -> Dict[str, torch.Tensor]` | 前向传播，返回分割和 UV |
-| `compute_segmentation_loss` | `(pred_logits, target) -> torch.Tensor` | 分割交叉熵损失 |
-| `compute_uv_loss` | `(pred_uv, target_uv) -> torch.Tensor` | UV L1 损失 |
-| `compute_total_loss` | `(predictions, seg_target, uv_target, ...) -> torch.Tensor` | 联合损失 |
-| `get_prediction_confidence` | `(predictions) -> Dict[str, torch.Tensor]` | 预测置信度 |
-| `post_process_predictions` | `(predictions) -> Dict[str, torch.Tensor]` | 后处理（argmax 等） |
+**UV 置信度**: 预测方差的倒数
+```python
+uv_variance = torch.var(uv_coords, dim=1, keepdim=True)
+uv_confidence = 1.0 / (1.0 + uv_variance)
+```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 核心文件
+### 4.1 模型定义文件
 
-| 文件路径 | 行数 | 核心内容 |
-|----------|------|----------|
-| `v1/src/models/__init__.py` | 0 | 空文件，仅作为包标记 |
-| `v1/src/models/densepose_head.py` | 279 | DensePoseHead 类完整实现 |
-| `v1/src/models/modality_translation.py` | 301 | ModalityTranslationNetwork 类完整实现 |
+| 文件 | 行数 | 核心类 | 职责 |
+|------|------|--------|------|
+| `v1/src/models/modality_translation.py` | 301 | `ModalityTranslationNetwork` | CSI 到视觉特征的模态转换 |
+| `v1/src/models/densepose_head.py` | 279 | `DensePoseHead` | DensePose 预测头 |
+| `v1/src/models/__init__.py` | 0 | - | 空文件，无导出 |
 
-### 4.2 测试文件
+### 4.2 调用方 (上游依赖)
 
-| 文件路径 | 行数 | 覆盖内容 |
-|----------|------|----------|
-| `v1/tests/unit/test_densepose_head.py` | 367 | DensePoseHead 单元测试（21 个测试用例） |
-| `v1/tests/unit/test_modality_translation.py` | 293 | ModalityTranslationNetwork 单元测试（20 个测试用例） |
-| `v1/tests/integration/test_inference_pipeline.py` | 459 | 端到端推理 pipeline 集成测试 |
+| 文件 | 引用方式 | 使用场景 |
+|------|----------|----------|
+| `v1/src/services/pose_service.py:21-22` | `from src.models.densepose_head import DensePoseHead`<br>`from src.models.modality_translation import ModalityTranslationNetwork` | 姿态估计服务，模型初始化和推理 |
+| `v1/tests/unit/test_modality_translation.py:6` | `from src.models.modality_translation import ModalityTranslationNetwork` | 单元测试 |
+| `v1/tests/unit/test_densepose_head.py:6` | `from src.models.densepose_head import DensePoseHead, DensePoseError` | 单元测试 |
+| `v1/tests/integration/test_inference_pipeline.py:7-8` | 同上 | 集成测试 |
 
-### 4.3 调用方文件
+### 4.3 被调用方 (下游依赖)
 
-| 文件路径 | 引用行号 | 使用方式 |
-|----------|----------|----------|
-| `v1/src/services/pose_service.py` | 21-22, 112-128 | 初始化模型，执行推理 |
-| `v1/src/config/settings.py` | - | 提供 pose_model_path 等配置 |
-| `v1/src/config/domains.py` | 271-275 | 默认 DensePose 模型配置 |
+模型模块本身不直接依赖其他业务模块，但依赖以下 PyTorch 和系统库：
 
-### 4.4 关键代码片段
-
-**DensePoseHead 权重初始化** (`v1/src/models/densepose_head.py:140-149`):
 ```python
-def _initialize_weights(self):
-    for m in self.modules():
-        if isinstance(m, nn.Conv2d):
-            nn.init.kaiming_normal_(m.weight, mode='fan_out', nonlinearity='relu')
-            if m.bias is not None:
-                nn.init.constant_(m.bias, 0)
-        elif isinstance(m, nn.BatchNorm2d):
-            nn.init.constant_(m.weight, 1)
-            nn.init.constant_(m.bias, 0)
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from typing import Dict, Any, Tuple, List
 ```
 
-**ModalityTranslationNetwork 注意力机制** (`v1/src/models/modality_translation.py:217-223`):
+### 4.4 关键代码路径
+
+#### 4.4.1 模型初始化路径
+
+```
+PoseService.__init__()
+    └── PoseService.initialize()
+            └── PoseService._initialize_models()
+                    ├── DensePoseHead(config)          # v1/src/models/densepose_head.py:14
+                    │       ├── _validate_config()     # 配置验证
+                    │       ├── _build_fpn()           # 构建 FPN
+                    │       ├── _build_shared_layers() # 构建共享层
+                    │       ├── _build_segmentation_head()
+                    │       ├── _build_uv_regression_head()
+                    │       └── _initialize_weights()  # Kaiming 初始化
+                    │
+                    └── ModalityTranslationNetwork(config)  # v1/src/models/modality_translation.py:14
+                            ├── _validate_config()
+                            ├── _build_encoder()
+                            ├── _build_decoder()
+                            ├── _build_attention()     # 可选
+                            └── _initialize_weights()
+```
+
+#### 4.4.2 推理路径
+
+```
+PoseService.process_csi_data()
+    └── PoseService._estimate_poses()
+            ├── ModalityTranslationNetwork.forward()   # v1/src/models/modality_translation.py:166
+            │       ├── encode()
+            │       └── decode()
+            │
+            └── DensePoseHead.forward()                # v1/src/models/densepose_head.py:151
+                    ├── FPN 处理 (可选)
+                    ├── shared_conv()
+                    ├── segmentation_head()
+                    ├── uv_regression_head()
+                    └── Sigmoid 归一化
+```
+
+### 4.5 配置引用
+
+#### 4.5.1 模型配置 (来自 `v1/src/services/pose_service.py:121-127`)
+
 ```python
-if self.use_attention:
-    batch_size, channels, height, width = current.shape
-    # Reshape for attention: (batch, seq_len, embed_dim)
-    current_flat = current.view(batch_size, channels, -1).transpose(1, 2)
-    attended, _ = self.attention(current_flat, current_flat, current_flat)
-    current = attended.transpose(1, 2).view(batch_size, channels, height, width)
+modality_translation_config = {
+    'input_channels': 64,           # CSI 数据通道
+    'hidden_channels': [128, 256, 512],
+    'output_channels': 256,         # 视觉特征通道
+    'use_attention': True
+}
+```
+
+#### 4.5.2 应用配置 (来自 `v1/src/config/settings.py`)
+
+```python
+# 姿态估计相关配置
+pose_model_path: Optional[str] = None
+pose_confidence_threshold: float = 0.5
+pose_processing_batch_size: int = 32
+pose_max_persons: int = 10
+mock_pose_data: bool = False        # 开发模式：使用模拟数据
+```
+
+#### 4.5.3 域配置 (来自 `v1/src/config/domains.py:152-184`)
+
+```python
+class PoseModelConfig(BaseModel):
+    model_name: str
+    model_path: str
+    model_type: str = "densepose"
+    input_width: int = 256
+    input_height: int = 256
+    confidence_threshold: float = 0.5
+    nms_threshold: float = 0.4
+    max_detections: int = 10
+    keypoint_count: int = 17
+    use_gpu: bool = True
 ```
 
 ---
@@ -277,62 +425,59 @@ if self.use_attention:
 
 ### 5.1 外部依赖
 
-```python
-# PyTorch 核心
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-
-# 类型注解
-from typing import Dict, Any, Tuple, List
-```
+| 依赖类型 | 包名 | 用途 |
+|----------|------|------|
+| 深度学习框架 | `torch` | 神经网络基础 |
+| 深度学习框架 | `torch.nn` | 网络层定义 |
+| 深度学习框架 | `torch.nn.functional` | 函数式 API (F.cross_entropy, F.l1_loss 等) |
+| 数值计算 | `numpy` | CSI 数据预处理 |
+| 信号处理 | `scipy.signal` | CSI 特征提取 (在 CSIProcessor 中) |
 
 ### 5.2 内部依赖
 
 ```
 v1/src/models/
-    └─ 无内部依赖（独立模块）
+    ├── densepose_head.py
+    │       └── (无内部依赖)
+    └── modality_translation.py
+            └── (无内部依赖)
 
-v1/src/services/pose_service.py (调用方)
-    ├─ from src.models.densepose_head import DensePoseHead
-    ├─ from src.models.modality_translation import ModalityTranslationNetwork
-    └─ 依赖 src.config.settings, src.config.domains
-    └─ 依赖 src.core.csi_processor, src.core.phase_sanitizer
+调用方依赖:
+v1/src/services/pose_service.py
+    ├── src.models.densepose_head
+    ├── src.models.modality_translation
+    ├── src.core.csi_processor (CSIProcessor)
+    └── src.core.phase_sanitizer (PhaseSanitizer)
 ```
 
-### 5.3 配置依赖
-
-**Settings 相关配置** (`v1/src/config/settings.py`):
-- `pose_model_path`: 模型权重加载路径
-- `pose_confidence_threshold`: 置信度阈值 (默认 0.5)
-- `pose_processing_batch_size`: 批处理大小 (默认 32)
-- `pose_max_persons`: 最大检测人数 (默认 10)
-- `mock_pose_data`: 是否使用模拟数据 (开发模式)
-
-**DomainConfig 相关配置** (`v1/src/config/domains.py`):
-- `pose_models`: 模型配置字典，包含 `densepose_rcnn_R_50_FPN_s1x` 默认配置
-
-### 5.4 数据流交互
+### 5.3 数据流交互
 
 ```
-CSI 数据 (numpy array)
-    ↓ (由 pose_service.py 转换)
-torch.Tensor (batch_size, channels, height, width)
-    ↓
-ModalityTranslationNetwork.forward()
-    ↓
-视觉特征 torch.Tensor (batch_size, 256, H, W)
-    ↓
-DensePoseHead.forward()
-    ↓
-{
-    'segmentation': torch.Tensor (batch_size, 25, H, W),
-    'uv_coordinates': torch.Tensor (batch_size, 2, H, W)
-}
-    ↓
-pose_service.py _parse_pose_outputs()
-    ↓
-姿态检测结果 List[Dict[str, Any]]
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                              WiFi-DensePose 系统                              │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                             │
+│  ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────────────┐ │
+│  │  Hardware Layer │    │   Core Layer    │    │      Model Layer        │ │
+│  │                 │    │                 │    │                         │ │
+│  │  CSI Extractor  │───▶│  CSI Processor  │───▶│  ModalityTranslation    │ │
+│  │                 │    │                 │    │       Network           │ │
+│  │  - 射频信号采集  │    │  - 噪声过滤      │    │                         │ │
+│  │  - 原始 CSI 数据 │    │  - 特征提取      │    │  CSI → 视觉特征转换      │ │
+│  │                 │    │  - 人体检测      │    │                         │ │
+│  └─────────────────┘    └─────────────────┘    └──────────┬──────────────┘ │
+│                                                           │                 │
+│  ┌─────────────────┐    ┌─────────────────┐              │                 │
+│  │   API Layer     │    │ Service Layer   │              │                 │
+│  │                 │    │                 │              ▼                 │
+│  │  REST API       │◀───│  Pose Service   │◀────  DensePose Head          │
+│  │  WebSocket      │    │                 │       - 部位分割              │
+│  │                 │    │  - 姿态估计      │       - UV 回归               │
+│  └─────────────────┘    │  - 活动识别      │                             │
+│                         │  - 区域管理      │                             │
+│                         └─────────────────┘                             │
+│                                                                             │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -341,76 +486,118 @@ pose_service.py _parse_pose_outputs()
 
 ### 6.1 已知风险
 
-| 风险类别 | 具体风险 | 影响 | 代码位置 |
-|----------|----------|------|----------|
-| **未实现功能** | `use_deformable_conv` 配置项存在但**未实现**可变形卷积 | 配置误导，功能缺失 | `densepose_head.py:35` |
-| **FPN 简化** | FPN 仅实现单层处理 (`level_2`)，非完整 FPN | 多尺度特征融合能力受限 | `densepose_head.py:167-169` |
-| **硬编码参数** | pose_service.py 中模型配置硬编码，未从 settings 读取 | 配置不灵活 | `pose_service.py:122-127` |
-| **输入验证** | 仅验证通道数，未验证空间尺寸 | 潜在运行时错误 | `densepose_head.py:163-164` |
+#### 6.1.1 代码级风险
+
+| 风险 | 位置 | 影响 | 建议 |
+|------|------|------|------|
+| **硬编码配置** | `pose_service.py:122-127` | 模型参数无法通过配置动态调整 | 将配置提取到 `domains.py` 或配置文件 |
+| **未加载预训练权重** | `pose_service.py:111-119` | DensePoseHead 始终使用随机初始化 | 实现权重加载逻辑，或提供默认预训练模型 |
+| **FPN 简化实现** | `densepose_head.py:167-169` | 仅使用 level_2，未实现完整 FPN | 完善多尺度特征融合逻辑 |
+| **输入维度检查** | `densepose_head.py:163-164` | 仅检查通道数，未检查空间维度 | 增加对 H/W 维度的验证 |
+
+#### 6.1.2 架构级风险
+
+| 风险 | 描述 | 缓解措施 |
+|------|------|----------|
+| **模态转换精度** | CSI 到视觉的转换可能丢失关键信息 | 增加对抗训练或循环一致性约束 |
+| **实时性能** | 未进行推理优化 (ONNX/TensorRT) | 添加模型导出和加速支持 |
+| **内存占用** | 无模型量化/剪枝 | 实现 INT8 量化或通道剪枝 |
 
 ### 6.2 边界条件
 
-| 边界条件 | 行为 | 测试覆盖 |
-|----------|------|----------|
-| 输入通道不匹配 | 抛出 `DensePoseError` / `ModalityTranslationError` | ✅ 已覆盖 |
-| 空配置字段 | 抛出 `ValueError` | ✅ 已覆盖 |
-| 零/负值配置 | 抛出 `ValueError` | ✅ 已覆盖 |
-| 不同输入尺寸 | 自动适应，输出尺寸与输入成比例 | ✅ 已覆盖 |
-| batch_size=1 | 支持单样本推理 | ✅ 已覆盖 |
-| eval/training 模式 | Dropout 行为差异 | ✅ 已覆盖 |
+#### 6.2.1 输入边界
+
+```python
+# ModalityTranslationNetwork
+- input_channels: 必须 > 0
+- hidden_channels: 必须是非空列表
+- output_channels: 必须 > 0
+
+# DensePoseHead
+- input_channels: 必须 > 0
+- num_body_parts: 必须 > 0 (默认 24，DensePose 标准)
+- num_uv_coordinates: 必须 > 0 (默认 2)
+```
+
+#### 6.2.2 运行时边界
+
+| 边界 | 限制 | 来源 |
+|------|------|------|
+| Batch Size | 受 GPU 内存限制 | 未显式限制，实际由硬件决定 |
+| 输入分辨率 | 无硬性限制，但影响推理速度 | 网络设计支持任意分辨率 |
+| 时间序列长度 | 无限制 | Conv2d 处理单帧，时序需外部处理 |
+| 检测人数 | `pose_max_persons` (默认 10) | `settings.py:96` |
 
 ### 6.3 改进建议
 
-#### 6.3.1 高优先级
+#### 6.3.1 短期改进 (高优先级)
 
-1. **移除或实现 `use_deformable_conv`**
-   - 当前代码中该配置项被读取但从未使用
-   - 建议: 实现可变形卷积或移除该配置项避免误导
+1. **配置外部化**
+   ```python
+   # 建议: 在 domains.py 添加模型配置
+   class ModalityTranslationConfig(BaseModel):
+       input_channels: int = 6
+       hidden_channels: List[int] = [64, 128, 256]
+       output_channels: int = 256
+       use_attention: bool = True
+   ```
 
-2. **完善 FPN 实现**
-   - 当前仅使用单层 (`level_2`)，应实现完整的多尺度融合
-   - 建议: 参考 Detectron2 FPN 实现，添加自顶向下和横向连接
+2. **模型权重管理**
+   ```python
+   # 建议: 实现权重加载
+   def load_pretrained(self, path: str):
+       state_dict = torch.load(path, map_location='cpu')
+       self.load_state_dict(state_dict)
+   ```
 
-3. **配置外部化**
-   - `pose_service.py` 中硬编码的模型配置应移至 `settings.py` 或配置文件
-   - 建议: 添加 `model_config` 配置项，支持从 YAML/JSON 加载
+3. **输入验证增强**
+   ```python
+   # 建议: 增加更多维度检查
+   if x.dim() != 4:
+       raise DensePoseError(f"Expected 4D input, got {x.dim()}D")
+   ```
 
-#### 6.3.2 中优先级
+#### 6.3.2 中期改进 (中优先级)
 
-4. **添加模型权重加载/保存**
-   - 当前 `pose_service.py` 中模型权重加载被注释掉
-   - 建议: 实现完整的模型加载逻辑，支持断点续训
+1. **推理优化**
+   - 支持 ONNX 导出
+   - TensorRT 加速支持
+   - 动态 batch 处理
 
-5. **优化注意力机制位置**
-   - 当前注意力在解码器开始处，可考虑在编码器末端添加
-   - 建议: 实验不同注意力位置对性能的影响
+2. **模型压缩**
+   - 通道剪枝 (Channel Pruning)
+   - INT8 量化
+   - 知识蒸馏
 
-6. **添加模型量化支持**
-   - 为边缘部署添加 INT8 量化支持
-   - 建议: 使用 PyTorch 量化 API 添加 `quantize()` 方法
+3. **多尺度改进**
+   - 完善 FPN 实现
+   - 添加特征金字塔融合
+   - 支持多分辨率输入
 
-#### 6.3.3 低优先级
+#### 6.3.3 长期改进 (低优先级)
 
-7. **添加 ONNX 导出支持**
-   - 便于部署到不同推理框架
-   - 建议: 添加 `export_onnx()` 方法
+1. **架构升级**
+   - 迁移到 Transformer-based 架构 (如 DETR)
+   - 引入时序建模 (LSTM/GRU 或 Transformer)
+   - 多模态融合 (结合视觉传感器)
 
-8. **支持动态输入尺寸**
-   - 当前架构支持但需显式验证
-   - 建议: 添加 `supports_dynamic_input` 属性
+2. **训练增强**
+   - 对抗训练提升模态转换质量
+   - 自监督预训练
+   - 域适应 (Domain Adaptation)
 
 ### 6.4 测试覆盖分析
 
-| 测试文件 | 测试数 | 覆盖率评估 |
-|----------|--------|------------|
-| `test_densepose_head.py` | 21 | 高：初始化、前向、损失、置信度、后处理、训练/评估模式、梯度、保存/加载 |
-| `test_modality_translation.py` | 20 | 高：初始化、前向、编解码、注意力、损失、统计、特征可视化 |
-| `test_inference_pipeline.py` | 10+ | 高：端到端 pipeline、性能基准、边缘 case、内存效率 |
+| 测试文件 | 测试用例数 | 覆盖范围 |
+|----------|-----------|----------|
+| `test_modality_translation.py` | 16 | 初始化、前向传播、损失计算、梯度流、状态保存/加载 |
+| `test_densepose_head.py` | 18 | 架构验证、输出形状、损失函数、FPN、置信度、后处理 |
+| `test_inference_pipeline.py` | 12 | 端到端流程、性能基准、边界情况、内存效率 |
 
-**测试缺口**:
-- 缺乏多 GPU 训练测试
-- 缺乏混合精度训练测试
-- 缺乏长时间运行稳定性测试
+**测试覆盖率**: 单元测试覆盖主要功能路径，但缺少：
+- 大规模数据压力测试
+- 长时间运行稳定性测试
+- 多 GPU 分布式训练测试
 
 ---
 
@@ -418,16 +605,19 @@ pose_service.py _parse_pose_outputs()
 
 ### 7.1 术语表
 
-| 术语 | 说明 |
+| 术语 | 解释 |
 |------|------|
-| CSI | Channel State Information，信道状态信息，WiFi 物理层测量数据 |
+| CSI | Channel State Information，信道状态信息，WiFi 物理层数据 |
 | DensePose | Facebook Research 提出的密集人体姿态估计方法 |
-| UV 坐标 | 人体表面参数化坐标，将 3D 人体表面映射到 2D 平面 |
-| FPN | Feature Pyramid Network，特征金字塔网络，用于多尺度特征融合 |
-| 模态转换 | 将一种数据表示（如 CSI）转换为另一种（如视觉特征） |
+| UV 坐标 | 人体表面的二维参数化坐标 (U, V) |
+| FPN | Feature Pyramid Network，特征金字塔网络 |
+| Modality Translation | 跨模态转换，此处指 CSI 到视觉特征的映射 |
 
-### 7.2 参考文档
+### 7.2 参考链接
 
 - DensePose 论文: https://arxiv.org/abs/1802.00434
-- PyTorch nn.Module 文档: https://pytorch.org/docs/stable/nn.html
-- 项目配置: `v1/src/config/settings.py`, `v1/src/config/domains.py`
+- PyTorch 文档: https://pytorch.org/docs/stable/
+
+---
+
+*文档结束*
