@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:50:42 +0800
+Generated at: 2026-04-05 05:50:47 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -279,7 +279,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/security-scanner.sh
 - [x] [FILE] .claude/helpers/session.js
 - [x] [FILE] .claude/helpers/setup-mcp.sh
-- [ ] [FILE] .claude/helpers/standard-checkpoint-hooks.sh
+- [x] [FILE] .claude/helpers/standard-checkpoint-hooks.sh
 - [ ] [FILE] .claude/helpers/statusline-hook.sh
 - [x] [FILE] .claude/helpers/statusline.cjs
 - [x] [FILE] .claude/helpers/statusline.js
@@ -289,7 +289,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/sync-v3-metrics.sh
 - [x] [FILE] .claude/helpers/update-v3-progress.sh
 - [x] [FILE] .claude/helpers/v3-quick-status.sh
-- [ ] [FILE] .claude/helpers/v3.sh
+- [x] [FILE] .claude/helpers/v3.sh
 - [ ] [FILE] .claude/helpers/validate-v3-config.sh
 - [x] [FILE] .claude/helpers/worker-manager.sh
 - [x] [FILE] .claude/settings.json
@@ -300,7 +300,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .github/workflows/cd.yml
 - [x] [FILE] .github/workflows/ci.yml
 - [x] [FILE] .github/workflows/desktop-release.yml
-- [ ] [FILE] .github/workflows/firmware-ci.yml
+- [x] [FILE] .github/workflows/firmware-ci.yml
 - [ ] [FILE] .github/workflows/firmware-qemu.yml
 - [ ] [FILE] .github/workflows/security-scan.yml
 - [ ] [FILE] .github/workflows/update-submodules.yml
