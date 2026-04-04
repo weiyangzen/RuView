@@ -3,114 +3,135 @@
 ## 1. 场景与职责
 
 ### 1.1 功能定位
-`stream_sender.h` 是 ESP32 CSI 节点固件中 UDP 流发送器的公共接口头文件。它定义了发送器模块的 API 契约，为其他模块提供统一的数据发送能力。
+`stream_sender.h` 是 ESP32 CSI 节点 UDP 流发送模块的公共接口头文件，定义了数据流发送器的生命周期管理 API。作为 ADR-018 实现的一部分，它提供了从 CSI 节点到聚合器的单向数据传输接口。
 
 ### 1.2 设计原则
-- **最小接口**: 仅暴露 4 个核心函数
+- **极简接口**: 仅暴露 4 个函数，隐藏内部实现细节
 - **双模式初始化**: 支持编译时配置和运行时配置
-- **资源安全**: 明确的初始化和反初始化配对
+- **错误透明**: 通过返回值传递错误状态，不隐藏失败
+
+### 1.3 在系统中的位置
+```
+应用层 (main.c, edge_processing.c, wasm_runtime.c)
+            ↓
+    stream_sender.h (本模块接口)
+            ↓
+    stream_sender.c (实现)
+            ↓
+    lwIP UDP Socket API
+```
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 API 概览
-| 函数 | 用途 | 返回值 |
-|------|------|--------|
-| `stream_sender_init()` | 使用编译时配置初始化 | 0 成功, -1 失败 |
-| `stream_sender_init_with(ip, port)` | 使用运行时配置初始化 | 0 成功, -1 失败 |
-| `stream_sender_send(data, len)` | 发送数据包 | 字节数或 -1 |
-| `stream_sender_deinit()` | 关闭并释放资源 | void |
+### 2.1 接口函数概览
 
-### 2.2 初始化模式对比
+| 函数 | 用途 | 典型调用场景 |
+|------|------|-------------|
+| `stream_sender_init()` | 使用 Kconfig 默认配置初始化 | 固件启动时 |
+| `stream_sender_init_with()` | 使用运行时指定 IP/端口初始化 | 从 NVS 加载配置后 |
+| `stream_sender_send()` | 发送数据包 | 每帧 CSI 数据、Vitals 更新 |
+| `stream_sender_deinit()` | 关闭发送器 | 固件更新前、错误恢复 |
 
+### 2.2 设计决策说明
+
+**为什么需要两个初始化函数？**
 ```c
-// 模式 1: 编译时配置 (Kconfig)
-// 适用于固定部署场景
-stream_sender_init();
-// 使用 CONFIG_CSI_TARGET_IP 和 CONFIG_CSI_TARGET_PORT
+// 方案1: 编译时配置（生产环境默认值）
+stream_sender_init();  // 使用 CONFIG_CSI_TARGET_IP/PORT
 
-// 模式 2: 运行时配置 (NVS)
-// 适用于动态配置场景
-stream_sender_init_with(g_nvs_config.target_ip, g_nvs_config.target_port);
+// 方案2: 运行时配置（设备个性化）
+stream_sender_init_with(nvs_config.target_ip, nvs_config.target_port);
 ```
+
+这种设计允许：
+1. 快速原型开发（仅修改 Kconfig）
+2. 生产部署（通过 NVS 配置每个设备）
+3. 动态重配置（未来扩展）
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 接口设计
-```c
-#ifndef STREAM_SENDER_H
-#define STREAM_SENDER_H
+### 3.1 接口定义
 
+```c
 #include <stdint.h>
 #include <stddef.h>
 
-// 初始化函数
+// 基础生命周期
 int stream_sender_init(void);
 int stream_sender_init_with(const char *ip, uint16_t port);
-
-// 发送函数
-int stream_sender_send(const uint8_t *data, size_t len);
-
-// 清理函数
 void stream_sender_deinit(void);
 
-#endif
+// 数据发送
+int stream_sender_send(const uint8_t *data, size_t len);
 ```
 
-### 3.2 参数规范
+### 3.2 返回值规范
 
-#### `stream_sender_init_with`
-| 参数 | 类型 | 约束 | 说明 |
-|------|------|------|------|
-| `ip` | `const char*` | 有效 IPv4 字符串 | 如 "192.168.1.20" |
-| `port` | `uint16_t` | 1-65535 | 目标 UDP 端口 |
+| 函数 | 成功返回值 | 失败返回值 | 错误类型 |
+|------|-----------|-----------|---------|
+| `stream_sender_init` | 0 | -1 | socket 创建失败、IP 格式无效 |
+| `stream_sender_init_with` | 0 | -1 | 同上 |
+| `stream_sender_send` | 发送字节数 | -1 | socket 无效、ENOMEM、网络错误 |
+| `stream_sender_deinit` | void | - | - |
 
-#### `stream_sender_send`
-| 参数 | 类型 | 约束 | 说明 |
-|------|------|------|------|
-| `data` | `const uint8_t*` | 非 NULL | 待发送数据缓冲区 |
-| `len` | `size_t` | > 0 | 数据长度（字节） |
+### 3.3 参数约束
 
-**返回值语义**:
-- `> 0`: 成功发送的字节数
-- `-1`: 发送失败（socket 无效、ENOMEM 等）
+**`stream_sender_init_with`**:
+- `ip`: 有效的 IPv4 地址字符串（如 "192.168.1.100"）
+- `port`: 1-65535，建议使用 1024 以上（避免特权端口）
+
+**`stream_sender_send`**:
+- `data`: 非空指针，指向要发送的数据
+- `len`: 数据长度，建议不超过 MTU (1500 字节) 减去 UDP/IP 头 (28 字节)
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 包含关系
+### 4.1 头文件包含关系
+
 ```
 stream_sender.h
-├── <stdint.h>     // 标准整数类型
-├── <stddef.h>     // size_t 定义
-└── [被以下文件包含]
-    ├── stream_sender.c      // 实现文件
-    ├── main.c               // 主程序初始化
-    ├── edge_processing.c    // Edge DSP 发送数据
-    └── wasm_runtime.c       // WASM 运行时发送事件
+    ↑
+    ├── stream_sender.c (实现文件)
+    │
+    ├── main.c:22 (应用层)
+    │   #include "stream_sender.h"
+    │
+    ├── edge_processing.c:27 (DSP 层)
+    │   #include "stream_sender.h"
+    │
+    └── wasm_runtime.c:22 (WASM 运行时)
+        #include "stream_sender.h"
 ```
 
-### 4.2 调用链
+### 4.2 使用场景详解
+
+#### 场景1: 固件启动初始化 (main.c)
+```c
+// main.c:149-157
+#ifndef CONFIG_CSI_MOCK_SKIP_WIFI_CONNECT
+    if (stream_sender_init_with(g_nvs_config.target_ip, g_nvs_config.target_port) != 0) {
+        ESP_LOGE(TAG, "Failed to initialize UDP sender");
+        return;
+    }
+#endif
 ```
-main.c
-├── stream_sender_init_with()  [初始化]
-│   └── stream_sender.c:sender_init_internal()
-│
-edge_processing.c
-├── stream_sender_send()       [发送生命体征]
-│   └── stream_sender.c:stream_sender_send()
-│
-wasm_runtime.c
-├── stream_sender_send()       [发送 WASM 事件]
-│   └── stream_sender.c:stream_sender_send()
-│
-[shutdown]
-└── stream_sender_deinit()
-    └── stream_sender.c:stream_sender_deinit()
+
+#### 场景2: Vitals 包发送 (edge_processing.c)
+```c
+// edge_processing.c:636
+stream_sender_send((const uint8_t *)&pkt, sizeof(pkt));
+```
+
+#### 场景3: WASM 事件输出 (wasm_runtime.c)
+```c
+// wasm_runtime.c:394
+stream_sender_send((const uint8_t *)&pkt, pkt_size);
 ```
 
 ---
@@ -118,13 +139,30 @@ wasm_runtime.c
 ## 5. 依赖与外部交互
 
 ### 5.1 标准库依赖
-| 头文件 | 用途 |
-|--------|------|
-| `<stdint.h>` | `uint8_t`, `uint16_t` 等固定宽度整数 |
-| `<stddef.h>` | `size_t` 类型定义 |
 
-### 5.2 无 ESP-IDF 依赖
-该头文件保持平台无关性，不直接依赖 ESP-IDF 类型。实现文件通过内部转换处理 `esp_err_t` 到 `int` 的映射。
+```c
+#include <stdint.h>   // uint8_t, uint16_t, size_t
+#include <stddef.h>   // size_t 的备选定义
+```
+
+### 5.2 无 ESP-IDF 直接依赖
+
+本头文件设计为 **纯标准 C 接口**，不直接依赖 ESP-IDF 类型：
+- 使用 `uint16_t` 而非 `esp_err_t`
+- 使用标准 `size_t` 而非 ESP-IDF 特定类型
+
+这种设计的好处：
+1. 可移植性（理论上可用于其他平台）
+2. 单元测试友好（无需模拟 ESP-IDF）
+3. 接口稳定性（不随 ESP-IDF 版本变化）
+
+### 5.3 实现层的依赖
+
+实现文件 `stream_sender.c` 依赖：
+- ESP-IDF 日志系统 (`esp_log.h`)
+- ESP-IDF 定时器 (`esp_timer.h`)
+- lwIP 网络栈 (`lwip/sockets.h`, `lwip/netdb.h`)
+- Kconfig 配置 (`sdkconfig.h`)
 
 ---
 
@@ -132,75 +170,89 @@ wasm_runtime.c
 
 ### 6.1 接口设计风险
 
-#### 风险 1: 缺乏发送确认机制
-- **问题**: UDP 无连接特性，无法确认数据到达
-- **影响**: 调用者无法区分"发送成功"和"实际到达"
-- **建议**: 文档中明确说明 UDP 的不可靠性
-
-#### 风险 2: 线程安全性未声明
-- **问题**: 头文件未说明是否线程安全
-- **影响**: 多线程调用可能导致竞态条件
-- **建议**: 添加文档注释说明线程安全性
+| 风险 | 描述 | 缓解措施 |
+|------|------|---------|
+| 无类型安全 | 使用原始 `uint8_t*` 和 `size_t`，无数据格式检查 | 调用者负责数据格式正确性 |
+| 阻塞语义不明确 | 接口未说明是否阻塞 | 文档说明为非阻塞调用 |
+| 无超时参数 | 无法设置发送超时 | 当前设计依赖 lwIP 默认行为 |
 
 ### 6.2 边界条件
 
-| 场景 | 当前行为 | 建议 |
-|------|---------|------|
-| 未初始化调用 send | 返回 -1 | 添加断言或更明确的错误码 |
-| 重复初始化 | 创建新 socket，旧 socket 泄漏 | 添加状态检查 |
-| 发送 0 字节 | 未定义行为 | 明确处理或拒绝 |
-| NULL 数据指针 | 未定义行为 | 添加参数检查 |
+1. **空指针处理**: 实现层检查 `s_sock < 0`，但调用者应确保 `data` 非空
+2. **零长度发送**: 未明确定义行为，应避免
+3. **重复初始化**: 未定义行为，调用者应确保先 `deinit` 再重新 `init`
 
 ### 6.3 改进建议
 
-#### 建议 1: 添加错误码枚举
-```c
-typedef enum {
-    STREAM_OK = 0,
-    STREAM_ERR_NOT_INIT = -1,
-    STREAM_ERR_INVALID_ARG = -2,
-    STREAM_ERR_NO_MEM = -3,
-    STREAM_ERR_NETWORK = -4,
-    STREAM_ERR_BACKOFF = -5,  // 当前处于背压期
-} stream_err_t;
-```
+#### 接口增强
 
-#### 建议 2: 添加状态查询接口
-```c
-typedef struct {
-    bool initialized;
-    char target_ip[16];
-    uint16_t target_port;
-    uint32_t bytes_sent;
-    uint32_t packets_sent;
-    uint32_t packets_dropped;
-} stream_sender_status_t;
+1. **添加发送标志参数**
+   ```c
+   typedef enum {
+       STREAM_SEND_NONBLOCK = 0,    // 非阻塞（默认）
+       STREAM_SEND_BLOCKING = 1,    // 阻塞直到发送或出错
+   } stream_send_flags_t;
+   
+   int stream_sender_send_ex(const uint8_t *data, size_t len, 
+                              stream_send_flags_t flags);
+   ```
 
-int stream_sender_get_status(stream_sender_status_t *status);
-```
+2. **添加状态查询接口**
+   ```c
+   typedef struct {
+       bool initialized;      // 是否已初始化
+       uint32_t packets_sent; // 已发送包数
+       uint32_t packets_dropped; // 丢弃包数
+       uint32_t last_error;   // 最后错误码
+   } stream_sender_status_t;
+   
+   int stream_sender_get_status(stream_sender_status_t *status);
+   ```
 
-#### 建议 3: 添加配置查询宏
+3. **使用 ESP-IDF 错误码**
+   ```c
+   #include "esp_err.h"
+   esp_err_t stream_sender_init(void);  // 替代 int 返回值
+   ```
+
+#### 文档改进
+
+1. **添加使用示例到头文件**
+   ```c
+   /**
+    * @example
+    *   // 初始化
+    *   if (stream_sender_init_with("192.168.1.100", 5005) != 0) {
+    *       // 处理错误
+    *   }
+    *   
+    *   // 发送数据
+    *   uint8_t data[100] = {...};
+    *   int sent = stream_sender_send(data, sizeof(data));
+    *   if (sent < 0) {
+    *       // 处理发送失败
+    *   }
+    */
+   ```
+
+2. **明确线程安全声明**
+   ```c
+   /**
+    * @note 本接口非线程安全。调用者需确保不会在多线程中并发调用。
+    */
+   ```
+
+### 6.4 版本兼容性考虑
+
+当前接口设计简洁，但未来扩展时可能需要：
+- 保持现有函数签名不变（向后兼容）
+- 新增 `_ex` 后缀的扩展版本
+- 使用版本宏控制新功能可用性
+
 ```c
-// 默认配置（从 Kconfig）
-#ifndef CONFIG_CSI_TARGET_IP
-#define CONFIG_CSI_TARGET_IP "192.168.1.20"
+#define STREAM_SENDER_API_VERSION 1
+
+#if STREAM_SENDER_API_VERSION >= 2
+esp_err_t stream_sender_init_v2(const stream_sender_config_t *config);
 #endif
-#ifndef CONFIG_CSI_TARGET_PORT
-#define CONFIG_CSI_TARGET_PORT 12345
-#endif
 ```
-
-#### 建议 4: 异步发送支持
-```c
-// 非阻塞发送，通过回调通知结果
-typedef void (*stream_send_cb_t)(int result, void *user_data);
-int stream_sender_send_async(const uint8_t *data, size_t len, 
-                              stream_send_cb_t cb, void *user_data);
-```
-
-### 6.4 文档改进
-当前文档注释已较为完善，建议补充：
-1. 线程安全性说明
-2. 最大数据包大小限制
-3. 重入性保证
-4. 与 lwIP 配置的依赖关系
