@@ -1,475 +1,766 @@
 # install.sh 深度研究文档
 
-## 文件信息
-- **路径**: `/home/sansha/Github/RuView/install.sh`
-- **大小**: 37,056 bytes
-- **类型**: Bash 安装脚本
-- **用途**: WiFi-DensePose 多平台、多配置文件安装器
+## 1. 场景与职责
+
+### 1.1 定位与目标
+`install.sh` 是 WiFi-DensePose 项目的 **交互式安装编排脚本**，负责检测系统硬件环境、自动推荐安装配置、安装依赖并构建项目。它是用户首次接触项目的核心入口，提供了从"零"到"可用"的完整引导流程。
+
+### 1.2 使用场景
+- **首次安装**: 新用户下载项目后的初始化安装
+- **环境检查**: 仅检查硬件和软件环境 (`--check-only`)
+- **CI/CD 集成**: 非交互式自动化安装 (`--profile <name> --yes`)
+- **多平台开发**: 支持 Linux/macOS 的跨平台安装
+- **特定场景部署**: 支持多种预定义安装配置 (profile)
+
+### 1.3 核心职责
+1. **硬件检测**: 自动检测 GPU、WiFi 网卡、USB 设备等硬件
+2. **工具链检测**: 检测 Python、Rust、Docker、Node.js 等开发工具
+3. **智能推荐**: 基于检测结果推荐最适合的安装配置
+4. **依赖安装**: 自动安装系统依赖和项目依赖
+5. **项目构建**: 执行构建流程生成可运行产物
+6. **安装报告**: 生成详细的安装后指引
 
 ---
 
-## 一、场景与职责
+## 2. 功能点目的
 
-### 1.1 核心定位
-`install.sh` 是 WiFi-DensePose 项目的**智能安装编排脚本**，具备硬件检测、环境诊断、依赖安装和构建编排的全流程能力。它实现了从裸机到可运行系统的自动化转换，支持 8 种不同的安装配置（profile）。
+### 2.1 安装配置 (Profile) 体系
 
-### 1.2 目标用户场景
-| 用户类型 | 使用场景 | 推荐 Profile |
-|---------|---------|-------------|
-| **验证者** | 快速验证信号处理流水线 | `verify` |
-| **Python 开发者** | 开发 API 和分析功能 | `python` |
-| **Rust 开发者** | 高性能信号处理开发 | `rust` |
-| **前端开发者** | 浏览器/WASM 部署 | `browser` |
-| **IoT 开发者** | ESP32 固件开发 | `iot` |
-| **DevOps** | Docker 容器化部署 | `docker` |
-| **救援人员** | 灾难响应现场部署 | `field` |
-| **全栈开发者** | 完整功能开发 | `full` |
+| Profile | 用途 | 大小 | 依赖要求 |
+|---------|------|------|---------|
+| `verify` | 仅验证 (numpy + scipy) | ~5 MB | Python 3 |
+| `python` | 完整 Python 流水线 | ~500 MB | Python 3 + 全量依赖 |
+| `rust` | Rust 高性能流水线 | ~200 MB | Rust 工具链 |
+| `browser` | WASM 浏览器部署 | ~10 MB | Rust + wasm-pack |
+| `iot` | ESP32 传感器网络 | ~0.7 MB | ESP-IDF |
+| `docker` | Docker 容器部署 | ~1 GB | Docker |
+| `field` | WiFi-Mat 灾害响应套件 | ~62 MB | Rust + WASM |
+| `full` | 全部安装 | 可变 | 所有依赖 |
 
-### 1.3 执行模式
-```bash
-# 交互式（默认）
-./install.sh
+### 2.2 七步安装流程
 
-# 非交互式指定配置
-./install.sh --profile rust --yes
-
-# 仅检测硬件环境
-./install.sh --check-only
-
-# 详细输出
-./install.sh --verbose
 ```
+┌─────────────────────────────────────────────────────────────────┐
+│  Step 1: System Detection      - 操作系统、架构、RAM、磁盘检测   │
+│  Step 2: Toolchain Detection   - 开发工具链检测                 │
+│  Step 3: WiFi Hardware Detection - WiFi 硬件和 CSI 能力检测      │
+│  Step 4: Profile Selection     - 智能推荐和用户选择             │
+│  Step 5: Installing Dependencies - 依赖安装                     │
+│  Step 6: Building              - 项目构建                       │
+│  Step 7: Post-Install Summary  - 安装总结和下一步指引           │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### 2.3 命令行选项
+
+| 选项 | 说明 |
+|------|------|
+| `--profile <name>` | 指定安装配置，跳过交互式选择 |
+| `--check-only` | 仅运行硬件/环境检查，不安装 |
+| `--verbose` | 显示详细输出 |
+| `--yes` | 跳过确认提示，用于自动化 |
+| `--help` | 显示帮助信息 |
 
 ---
 
-## 二、功能点目的
+## 3. 具体技术实现
 
-### 2.1 七步安装流程
+### 3.1 系统检测 (`detect_system`)
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│  Step 1: System Detection      - 系统检测                    │
-│  Step 2: Toolchain Detection   - 工具链检测                  │
-│  Step 3: WiFi Hardware Detection - WiFi 硬件检测             │
-│  Step 4: Profile Selection     - 配置选择/推荐               │
-│  Step 5: Install Dependencies  - 安装依赖                    │
-│  Step 6: Build                 - 构建                        │
-│  Step 7: Post-Install Summary  - 安装后总结                  │
-└─────────────────────────────────────────────────────────────┘
-```
+**检测项实现**:
 
-### 2.2 功能模块详解
-
-#### 2.2.1 系统检测 (`detect_system`)
-**目的**: 全面诊断目标系统的硬件和软件环境
-
-**检测维度**:
-| 维度 | 检测方法 | 输出示例 |
-|------|---------|---------|
-| 操作系统 | `uname`, `/etc/os-release` | "Linux: Ubuntu 22.04 LTS" |
-| 架构 | `uname -m` | x86_64, arm64 |
-| 内存 | `/proc/meminfo`, `sysctl hw.memsize` | "RAM: 16384 MB (recommended: 8192+)" |
-| 磁盘 | `df -m` | "Disk: 50000 MB free" |
-| GPU | `nvidia-smi`, Metal 检测 | "GPU: NVIDIA RTX 4090 (CUDA)" |
-
-**阈值判断**:
-- RAM ≥ 8192 MB: OK（推荐）
-- RAM ≥ 4096 MB: WARN（最低要求）
-- RAM < 4096 MB: WARN（低于最低要求）
-- Disk ≥ 5000 MB: OK
-- Disk ≥ 2000 MB: WARN
-
-#### 2.2.2 工具链检测 (`detect_toolchains`)
-**目的**: 检测开发工具链的可用性和版本
-
-**检测工具链**:
-| 工具链 | 检测命令 | 关键包检查 |
-|--------|---------|-----------|
-| Python | `python3 --version` | numpy, scipy, torch, fastapi |
-| Rust | `rustc --version` | - |
-| Cargo | `cargo --version` | - |
-| WASM | `rustup target list --installed` | wasm32-unknown-unknown |
-| wasm-pack | `wasm-pack --version` | - |
-| Docker | `docker --version` | - |
-| Node.js | `node --version` | - |
-| ESP-IDF | `idf.py` 或 `~/esp/esp-idf` | - |
-| 系统库 | `pkg-config`, `gcc` | OpenBLAS |
-
-#### 2.2.3 WiFi 硬件检测 (`detect_wifi_hardware`)
-**目的**: 检测 CSI（Channel State Information）采集能力
-
-**Linux 检测方法**:
 ```bash
-# 方法1: /proc/net/wireless
-awk 'NR>2 {print $1}' /proc/net/wireless
+# OS 检测
+if [[ "$(uname)" == "Darwin" ]]; then
+    OS_TYPE="macos"
+    OS_RELEASE="$(sw_vers -productVersion 2>/dev/null || echo 'unknown')"
+elif [[ "$(uname)" == "Linux" ]]; then
+    OS_TYPE="linux"
+    OS_RELEASE="$(. /etc/os-release && echo "${PRETTY_NAME}")"
+fi
 
-# 方法2: iwconfig
-iwconfig | grep -o '^\S*'
+# 架构检测
+ARCH="$(uname -m)"
 
-# 方法3: ip link
-ip link show | grep -oP '^\d+: \K(wl\S+)'
+# RAM 检测 (Linux)
+TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
 
-# 方法4: USB 串口（ESP32）
-ls /dev/ttyUSB* /dev/ttyACM*
+# RAM 检测 (macOS)
+TOTAL_RAM_MB=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1024 / 1024 ))
 
-# 方法5: Intel 5300 CSI 工具
-ls /sys/kernel/debug/ieee80211/*/iwlwifi
-```
+# 磁盘空间检测
+DISK_FREE_MB=$(df -m "${SCRIPT_DIR}" 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)
 
-**macOS 检测方法**:
-```bash
-# Airport 工具
-/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport -I
+# GPU 检测 (NVIDIA)
+if command -v nvidia-smi &>/dev/null; then
+    GPU_INFO="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 || echo '')"
+    HAS_GPU=true
+fi
 
-# Networksetup
-networksetup -listallhardwareports | awk '/Wi-Fi/{getline; print $2}'
-```
-
-**CSI 能力评估输出**:
-```
-CSI Capability Assessment:
-  * RSSI-based presence detection: available (commodity WiFi)
-  * Full CSI extraction: requires ESP32-S3 mesh or Intel 5300/Atheros NIC
-  * DensePose estimation: requires 3+ ESP32 nodes or research-grade NIC
-```
-
-#### 2.2.4 配置推荐 (`recommend_profile`)
-**目的**: 基于检测结果智能推荐安装配置
-
-**推荐逻辑**:
-```bash
-if $HAS_RUST && $HAS_CARGO; then
-    recommended="rust"      # Rust 是主要运行时
-elif $HAS_PYTHON; then
-    recommended="python"
-else
-    recommended="verify"
+# GPU 检测 (Apple Metal)
+if command -v metal &>/dev/null || [ -d "/System/Library/Frameworks/Metal.framework" ]; then
+    HAS_GPU=true
+    GPU_INFO="Apple Metal"
 fi
 ```
 
-**可用配置列表**:
-| Profile | 大小 | 依赖要求 | 功能 |
-|---------|------|---------|------|
-| verify | ~5 MB | Python + numpy/scipy | 流水线验证 |
-| python | ~500 MB | Python + 全量依赖 | API 服务器、感知、分析 |
-| rust | ~200 MB | Rust 工具链 | 信号处理、API、CLI |
-| browser | ~10 MB | Rust + wasm-pack | WASM 浏览器部署 |
-| iot | ~0.7 MB | ESP-IDF | ESP32 传感器网络 |
-| docker | ~1 GB | Docker | 容器化部署 |
-| field | ~62 MB | Rust + WASM | WiFi-Mat 灾难响应 |
-| full | - | 全部 | 完整功能 |
+**资源阈值**:
+- RAM: 推荐 8192+ MB，最低 4096 MB
+- 磁盘: 推荐 5000+ MB，最低 2000 MB
 
-#### 2.2.5 依赖安装 (`install_deps`)
-**目的**: 根据选定配置安装系统依赖
+### 3.2 工具链检测 (`detect_toolchains`)
 
-**安装函数映射**:
+**Python 检测**:
+```bash
+if command -v python3 &>/dev/null; then
+    PYTHON_CMD=python3
+    HAS_PYTHON=true
+elif command -v python &>/dev/null; then
+    # 验证是 Python 3
+    PY_VER="$(python --version 2>&1)"
+    if [[ "$PY_VER" == *"3."* ]]; then
+        PYTHON_CMD=python
+        HAS_PYTHON=true
+    fi
+fi
+
+# Python 包检测
+$PYTHON_CMD -c "import numpy" 2>/dev/null && NUMPY_OK=true
+$PYTHON_CMD -c "import scipy" 2>/dev/null && SCIPY_OK=true
+$PYTHON_CMD -c "import torch" 2>/dev/null && TORCH_OK=true
+$PYTHON_CMD -c "import fastapi" 2>/dev/null && FASTAPI_OK=true
+```
+
+**Rust 检测**:
+```bash
+if command -v rustc &>/dev/null; then
+    HAS_RUST=true
+    RUST_VERSION="$(rustc --version 2>&1)"
+fi
+
+if command -v cargo &>/dev/null; then
+    HAS_CARGO=true
+fi
+
+# WASM 目标检测
+if $HAS_RUST && rustup target list --installed 2>/dev/null | grep -q "wasm32-unknown-unknown"; then
+    HAS_WASM_TARGET=true
+fi
+
+# wasm-pack 检测
+if command -v wasm-pack &>/dev/null; then
+    HAS_WASM_PACK=true
+fi
+```
+
+**系统库检测**:
+```bash
+# pkg-config
+if command -v pkg-config &>/dev/null; then
+    HAS_PKGCONFIG=true
+fi
+
+# GCC
+if command -v gcc &>/dev/null || command -v cc &>/dev/null; then
+    HAS_GCC=true
+fi
+
+# OpenBLAS (多平台检测)
+if pkg-config --exists openblas 2>/dev/null || \
+   [ -f /usr/lib/libopenblas.so ] || \
+   [ -f /usr/lib/x86_64-linux-gnu/libopenblas.so ] || \
+   brew list openblas &>/dev/null 2>&1; then
+    HAS_OPENBLAS=true
+fi
+```
+
+### 3.3 WiFi 硬件检测 (`detect_wifi_hardware`)
+
+**Linux WiFi 检测** (多方法降级):
+
+```bash
+# 方法 1: /proc/net/wireless
+if [ -f /proc/net/wireless ]; then
+    ifaces="$(awk 'NR>2 {print $1}' /proc/net/wireless 2>/dev/null | tr -d ':' || true)"
+    if [ -n "$ifaces" ]; then
+        HAS_WIFI=true
+        WIFI_IFACE="$iface"
+    fi
+fi
+
+# 方法 2: iwconfig
+if ! $hw_found && command -v iwconfig &>/dev/null; then
+    iface="$(iwconfig 2>/dev/null | grep -o '^\S*' | head -1 || true)"
+    if [ -n "$iface" ] && [ "$iface" != "lo" ]; then
+        HAS_WIFI=true
+        WIFI_IFACE="$iface"
+    fi
+fi
+
+# 方法 3: ip link
+if ! $hw_found && command -v ip &>/dev/null; then
+    wireless_ifaces="$(ip link show 2>/dev/null | grep -oP '^\d+: \K(wl\S+)' || true)"
+    if [ -n "$wireless_ifaces" ]; then
+        HAS_WIFI=true
+        WIFI_IFACE="$iface"
+    fi
+fi
+
+# USB 串口设备检测 (ESP32)
+usb_devs="$(ls /dev/ttyUSB* /dev/ttyACM* 2>/dev/null || true)"
+if [ -n "$usb_devs" ]; then
+    ok "USB serial devices detected (possible ESP32)"
+fi
+
+# Intel 5300 CSI 工具检测
+if [ -d /sys/kernel/debug/ieee80211 ]; then
+    for phy in /sys/kernel/debug/ieee80211/*/; do
+        if [ -d "${phy}iwlwifi" ]; then
+            ok "Intel WiFi debug interface: $(basename "$phy")"
+        fi
+    done
+fi
+```
+
+**macOS WiFi 检测**:
+```bash
+airport="/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport"
+if [ -x "$airport" ]; then
+    ssid="$($airport -I 2>/dev/null | awk '/ SSID/ {print $2}' || true)"
+    if [ -n "$ssid" ]; then
+        HAS_WIFI=true
+        WIFI_IFACE="en0"
+    fi
+fi
+```
+
+**CSI 能力评估报告**:
+```bash
+echo -e "  ${BOLD}CSI Capability Assessment:${RESET}"
+if $HAS_WIFI; then
+    echo -e "  ${GREEN}*${RESET} RSSI-based presence detection: ${GREEN}available${RESET} (commodity WiFi)"
+    echo -e "  ${DIM}*${RESET} Full CSI extraction: requires ESP32-S3 mesh or Intel 5300/Atheros NIC"
+    echo -e "  ${DIM}*${RESET} DensePose estimation: requires 3+ ESP32 nodes or research-grade NIC"
+else
+    echo -e "  ${DIM}*${RESET} No WiFi = build/verify only (no live sensing)"
+fi
+```
+
+### 3.4 智能配置推荐 (`recommend_profile`)
+
+**可用配置检测逻辑**:
+```bash
+# verify 始终可用
+available_profiles+=("verify")
+
+if $HAS_PYTHON; then
+    available_profiles+=("python")
+fi
+
+if $HAS_RUST && $HAS_CARGO; then
+    available_profiles+=("rust")
+    if $HAS_WASM_PACK || $HAS_WASM_TARGET; then
+        available_profiles+=("browser")
+    fi
+fi
+
+if $HAS_DOCKER; then
+    available_profiles+=("docker")
+fi
+
+if $HAS_ESPIDF; then
+    available_profiles+=("iot")
+fi
+
+if $HAS_RUST && $HAS_CARGO; then
+    available_profiles+=("field")
+fi
+```
+
+**推荐优先级**:
+1. 如果 Rust 可用 → 推荐 `rust` (主要运行时)
+2. 否则如果 Python 可用 → 推荐 `python`
+3. 否则 → 推荐 `verify`
+
+### 3.5 依赖安装 (`install_deps`)
+
+**Profile 分发逻辑**:
 ```bash
 case "$PROFILE" in
-    verify)   install_verify_deps ;;
-    python)   install_verify_deps; install_python_deps ;;
-    rust)     install_rust_deps ;;
-    browser)  install_rust_deps; install_wasm_deps ;;
-    iot)      install_rust_deps; install_iot_deps ;;
-    docker)   check_docker_deps ;;
-    field)    install_rust_deps; install_field_deps ;;
-    full)     # 全部安装
+    verify)
+        install_verify_deps
+        ;;
+    python)
+        install_verify_deps
+        install_python_deps
+        ;;
+    rust)
+        install_rust_deps
+        ;;
+    browser)
+        install_rust_deps
+        install_wasm_deps
+        ;;
+    iot)
+        install_rust_deps
+        install_iot_deps
+        ;;
+    docker)
+        check_docker_deps
+        ;;
+    field)
+        install_rust_deps
+        install_field_deps
+        ;;
+    full)
+        install_verify_deps
+        install_python_deps
+        install_rust_deps
+        if $HAS_WASM_PACK || $HAS_WASM_TARGET; then
+            install_wasm_deps
+        fi
+        if $HAS_DOCKER; then
+            check_docker_deps
+        fi
+        ;;
 esac
 ```
 
-**Rust 安装（自动）**:
+**Rust 自动安装**:
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-source "${HOME}/.cargo/env"
+if ! $HAS_RUST; then
+    echo "  Rust not found. Installing via rustup..."
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+    source "${HOME}/.cargo/env" 2>/dev/null || true
+    HAS_RUST=true
+    HAS_CARGO=true
+fi
 ```
 
-**系统库自动安装**:
-| 包管理器 | 安装命令 |
-|---------|---------|
-| apt | `apt-get install build-essential gfortran libopenblas-dev pkg-config` |
-| dnf | `dnf install gcc gcc-fortran openblas-devel pkgconf` |
-| brew | `brew install openblas` |
+**系统库自动安装** (多包管理器支持):
+```bash
+if [[ "$OS_TYPE" == "linux" ]]; then
+    if command -v apt-get &>/dev/null; then
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq build-essential gfortran libopenblas-dev pkg-config
+    elif command -v dnf &>/dev/null; then
+        sudo dnf install -y gcc gcc-fortran openblas-devel pkgconf
+    fi
+elif [[ "$OS_TYPE" == "macos" ]]; then
+    if command -v brew &>/dev/null; then
+        brew install openblas
+    fi
+fi
+```
 
-#### 2.2.6 构建 (`run_build`)
-**目的**: 执行源代码编译
+### 3.6 项目构建 (`run_build`)
 
-**构建目标**:
-| Profile | 构建命令 | 输出 |
-|---------|---------|------|
-| verify | `./verify` | 验证结果 |
-| python | `pip install -e .` | 可编辑安装包 |
-| rust | `cargo build --release` | release 二进制 |
-| browser | `wasm-pack build --target web` | WASM 包 |
-| iot | `cargo build --package wifi-densepose-hardware` | ESP32 聚合器 |
-| field | `wasm-pack build --features mat` | WiFi-Mat WASM |
+**构建分发逻辑**:
+```bash
+case "$PROFILE" in
+    verify)      build_verify ;;
+    python)      build_verify; build_python ;;
+    rust)        build_rust ;;
+    browser)     build_wasm ;;
+    iot)         build_rust_crate "wifi-densepose-hardware" "ESP32 aggregator" ;;
+    docker)      build_docker ;;
+    field)       build_rust_crate "wifi-densepose-mat" "WiFi-Mat disaster module"; build_wasm_field ;;
+    full)        # 组合所有构建
+esac
+```
 
-#### 2.2.7 安装后总结 (`post_install`)
-**目的**: 提供清晰的后续操作指引
+**Rust 构建**:
+```bash
+build_rust() {
+    (cd "${RUST_DIR}" && cargo build --release 2>&1 | tail -10)
+    
+    # 显示构建产物大小
+    local target_dir="${RUST_DIR}/target/release"
+    for bin in wifi-densepose-cli wifi-densepose-api; do
+        if [ -f "${target_dir}/${bin}" ]; then
+            local size=$(du -h "${target_dir}/${bin}" 2>/dev/null | cut -f1)
+            info "  ${target_dir}/${bin} (${size})"
+        fi
+    done
+    
+    # 运行测试
+    (cd "${RUST_DIR}" && cargo test --workspace 2>&1 | tail -5)
+}
+```
 
-**输出内容**:
-- 安装配置、OS、RAM、WiFi、GPU 信息
-- 针对配置的具体下一步命令
-- RVF 容器大小参考
-- 文档链接
-- 信任验证命令
+**WASM 构建**:
+```bash
+build_wasm() {
+    (cd "${RUST_DIR}" && wasm-pack build crates/wifi-densepose-wasm \
+        --target web --release 2>&1 | tail -10)
+    
+    if [ -d "${RUST_DIR}/crates/wifi-densepose-wasm/pkg" ]; then
+        local wasm_size=$(du -sh "${RUST_DIR}/crates/wifi-densepose-wasm/pkg" 2>/dev/null | cut -f1)
+        ok "WASM package built (${wasm_size})"
+    fi
+}
+
+# Field profile 使用 WiFi-Mat 特性
+build_wasm_field() {
+    (cd "${RUST_DIR}" && wasm-pack build crates/wifi-densepose-wasm \
+        --target web --release -- --features mat 2>&1 | tail -10)
+}
+```
+
+**Docker 构建**:
+```bash
+build_docker() {
+    local target="production"
+    if $VERBOSE; then
+        target="development"
+    fi
+    
+    (cd "${SCRIPT_DIR}" && docker build --target "${target}" \
+        -t wifi-densepose:latest . 2>&1 | tail -10)
+}
+```
+
+### 3.7 安装后总结 (`post_install`)
+
+**动态生成下一步指引** (根据 profile):
+
+```bash
+case "$PROFILE" in
+    python)
+        echo "    # Start the API server:"
+        echo "    uvicorn v1.src.api.main:app --host 0.0.0.0 --port 8000"
+        echo ""
+        echo "    # Open API docs: http://localhost:8000/docs"
+        ;;
+    rust)
+        echo "    # Run benchmarks:"
+        echo "    cd rust-port/wifi-densepose-rs"
+        echo "    cargo bench --package wifi-densepose-signal"
+        echo ""
+        echo "    # Start Rust API server:"
+        echo "    cargo run --release --package wifi-densepose-api"
+        ;;
+    browser)
+        echo "    # WASM package is at:"
+        echo "    # rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm/pkg/"
+        echo ""
+        echo "    # Open the 3D visualization:"
+        echo "    python3 -m http.server 3000 --directory ui"
+        echo "    # Then open: http://localhost:3000/viz.html"
+        ;;
+esac
+```
+
+**RVF 容器大小报告**:
+```bash
+echo -e "  ${BOLD}RVF Container Sizes:${RESET}"
+echo "    IoT (ESP32):        ~0.7 MB  (int4 quantized)"
+echo "    Browser (Chrome):   ~10 MB   (int8 quantized)"
+echo "    Mobile (WebView):   ~6 MB    (int8 quantized)"
+echo "    Field (Disaster):   ~62 MB   (fp16 weights)"
+```
 
 ---
 
-## 三、具体技术实现
+## 4. 关键代码路径与文件引用
 
-### 3.1 全局状态管理
+### 4.1 脚本结构
+
+```
+install.sh (1080 lines)
+├── 头部注释与文档 (行 1-23)
+├── set 选项与目录定义 (行 25-28)
+├── 颜色定义 (行 30-38)
+├── 全局变量 (行 40-66)
+├── 辅助函数 (行 68-111)
+│   ├── log(), step(), ok(), warn(), fail(), info(), need()
+│   ├── banner()
+│   └── usage()
+├── 参数解析 (行 113-123)
+├── 日志初始化 (行 125-126)
+│
+├── Step 1: System Detection (行 128-198)
+│   └── detect_system()
+│
+├── Step 2: Toolchain Detection (行 200-324)
+│   └── detect_toolchains()
+│
+├── Step 3: WiFi Hardware Detection (行 326-440)
+│   └── detect_wifi_hardware()
+│
+├── Step 4: Profile Selection (行 442-539)
+│   └── recommend_profile()
+│
+├── Step 5: Installing Dependencies (行 541-745)
+│   ├── install_deps()
+│   ├── install_verify_deps()
+│   ├── install_python_deps()
+│   ├── install_rust_deps()
+│   ├── install_wasm_deps()
+│   ├── install_iot_deps()
+│   ├── install_field_deps()
+│   └── check_docker_deps()
+│
+├── Step 6: Building (行 747-907)
+│   ├── run_build()
+│   ├── build_verify()
+│   ├── build_python()
+│   ├── build_rust()
+│   ├── build_rust_crate()
+│   ├── build_wasm()
+│   ├── build_wasm_field()
+│   └── build_docker()
+│
+├── Step 7: Post-Install Summary (行 909-1040)
+│   └── post_install()
+│
+└── Main Entry (行 1042-1080)
+    └── main()
+```
+
+### 4.2 外部依赖文件
+
+| 文件路径 | 用途 | 必需 |
+|---------|------|------|
+| `v1/requirements-lock.txt` | Python 依赖锁定 | 否 (fallback) |
+| `requirements.txt` | Python 依赖 | 是 (python profile) |
+| `pyproject.toml` | Python 包配置 | 是 (python profile) |
+| `example.env` | 环境变量模板 | 否 |
+| `.env` | 环境变量 | 否 (自动生成) |
+| `rust-port/wifi-densepose-rs/Cargo.toml` | Rust 工作区 | 是 (rust profile) |
+| `rust-port/wifi-densepose-rs/crates/` | Rust crate 源码 | 是 (rust profile) |
+| `verify` | 验证脚本 | 是 (verify profile) |
+| `ui/` | UI 资源 | 否 (browser profile) |
+| `firmware/esp32-csi-node/sdkconfig.defaults.example` | ESP32 配置模板 | 否 (iot profile) |
+
+### 4.3 全局变量定义
 
 ```bash
-# 硬件检测结果（全局变量）
+# 配置变量
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RUST_DIR="${SCRIPT_DIR}/rust-port/wifi-densepose-rs"
+PROFILE=""
+CHECK_ONLY=false
+VERBOSE=false
+SKIP_CONFIRM=false
+INSTALL_LOG="${SCRIPT_DIR}/.install.log"
+
+# 硬件检测结果
 HAS_PYTHON=false; PYTHON_CMD=""
 HAS_RUST=false; RUST_VERSION=""
 HAS_CARGO=false
 HAS_WASM_PACK=false
 HAS_WASM_TARGET=false
-HAS_DOCKER=false
-HAS_NODE=false
+HAS_DOCKER=false; DOCKER_VERSION=""
+HAS_NODE=false; NODE_VERSION=""
+HAS_NPM=false
 HAS_ESPIDF=false
+HAS_GIT=false
 HAS_GPU=false; GPU_INFO=""
 HAS_WIFI=false; WIFI_IFACE=""
 HAS_OPENBLAS=false
+HAS_PKGCONFIG=false
+HAS_GCC=false
+
+# 系统信息
 TOTAL_RAM_MB=0
 DISK_FREE_MB=0
-OS_TYPE=""
+OS_TYPE=""; OS_RELEASE=""
 ARCH=""
 ```
 
-### 3.2 日志系统
-
-```bash
-# 分级彩色日志
-log() { echo -e "$1" | tee -a "${INSTALL_LOG}"; }
-step() { echo -e "\n${CYAN}[$1]${RESET} ${BOLD}$2${RESET}"; }
-ok() { echo -e "  ${GREEN}OK${RESET}    $1"; }
-warn() { echo -e "  ${YELLOW}WARN${RESET}  $1"; }
-fail() { echo -e "  ${RED}FAIL${RESET}  $1"; }
-info() { echo -e "  ${DIM}$1${RESET}"; }
-need() { echo -e "  ${BLUE}NEED${RESET}  $1"; }
-```
-
-### 3.3 参数解析
-
-```bash
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        --profile)   PROFILE="$2"; shift 2 ;;
-        --check-only) CHECK_ONLY=true; shift ;;
-        --verbose)   VERBOSE=true; shift ;;
-        --yes)       SKIP_CONFIRM=true; shift ;;
-        --help|-h)   usage; exit 0 ;;
-        *)           echo "Unknown option: $1"; usage; exit 1 ;;
-    esac
-done
-```
-
-### 3.4 关键数据结构
-
-**CSI 能力评估矩阵**:
-```
-┌─────────────────────────┬─────────────────┬─────────────────┐
-│ 能力等级                 │ 硬件要求          │ 功能范围         │
-├─────────────────────────┼─────────────────┼─────────────────┤
-│ RSSI 存在检测            │ 普通 WiFi 网卡    │ 人员存在感知      │
-│ 完整 CSI 提取            │ ESP32-S3 / Intel 5300 │ 信道状态信息   │
-│ DensePose 估计           │ 3+ ESP32 节点     │ 人体姿态估计      │
-└─────────────────────────┴─────────────────┴─────────────────┘
-```
-
 ---
 
-## 四、关键代码路径与文件引用
+## 5. 依赖与外部交互
 
-### 4.1 外部依赖文件
+### 5.1 外部工具依赖
 
-| 文件路径 | 用途 | Profile |
-|---------|------|---------|
-| `verify` | 信任验证脚本 | verify |
-| `requirements.txt` | Python 依赖 | python |
-| `v1/requirements-lock.txt` | 锁定依赖 | verify |
-| `pyproject.toml` | Python 包配置 | python |
-| `example.env` | 环境模板 | python |
-| `rust-port/wifi-densepose-rs/` | Rust 工作区 | rust, browser, iot, field |
-| `firmware/esp32-csi-node/` | ESP32 固件 | iot |
-| `docker/Dockerfile` | 容器定义 | docker |
-| `.install.log` | 安装日志 | 全部 |
+| 工具 | 用途 | 安装来源 |
+|------|------|---------|
+| `python3` / `python` | Python 运行时 | 系统包管理器 |
+| `rustc` | Rust 编译器 | rustup |
+| `cargo` | Rust 包管理 | rustup |
+| `wasm-pack` | WASM 构建工具 | cargo install |
+| `docker` | 容器运行时 | 系统包管理器 |
+| `node` / `npm` | Node.js 运行时 | 系统包管理器 |
+| `git` | 版本控制 | 系统包管理器 |
+| `idf.py` | ESP-IDF 工具 | 手动安装 |
 
-### 4.2 调用关系图
+### 5.2 系统包管理器支持
 
-```
-install.sh
-├── detect_system()
-│   ├── uname
-│   ├── /etc/os-release
-│   ├── /proc/meminfo
-│   └── nvidia-smi / Metal
-├── detect_toolchains()
-│   ├── python3
-│   ├── rustc / cargo
-│   ├── wasm-pack
-│   ├── docker
-│   └── idf.py
-├── detect_wifi_hardware()
-│   ├── /proc/net/wireless
-│   ├── iwconfig
-│   ├── ip link
-│   └── /dev/ttyUSB*
-├── recommend_profile()
-│   └── 交互式选择
-├── install_deps()
-│   ├── install_verify_deps() -> ./verify
-│   ├── install_python_deps() -> requirements.txt
-│   ├── install_rust_deps() -> rustup
-│   ├── install_wasm_deps() -> wasm-pack
-│   ├── install_iot_deps() -> ESP-IDF 指引
-│   └── check_docker_deps() -> docker
-├── run_build()
-│   ├── build_verify() -> ./verify
-│   ├── build_python() -> pip install
-│   ├── build_rust() -> cargo build
-│   ├── build_wasm() -> wasm-pack
-│   └── build_docker() -> docker build
-└── post_install()
-    └── 输出后续步骤指引
-```
-
----
-
-## 五、依赖与外部交互
-
-### 5.1 外部系统依赖
-
-| 系统/服务 | 用途 | 交互方式 |
-|----------|------|---------|
-| **rustup.rs** | Rust 安装 | HTTPS 下载 |
-| **crates.io** | Rust 包管理 | cargo |
-| **PyPI** | Python 包管理 | pip |
-| **npm registry** | Node 包（可选）| npm |
-| **GitHub** | ESP-IDF 克隆 | git |
-
-### 5.2 包管理器支持
-
-| 系统 | 包管理器 | 支持状态 |
-|------|---------|---------|
-| Ubuntu/Debian | apt-get | ✅ 完全支持 |
-| Fedora/RHEL | dnf | ✅ 完全支持 |
-| macOS | Homebrew | ✅ 完全支持 |
-| 其他 | - | ⚠️ 需手动安装 |
+| 包管理器 | 支持的操作 | 检测方式 |
+|---------|-----------|---------|
+| `apt-get` | Debian/Ubuntu | `command -v apt-get` |
+| `dnf` | Fedora/RHEL | `command -v dnf` |
+| `brew` | macOS | `command -v brew` |
 
 ### 5.3 网络依赖
 
-```bash
-# 安装 Rust 需要网络
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs
-
-# pip 安装需要 PyPI
-pip install -r requirements.txt
-
-# cargo 构建需要 crates.io
-cargo build --release
-
-# wasm-pack 安装需要网络
-cargo install wasm-pack
-```
+| URL | 用途 |
+|-----|------|
+| `https://sh.rustup.rs` | Rust 安装脚本 |
+| PyPI (pip) | Python 包下载 |
+| crates.io | Rust crate 下载 |
 
 ---
 
-## 六、风险、边界与改进建议
+## 6. 风险、边界与改进建议
 
 ### 6.1 已知风险
 
-#### 高风险
-| 风险 | 影响 | 缓解措施 |
-|------|------|---------|
-| 网络中断导致安装失败 | 工具链安装不完整 | 增加离线模式/镜像源配置 |
-| sudo 权限要求 | 企业环境受限 | 检测权限并引导手动安装 |
-| 系统库冲突 | 编译失败 | 隔离环境（venv、conda）|
+#### 风险 1: 自动安装系统包需要 sudo
+**描述**: `install_rust_deps` 中调用 `sudo apt-get` 或 `sudo dnf`
+**影响**: 非 root 用户可能无法自动安装系统依赖
+**缓解措施**: 
+- 提前检查 sudo 权限
+- 提供手动安装指令
 
-#### 中风险
-| 风险 | 影响 | 缓解措施 |
-|------|------|---------|
-| 版本漂移 | 构建不一致 | 锁定文件（Cargo.lock、requirements-lock.txt）|
-| 磁盘空间不足 | 构建失败 | 前置磁盘空间检查 |
-| 交叉编译复杂 | IoT 构建困难 | 提供预编译二进制 |
+#### 风险 2: Rust 安装脚本网络问题
+**描述**: `curl | sh` 模式可能因网络问题失败
+**影响**: Rust 安装失败导致后续构建失败
+**缓解措施**:
+- 添加重试逻辑
+- 提供离线安装指引
 
-### 6.2 边界限制
+#### 风险 3: 多平台 WiFi 检测不完整
+**描述**: Windows 平台 WiFi 检测未实现
+**影响**: Windows 用户无法获得 CSI 能力评估
+**缓解措施**: 添加 Windows (netsh) 检测支持
 
-1. **OS 支持**: 主要支持 Linux 和 macOS，Windows 支持有限
-2. **架构支持**: 优先 x86_64 和 arm64，其他架构需验证
-3. **网络要求**: 首次安装需要互联网连接
-4. **GPU 检测**: 仅支持 NVIDIA (nvidia-smi) 和 Apple Metal
+#### 风险 4: Profile 选择索引越界
+**描述**: 用户输入可能超出有效范围
+**缓解措施**: 已处理，无效输入使用默认值
+
+#### 风险 5: 日志文件无限增长
+**描述**: `.install.log` 不会被清理
+**缓解措施**: 添加日志轮转或大小限制
+
+### 6.2 边界条件
+
+| 边界条件 | 当前行为 | 潜在问题 |
+|---------|---------|---------|
+| 磁盘空间不足 | 仅警告 | 构建可能中途失败 |
+| RAM 不足 | 警告但继续 | 大型构建可能 OOM |
+| 网络不可用 | 失败 | 没有离线模式 |
+| 部分工具链可用 | 跳过不可用功能 | 用户可能困惑 |
+| 重复运行 | 覆盖日志 | 历史记录丢失 |
 
 ### 6.3 改进建议
 
-#### 短期（1-2 周）
-1. **增加离线模式**: 支持从本地缓存安装
-   ```bash
-   ./install.sh --offline --cache-dir /path/to/cache
-   ```
-
-2. **增加进度条**: 长时间操作显示进度
-   ```bash
-   curl --progress-bar ...
-   ```
-
-3. **增加恢复机制**: 失败后可从断点恢复
-
-#### 中期（1-2 月）
-1. **容器化安装**: 提供安装器容器镜像
-   ```bash
-   docker run -v $(pwd):/workspace ruvnet/wifi-densepose-installer
-   ```
-
-2. **GUI 安装器**: Tauri/Electron 图形界面
-
-3. **多版本管理**: 支持多版本 Rust/Python 切换
-
-#### 长期（3-6 月）
-1. **包管理器分发**: 发布到 Homebrew、APT、YUM
-   ```bash
-   brew install wifi-densepose
-   ```
-
-2. **Nix Flake**: 声明式、可复现的安装
-   ```bash
-   nix run github:ruvnet/wifi-densepose
-   ```
-
-3. **Web 安装器**: 浏览器内一键安装
-
-### 6.4 代码质量建议
-
+#### 建议 1: 添加配置文件支持
 ```bash
-# 当前: 全局变量管理
-# 建议: 使用关联数组/结构化数据
-declare -A DETECTION_RESULTS=(
-    [python]=false
-    [rust]=false
-    [docker]=false
-)
+# install.conf
+DEFAULT_PROFILE=rust
+SKIP_SYSTEM_DEPS=false
+OFFLINE_MODE=false
+RUSTUP_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/rustup
+```
 
-# 当前: 硬编码路径
-# 建议: 可配置化
-RUST_DIR="${RUST_DIR:-${SCRIPT_DIR}/rust-port/wifi-densepose-rs}"
-
-# 当前: 简单错误处理
-# 建议: 增加错误码和详细日志
-exit_with_error() {
-    local code="$1"
-    local message="$2"
-    log_error "[$code] $message"
-    exit "$code"
+#### 建议 2: 添加 Windows 支持
+```bash
+detect_wifi_hardware_windows() {
+    # 使用 netsh 检测 WiFi
+    local wifi_info=$(netsh wlan show interfaces 2>/dev/null)
+    if echo "$wifi_info" | grep -q "State.*connected"; then
+        HAS_WIFI=true
+        WIFI_IFACE=$(echo "$wifi_info" | grep "Name" | head -1 | awk -F: '{print $2}')
+    fi
 }
 ```
 
+#### 建议 3: 添加依赖缓存
+```bash
+# 缓存已安装的依赖检查
+CACHE_FILE="${SCRIPT_DIR}/.install-cache"
+if [ -f "$CACHE_FILE" ] && [ "$CACHE_FILE" -nt "$(date -d '1 day ago')" ]; then
+    source "$CACHE_FILE"
+else
+    detect_toolchains
+    # 保存检测结果
+    declare -p HAS_PYTHON HAS_RUST HAS_CARGO > "$CACHE_FILE"
+fi
+```
+
+#### 建议 4: 添加并行构建支持
+```bash
+build_rust_parallel() {
+    cd "${RUST_DIR}"
+    # 使用 cargo build --jobs 或 make -j
+    cargo build --release --workspace --jobs $(nproc)
+}
+```
+
+#### 建议 5: 添加安装验证
+```bash
+verify_installation() {
+    local errors=0
+    
+    case "$PROFILE" in
+        rust)
+            if [ ! -f "${RUST_DIR}/target/release/wifi-densepose-cli" ]; then
+                fail "Rust CLI binary not found"
+                errors=$((errors + 1))
+            fi
+            ;;
+        python)
+            if ! $PYTHON_CMD -c "import wifi_densepose" 2>/dev/null; then
+                fail "Python package not installed"
+                errors=$((errors + 1))
+            fi
+            ;;
+    esac
+    
+    return $errors
+}
+```
+
+#### 建议 6: 添加卸载功能
+```bash
+uninstall() {
+    echo "Removing installed components..."
+    
+    # Python
+    $PYTHON_CMD -m pip uninstall -y wifi-densepose 2>/dev/null || true
+    
+    # Rust (仅清理构建产物)
+    cd "${RUST_DIR}" && cargo clean 2>/dev/null || true
+    
+    # 清理日志和缓存
+    rm -f "${INSTALL_LOG}" "${SCRIPT_DIR}/.install-cache"
+    
+    ok "Uninstall complete"
+}
+```
+
+### 6.4 安全建议
+
+1. **Rust 安装脚本校验**: 添加 rustup 安装脚本的 checksum 验证
+2. **pip 信任主机**: 使用 `--trusted-host` 时警告用户
+3. **sudo 提示**: 在需要 sudo 时明确告知用户即将执行的操作
+4. **日志脱敏**: 避免在日志中记录敏感信息 (如密码)
+
 ---
 
-## 七、相关文档链接
+## 7. 相关文件索引
 
-- [Rust 安装指南](https://www.rust-lang.org/tools/install)
-- [ESP-IDF 入门](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/get-started/)
-- [wasm-pack 文档](https://rustwasm.github.io/wasm-pack/)
-- [WiFi-DensePose 构建指南](docs/build-guide.md)
-- [架构决策记录](docs/adr/)
+### 7.1 调用方
+- 用户手动执行
+- CI/CD 系统 (GitHub Actions, GitLab CI)
+- `Makefile` (通过 `make install` 等目标)
+
+### 7.2 被调用方/依赖
+- `verify` - 验证脚本 (verify profile)
+- `pyproject.toml` - Python 包配置
+- `requirements.txt` - Python 依赖
+- `rust-port/wifi-densepose-rs/Cargo.toml` - Rust 工作区
+- `example.env` - 环境变量模板
+
+### 7.3 相关脚本
+- `Makefile` - 构建编排
+- `deploy.sh` - 云部署脚本
+- `verify` - 验证脚本
+
+---
+
+*文档生成时间: 2026-04-05*
+*研究对象版本: install.sh (37056 bytes)*

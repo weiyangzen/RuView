@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:56:48 +0800
+Generated at: 2026-04-05 05:58:06 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -327,8 +327,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/build_firmware.ps1
 - [x] [FILE] firmware/esp32-csi-node/main/csi_collector.c
 - [x] [FILE] firmware/esp32-csi-node/main/csi_collector.h
-- [ ] [FILE] firmware/esp32-csi-node/main/display_hal.c
-- [ ] [FILE] firmware/esp32-csi-node/main/display_hal.h
+- [x] [FILE] firmware/esp32-csi-node/main/display_hal.c
+- [x] [FILE] firmware/esp32-csi-node/main/display_hal.h
 - [ ] [FILE] firmware/esp32-csi-node/main/display_task.c
 - [ ] [FILE] firmware/esp32-csi-node/main/display_task.h
 - [ ] [FILE] firmware/esp32-csi-node/main/display_ui.c
@@ -339,7 +339,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] firmware/esp32-csi-node/main/lv_conf.h
 - [x] [FILE] firmware/esp32-csi-node/main/main.c
 - [x] [FILE] firmware/esp32-csi-node/main/mmwave_sensor.c
-- [ ] [FILE] firmware/esp32-csi-node/main/mmwave_sensor.h
+- [x] [FILE] firmware/esp32-csi-node/main/mmwave_sensor.h
 - [ ] [FILE] firmware/esp32-csi-node/main/mock_csi.c
 - [ ] [FILE] firmware/esp32-csi-node/main/mock_csi.h
 - [ ] [FILE] firmware/esp32-csi-node/main/nvs_config.c
@@ -352,31 +352,31 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] firmware/esp32-csi-node/main/rvf_parser.h
 - [x] [FILE] firmware/esp32-csi-node/main/stream_sender.c
 - [x] [FILE] firmware/esp32-csi-node/main/stream_sender.h
-- [ ] [FILE] firmware/esp32-csi-node/main/swarm_bridge.c
+- [x] [FILE] firmware/esp32-csi-node/main/swarm_bridge.c
 - [ ] [FILE] firmware/esp32-csi-node/main/swarm_bridge.h
 - [ ] [FILE] firmware/esp32-csi-node/main/wasm_runtime.c
 - [ ] [FILE] firmware/esp32-csi-node/main/wasm_runtime.h
 - [ ] [FILE] firmware/esp32-csi-node/main/wasm_upload.c
 - [ ] [FILE] firmware/esp32-csi-node/main/wasm_upload.h
-- [ ] [FILE] firmware/esp32-csi-node/provision.py
-- [ ] [FILE] firmware/esp32-csi-node/read_serial.ps1
+- [x] [FILE] firmware/esp32-csi-node/provision.py
+- [x] [FILE] firmware/esp32-csi-node/read_serial.ps1
 - [x] [FILE] firmware/esp32-csi-node/test/Makefile
-- [ ] [FILE] firmware/esp32-csi-node/test/fuzz_csi_serialize.c
+- [x] [FILE] firmware/esp32-csi-node/test/fuzz_csi_serialize.c
 - [ ] [FILE] firmware/esp32-csi-node/test/fuzz_edge_enqueue.c
 - [ ] [FILE] firmware/esp32-csi-node/test/fuzz_nvs_config.c
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_err.h
-- [ ] [FILE] firmware/esp32-csi-node/test/stubs/esp_log.h
-- [ ] [FILE] firmware/esp32-csi-node/test/stubs/esp_stubs.c
+- [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_log.h
+- [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_stubs.c
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/esp_stubs.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/esp_timer.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/esp_wifi.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/esp_wifi_types.h
-- [ ] [FILE] firmware/esp32-csi-node/test/stubs/freertos/FreeRTOS.h
+- [x] [FILE] firmware/esp32-csi-node/test/stubs/freertos/FreeRTOS.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/freertos/task.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/nvs.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/nvs_flash.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/sdkconfig.h
-- [ ] [FILE] firmware/esp32-hello-world/main/main.c
+- [x] [FILE] firmware/esp32-hello-world/main/main.c
 - [x] [FILE] install.sh
 - [ ] [FILE] logging/fluentd-config.yml
 - [ ] [FILE] monitoring/alerting-rules.yml
