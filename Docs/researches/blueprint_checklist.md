@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:29:49 +0800
+Generated at: 2026-04-05 07:29:54 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -878,7 +878,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] scripts/benchmark-rf-scan.js
 - [x] [FILE] scripts/benchmark-ruvllm.js
 - [x] [FILE] scripts/benchmark-wiflow.js
-- [ ] [FILE] scripts/check_health.py
+- [x] [FILE] scripts/check_health.py
 - [x] [FILE] scripts/collect-training-data.py
 - [x] [FILE] scripts/csi-graph-visualizer.js
 - [x] [FILE] scripts/csi-spectrogram.js
@@ -900,7 +900,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] scripts/passive-radar.js
 - [x] [FILE] scripts/provision.py
 - [x] [FILE] scripts/publish-huggingface.py
-- [ ] [FILE] scripts/publish-huggingface.sh
+- [x] [FILE] scripts/publish-huggingface.sh
 - [ ] [FILE] scripts/qemu-chaos-test.sh
 - [ ] [FILE] scripts/qemu-cli.sh
 - [ ] [FILE] scripts/qemu-esp32s3-test.sh
