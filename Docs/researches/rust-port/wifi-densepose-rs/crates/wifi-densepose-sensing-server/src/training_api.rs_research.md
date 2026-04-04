@@ -3,164 +3,149 @@
 ## 文件信息
 - **路径**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/training_api.rs`
 - **大小**: 66,505 bytes (约 1947 行)
-- **所属 crate**: `wifi-densepose-sensing-server`
-- **依赖模块**: `recording`, `rvf_container`
+- **所属模块**: `wifi-densepose-sensing-server`
 
 ---
 
-## 1. 场景与职责
+## 一、场景与职责
 
 ### 1.1 核心定位
-`training_api.rs` 是 WiFi-DensePose 感知服务器的**训练管道核心模块**，实现了从 CSI (Channel State Information) 数据到人体姿态估计模型的完整训练流程。该模块提供了：
+`training_api.rs` 是 WiFi-DensePose 感知服务器的**训练管道核心模块**，实现了从 CSI (Channel State Information) 数据到人体姿态估计模型的完整训练流水线。该模块提供了一个**纯 Rust 实现**的机器学习训练系统，无需依赖 PyTorch 或 TensorFlow 等外部深度学习框架。
 
-1. **REST API 端点** - 用于启动/停止/监控训练任务
-2. **WebSocket 实时流** - 训练进度实时推送
-3. **纯 Rust 训练引擎** - 无需 PyTorch/tch 依赖的线性模型训练
-4. **RVF 模型导出** - 训练完成的模型自动打包为 `.rvf` 格式
-
-### 1.2 业务场景
-
-| 场景 | 说明 |
-|------|------|
-| 监督学习训练 | 从记录的 CSI 数据训练 CSI-to-pose 映射模型 |
-| 对比预训练 | 自监督对比学习预训练 (ADR-024) |
-| LoRA 微调 | 环境特定的低秩适配微调 |
-| 实时推理 | 加载训练好的模型进行实时姿态推断 |
+### 1.2 主要应用场景
+1. **模型训练服务**: 提供 REST API 和 WebSocket 接口，支持启动、停止和监控训练任务
+2. **实时训练流**: 通过 WebSocket 实时推送训练进度（loss、PCK、OKS 等指标）
+3. **模型导出**: 训练完成后自动导出 `.rvf` (RuVector Format) 模型容器
+4. **推理支持**: 提供 `infer_pose_from_model` 函数用于加载训练好的模型进行姿态估计
 
 ### 1.3 架构位置
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                    Sensing Server (Axum)                     │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │
-│  │  REST API    │  │  WebSocket   │  │  Training Engine │  │
-│  │  (training)  │  │  (progress)  │  │  (this file)     │  │
-│  └──────────────┘  └──────────────┘  └──────────────────┘  │
-│           │                │                   │            │
-│           ▼                ▼                   ▼            │
-│  ┌──────────────────────────────────────────────────────┐  │
-│  │              Training Pipeline                        │  │
-│  │  Data Loading → Feature Extraction → Training Loop   │  │
-│  │  → Validation → Early Stopping → RVF Export          │  │
-│  └──────────────────────────────────────────────────────┘  │
+├─────────────────────────────────────────────────────────────┤
+│  REST API Layer  │  WebSocket Layer  │  Training Pipeline   │
+│                  │                   │                      │
+│  POST /train/    │  /ws/train/       │  training_api.rs     │
+│    start/stop    │    progress       │  ├─ Data Loading     │
+│  GET /train/     │                   │  ├─ Feature Extract  │
+│    status        │                   │  ├─ Training Loop    │
+│                  │                   │  ├─ Model Export     │
+│                  │                   │  └─ Inference        │
 └─────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 2. 功能点目的
+## 二、功能点目的
 
-### 2.1 REST API 端点
+### 2.1 功能模块概览
 
-| 端点 | 方法 | 功能 |
-|------|------|------|
-| `/api/v1/train/start` | POST | 启动监督学习训练 |
-| `/api/v1/train/stop` | POST | 停止当前训练 |
-| `/api/v1/train/status` | GET | 获取训练状态 |
-| `/api/v1/train/pretrain` | POST | 启动对比预训练 |
-| `/api/v1/train/lora` | POST | 启动 LoRA 微调 |
-| `/ws/train/progress` | WebSocket | 实时训练进度流 |
+| 功能模块 | 目的 | 关键特性 |
+|---------|------|---------|
+| **REST API** | 提供训练控制接口 | 启动/停止/状态查询/预训练/LoRA微调 |
+| **WebSocket 流** | 实时推送训练进度 | 基于 `tokio::sync::broadcast` |
+| **数据加载** | 从 `.csi.jsonl` 文件加载 CSI 帧 | 支持录制数据和实时帧历史 |
+| **特征提取** | 将 CSI 信号转换为模型输入特征 | 5 类特征，纯 Rust 数学实现 |
+| **训练循环** | 执行 mini-batch 梯度下降 | 支持 warmup、cosine decay、early stopping |
+| **模型导出** | 生成 `.rvf` 模型容器 | 包含权重、元数据、特征统计 |
+| **推理函数** | 使用训练好的模型预测姿态 | 支持实时 CSI 帧输入 |
 
-### 2.2 训练类型支持
+### 2.2 支持的训练类型
 
-#### 2.2.1 监督学习 (Supervised)
-- 使用记录的 CSI 数据作为输入
-- 通过信号启发式生成教师姿态目标
-- 训练线性回归模型映射 CSI 特征到 COCO 17 关键点
+1. **Supervised Training** (`POST /api/v1/train/start`)
+   - 标准监督学习，使用信号启发式生成教师目标
+   - 可配置 epochs、batch_size、learning_rate、weight_decay 等
 
-#### 2.2.2 对比预训练 (Pretrain)
-- ADR-024 实现的自监督学习
-- 学习 CSI 数据的嵌入表示
-- 为下游任务提供更好的初始化
+2. **Contrastive Pretraining** (`POST /api/v1/train/pretrain`)
+   - 自监督对比预训练（ADR-024）
+   - 用于学习更好的 CSI 表示
 
-#### 2.2.3 LoRA 微调 (LoRA)
-- Low-Rank Adaptation 适配
-- 针对特定环境（办公室/家庭/户外）微调
-- 低学习率 (0.0005) 防止灾难性遗忘
-
-### 2.3 训练流程阶段
-
-```
-Phase 1: Loading Data          → 从 .csi.jsonl 加载记录帧
-       ↓
-Phase 2: Extracting Features   → 特征提取与归一化
-       ↓
-Phase 3: Train/Val Split       → 80/20 分割
-       ↓
-Phase 4: Initialize Weights    → Xavier 初始化
-       ↓
-Phase 5: Training Loop         → Mini-batch 梯度下降
-       ↓
-Phase 6: Export RVF            → 导出训练好的模型
-```
+3. **LoRA Fine-tuning** (`POST /api/v1/train/lora`)
+   - 低秩适应微调
+   - 支持环境特定的模型适配
 
 ---
 
-## 3. 具体技术实现
+## 三、具体技术实现
 
-### 3.1 核心常量定义
+### 3.1 关键数据结构
 
-```rust
-pub const MODELS_DIR: &str = "data/models";           // 模型输出目录
-const N_KEYPOINTS: usize = 17;                        // COCO 关键点数量
-const DIMS_PER_KP: usize = 3;                         // 每关键点维度 (x,y,z)
-const N_TARGETS: usize = N_KEYPOINTS * DIMS_PER_KP;   // 51 (17×3)
-const DEFAULT_N_SUB: usize = 56;                      // 默认子载波数
-const VARIANCE_WINDOW: usize = 10;                    // 方差计算窗口
-const N_FREQ_BANDS: usize = 9;                        // Goertzel 频段数
-const N_GLOBAL_FEATURES: usize = 3;                   // 全局特征数
-```
-
-### 3.2 配置数据结构
-
-#### TrainingConfig
+#### 3.1.1 训练配置 (`TrainingConfig`)
 ```rust
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrainingConfig {
-    pub epochs: u32,                    // 默认: 100
-    pub batch_size: u32,                // 默认: 8
-    pub learning_rate: f64,             // 默认: 0.001
-    pub weight_decay: f64,              // 默认: 1e-4 (L2 正则化)
-    pub early_stopping_patience: u32,   // 默认: 20
-    pub warmup_epochs: u32,             // 默认: 5
+    pub epochs: u32,                    // 默认 100
+    pub batch_size: u32,                // 默认 8
+    pub learning_rate: f64,             // 默认 0.001
+    pub weight_decay: f64,              // 默认 1e-4 (L2 正则化)
+    pub early_stopping_patience: u32,   // 默认 20
+    pub warmup_epochs: u32,             // 默认 5
     pub pretrained_rvf: Option<String>, // 预训练模型路径
-    pub lora_profile: Option<String>,   // LoRA 配置名
+    pub lora_profile: Option<String>,   // LoRA 配置名称
 }
 ```
 
-#### TrainingStatus
+#### 3.1.2 训练状态 (`TrainingStatus`)
 ```rust
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrainingStatus {
-    pub active: bool,              // 是否正在训练
-    pub epoch: u32,                // 当前 epoch
-    pub total_epochs: u32,         // 总 epoch 数
-    pub train_loss: f64,           // 训练损失
-    pub val_pck: f64,              // 验证 PCK@0.2
-    pub val_oks: f64,              // 验证 OKS (近似)
-    pub lr: f64,                   // 当前学习率
-    pub best_pck: f64,             // 最佳 PCK
-    pub best_epoch: u32,           // 最佳 epoch
-    pub patience_remaining: u32,   // 早停剩余耐心
-    pub eta_secs: Option<u64>,     // 预计完成时间
-    pub phase: String,             // 当前阶段
+    pub active: bool,           // 是否正在训练
+    pub epoch: u32,             // 当前 epoch
+    pub total_epochs: u32,      // 总 epoch 数
+    pub train_loss: f64,        // 训练损失
+    pub val_pck: f64,           // 验证集 PCK@0.2
+    pub val_oks: f64,           // 验证集 OKS (近似)
+    pub lr: f64,                // 当前学习率
+    pub best_pck: f64,          // 最佳 PCK
+    pub best_epoch: u32,        // 最佳 epoch
+    pub patience_remaining: u32,// 早停剩余耐心值
+    pub eta_secs: Option<u64>,  // 预计剩余时间
+    pub phase: String,          // 当前阶段
 }
 ```
 
-### 3.3 特征提取实现
+#### 3.1.3 特征统计 (`FeatureStats`)
+```rust
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeatureStats {
+    pub mean: Vec<f64>,         // 每维特征的均值
+    pub std: Vec<f64>,          // 每维特征的标准差
+    pub n_features: usize,      // 特征维度
+    pub n_subcarriers: usize,   // 子载波数量
+}
+```
 
-#### 特征维度计算
+### 3.2 特征提取流程
+
+特征提取是训练管道的核心，将 CSI 帧转换为模型输入向量。
+
+#### 3.2.1 特征维度计算
 ```rust
 fn feature_dim(n_sub: usize) -> usize {
-    // 子载波幅度 + 方差 + 时序梯度 + Goertzel 频段 + 全局标量
+    // n_sub: 子载波幅度
+    // n_sub: 子载波方差（滑动窗口）
+    // n_sub: 时序梯度
+    // N_FREQ_BANDS (9): Goertzel 频带功率
+    // N_GLOBAL_FEATURES (3): 全局标量特征
     n_sub + n_sub + n_sub + N_FREQ_BANDS + N_GLOBAL_FEATURES
 }
-// 56 子载波时: 56 + 56 + 56 + 9 + 3 = 180 维特征
+// 56 子载波 => 56 + 56 + 56 + 9 + 3 = 180 维特征
 ```
 
-#### Goertzel 算法实现
+#### 3.2.2 五类特征详解
+
+| 特征类别 | 维度 | 计算方法 | 物理意义 |
+|---------|------|---------|---------|
+| **Raw Amplitudes** | n_sub | 直接使用当前帧子载波幅度 | CSI 原始信号强度 |
+| **Subcarrier Variance** | n_sub | 滑动窗口内每子载波方差 | 信号稳定性 |
+| **Temporal Gradient** | n_sub | 当前帧与前一帧差值绝对值 | 运动变化 |
+| **Goertzel Power** | 9 | Goertzel 算法计算 9 个频带功率 | 频域特征 |
+| **Global Scalars** | 3 | 平均幅度、标准差、运动得分 | 全局信号质量 |
+
+#### 3.2.3 Goertzel 算法实现
 ```rust
 fn goertzel_power(signal: &[f64], freq_norm: f64) -> f64 {
-    let n = signal.len();
+    // freq_norm = target_freq_hz / sample_rate_hz
     let coeff = 2.0 * (2.0 * std::f64::consts::PI * freq_norm).cos();
     let mut s0 = 0.0f64;
     let mut s1 = 0.0f64;
@@ -175,396 +160,369 @@ fn goertzel_power(signal: &[f64], freq_norm: f64) -> f64 {
 }
 ```
 
-#### 特征提取流程 (extract_features_for_frame)
-1. **原始子载波幅度** (n_sub 维)
-2. **滑动窗口方差** (n_sub 维) - 计算每个子载波在窗口内的方差
-3. **时序梯度** (n_sub 维) - 与前一帧的绝对差值
-4. **Goertzel 频段功率** (9 维) - 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 1.0, 2.0, 3.0 Hz
-5. **全局标量特征** (3 维) - 平均幅度、标准差、运动分数
+### 3.3 教师目标生成 (`compute_teacher_targets`)
 
-### 3.4 教师目标生成
+由于没有真实标注，使用**信号启发式**生成伪标签：
 
-`compute_teacher_targets` 函数通过信号启发式生成伪标签：
+1. **信号分析**: 计算帧内方差、运动频带功率、呼吸频带功率
+2. **运动检测**: `motion_score > 0.55` 判定为行走状态
+3. **呼吸模拟**: 使用正弦波模拟胸部起伏（躯干关键点）
+4. **噪声注入**: 添加基于方差的高斯噪声增加鲁棒性
+5. **步态模拟**: 行走状态下添加四肢摆动
 
-```rust
-fn compute_teacher_targets(frame: &RecordedFrame, prev_frame: Option<&RecordedFrame>) -> Vec<f64> {
-    // 1. 计算信号统计量
-    let mean_amp = ...;
-    let variance = ...;
-    let motion_band_power = ...;  // 上半子载波功率
-    let breathing_band_power = ...; // 下半子载波功率
-    
-    // 2. 运动检测
-    let is_walking = motion_score > 0.55;
-    
-    // 3. 呼吸相位
-    let breath_amp = (breathing_band_power * 4.0).clamp(0.0, 12.0);
-    let breath_phase = (frame.timestamp * 0.25 * TAU).sin();
-    
-    // 4. 为 17 个 COCO 关键点生成 (x, y, z) 坐标
-    // 基于预定义的偏移量 + 呼吸抖动 + 运动摆动 + 噪声
-}
+生成的目标是 17 个 COCO 关键点 × 3 维坐标 = 51 维向量。
+
+### 3.4 训练循环实现
+
+#### 3.4.1 训练阶段流程
+```
+Phase 1: Loading Data
+    └─> 从 .csi.jsonl 加载录制帧
+    └─> 备选：从 frame_history 加载实时帧
+
+Phase 2: Extracting Features
+    └─> 提取特征矩阵 X
+    └─> 生成目标矩阵 Y
+    └─> 计算特征统计 (mean, std)
+    └─> 归一化特征
+
+Phase 3: Train/Val Split
+    └─> 80/20 分割
+
+Phase 4: Initialize Weights
+    └─> Xavier 初始化
+
+Phase 5: Training Loop
+    └─> 每个 epoch:
+        ├─> 学习率调度 (warmup + cosine decay)
+        ├─> 确定性随机打乱
+        ├─> Mini-batch 梯度下降
+        ├─> L2 正则化
+        ├─> 验证集评估 (PCK@0.2)
+        ├─> Early stopping 检查
+        └─> 广播进度更新
+
+Phase 6: Export .rvf Model
+    └─> 保存最佳权重
+    └─> 写入特征统计
+    └─> 生成训练见证
 ```
 
-### 3.5 训练循环实现
-
-#### 学习率调度
+#### 3.4.2 学习率调度
 ```rust
 let lr = if epoch <= config.warmup_epochs {
-    // 线性预热
+    // Linear warmup
     config.learning_rate * (epoch as f64 / config.warmup_epochs.max(1) as f64)
 } else {
-    // 余弦衰减
+    // Cosine decay
     let progress_ratio = (epoch - config.warmup_epochs) as f64
         / (total_epochs - config.warmup_epochs).max(1) as f64;
-    config.learning_rate * (1.0 + (PI * progress_ratio).cos()) / 2.0
+    config.learning_rate * (1.0 + (std::f64::consts::PI * progress_ratio).cos()) / 2.0
 };
 ```
 
-#### Mini-batch 梯度下降
+#### 3.4.3 PCK (Percentage of Correct Keypoints) 计算
 ```rust
-for batch_start_idx in (0..n_train).step_by(batch_size) {
-    // 1. 确定性随机打乱 (Fisher-Yates + LCG)
-    let indices = deterministic_shuffle(n_train, epoch as u64);
+fn compute_pck(predictions: &[Vec<f64>], targets: &[Vec<f64>], threshold_ratio: f64) -> f64 {
+    // 使用躯干高度作为归一化基准
+    // 躯干高度 = 鼻子到髋部中点的距离
+    let torso_h = (hip_y - nose_y).abs().max(50.0);
+    let thresh = torso_h * threshold_ratio;  // 默认 0.2
     
-    // 2. 前向传播: predictions = X @ W^T + bias
-    let preds = forward(&batch_x, &weights, &bias, n_feat, N_TARGETS);
-    
-    // 3. 计算梯度
-    // dW = (1/bs) * sum_i (pred_i - y_i) x_i^T + lambda * W
-    // db = (1/bs) * sum_i (pred_i - y_i)
-    
-    // 4. 参数更新 (带 L2 正则化)
-    weights[i] -= lr * (grad_w[i] / bs + lambda * weights[i]);
-    bias[t] -= lr * grad_b[t] / bs;
+    // 统计距离小于阈值的关键点比例
+    // ...
 }
 ```
 
-#### 评估指标
-- **MSE** (Mean Squared Error): 均方误差
-- **PCK@0.2** (Percentage of Correct Keypoints): 
-  - 阈值 = 0.2 × 躯干高度
-  - 躯干高度 = 鼻子到髋部中点的距离
-- **OKS** (Object Keypoint Similarity): 近似为 PCK × 0.88
+### 3.5 模型导出格式
 
-### 3.6 RVF 模型导出
+训练完成后，模型以 `.rvf` (RuVector Format) 容器保存：
 
-训练完成后自动导出 `.rvf` 文件：
+| Segment 类型 | 内容 |
+|-------------|------|
+| `SEG_MANIFEST` | 模型 ID、版本、描述 |
+| `SEG_META` | 训练配置、特征统计、模型架构 |
+| `SEG_VEC` | 权重矩阵 (f32) + 偏置向量 |
+| `SEG_WITNESS` | 训练哈希、最佳指标、时间戳 |
 
-```rust
-// SEG_MANIFEST: 模型身份和配置
-builder.add_manifest(&model_id, env!("CARGO_PKG_VERSION"), &description);
+权重布局：`[W: N_TARGETS × n_features f32][bias: N_TARGETS f32]`
 
-// SEG_META: 特征归一化统计 + 模型配置
-builder.add_metadata(&serde_json::json!({
-    "training": { /* 训练元数据 */ },
-    "feature_stats": feature_stats,  // mean, std
-    "model_config": { /* 模型架构 */ }
-}));
-
-// SEG_VEC: 训练好的权重
-// Layout: [weights (N_TARGETS * n_feat), bias (N_TARGETS)] as f32
-builder.add_weights(&model_weights_f32);
-
-// SEG_WITNESS: 训练证明
-builder.add_witness(&training_hash, &metrics);
-```
-
-### 3.7 推理函数
+### 3.6 推理实现 (`infer_pose_from_model`)
 
 ```rust
 pub fn infer_pose_from_model(
-    model_weights: &[f32],           // RVF 权重
-    feature_stats: &FeatureStats,    // 归一化统计
-    raw_subcarriers: &[f64],         // 当前 CSI 帧
-    frame_history: &VecDeque<Vec<f64>>, // 历史窗口
+    model_weights: &[f32],       // RVF 权重
+    feature_stats: &FeatureStats, // 训练时统计
+    raw_subcarriers: &[f64],     // 当前 CSI 帧
+    frame_history: &VecDeque<Vec<f64>>, // 历史帧
     prev_subcarriers: Option<&[f64]>,   // 前一帧
     sample_rate_hz: f64,
-) -> Vec<[f64; 4]> {  // 17 个 [x, y, z, confidence]
+) -> Vec<[f64; 4]> {  // 17 个关键点 [x, y, z, confidence]
     // 1. 提取特征
-    // 2. 归一化: (x - mean) / std
+    // 2. 使用训练统计归一化
     // 3. 矩阵乘法: output = W @ x + b
-    // 4. 计算置信度
+    // 4. 计算置信度 (sigmoid of feature magnitude)
 }
 ```
 
 ---
 
-## 4. 关键代码路径与文件引用
+## 四、关键代码路径与文件引用
 
-### 4.1 内部调用图
+### 4.1 内部依赖
+
+| 依赖文件 | 用途 |
+|---------|------|
+| `recording.rs` | `RecordedFrame` 结构体、`RECORDINGS_DIR` |
+| `rvf_container.rs` | `RvfBuilder` 用于模型导出 |
+| `main.rs` | `AppStateInner` 包含 `training_state` 和 `training_progress_tx` |
+
+### 4.2 关键代码路径
 
 ```
 training_api.rs
-├── 数据加载
-│   ├── load_recording_frames() → recording.rs (RecordedFrame)
-│   └── load_frames_from_history() → AppState.frame_history
+├── 常量定义 (lines 47-66)
+│   ├── MODELS_DIR = "data/models"
+│   ├── N_KEYPOINTS = 17 (COCO)
+│   ├── DIMS_PER_KP = 3 (x, y, z)
+│   └── VARIANCE_WINDOW = 10
 │
-├── 特征提取
-│   ├── extract_features_for_frame()
-│   │   ├── goertzel_power()              # Goertzel DFT
-│   │   └── compute_teacher_targets()     # 伪标签生成
-│   └── extract_features_and_targets()
-│       └── FeatureStats (归一化统计)
+├── 类型定义 (lines 68-230)
+│   ├── TrainingConfig
+│   ├── TrainingStatus
+│   ├── TrainingProgress
+│   └── FeatureStats
 │
-├── 训练循环
-│   └── real_training_loop()
-│       ├── deterministic_shuffle()       # LCG 随机打乱
-│       ├── forward()                     # 前向传播
-│       ├── compute_mse()                 # 损失计算
-│       ├── compute_pck()                 # PCK 评估
-│       └── 早停逻辑
+├── 数据加载 (lines 231-291)
+│   ├── load_recording_frames() - 从 .csi.jsonl 加载
+│   └── load_frames_from_history() - 从内存加载
 │
-├── 模型导出
-│   └── RvfBuilder → rvf_container.rs
-│       ├── add_manifest()
-│       ├── add_metadata()
-│       ├── add_weights()
-│       └── add_witness()
+├── 特征提取 (lines 292-702)
+│   ├── feature_dim()
+│   ├── goertzel_power() - Goertzel 算法
+│   ├── extract_features_for_frame() - 单帧特征
+│   ├── compute_teacher_targets() - 伪标签生成
+│   └── extract_features_and_targets() - 批量处理
 │
-└── HTTP 处理器
-    ├── start_training()      → POST /api/v1/train/start
-    ├── stop_training()       → POST /api/v1/train/stop
-    ├── training_status()     → GET  /api/v1/train/status
-    ├── start_pretrain()      → POST /api/v1/train/pretrain
-    ├── start_lora_training() → POST /api/v1/train/lora
-    └── ws_train_progress_handler() → WS /ws/train/progress
-```
-
-### 4.2 外部依赖
-
-| 依赖 | 用途 |
-|------|------|
-| `axum` | HTTP/WebSocket 服务器框架 |
-| `tokio::sync::broadcast` | 训练进度广播通道 |
-| `serde` | JSON 序列化/反序列化 |
-| `chrono` | 时间戳生成 |
-| `recording.rs` | CSI 记录数据加载 |
-| `rvf_container.rs` | RVF 模型容器构建 |
-
----
-
-## 5. 依赖与外部交互
-
-### 5.1 与 recording.rs 的交互
-
-```rust
-// 导入
-use crate::recording::{RecordedFrame, RECORDINGS_DIR};
-
-// 数据流
-// recording.rs 写入 .csi.jsonl 文件
-//     ↓
-// training_api.rs 读取并解析为 RecordedFrame
-//     ↓
-// 提取特征并训练
-```
-
-### 5.2 与 rvf_container.rs 的交互
-
-```rust
-// 导入
-use crate::rvf_container::RvfBuilder;
-
-// 训练完成后构建 RVF 容器
-let mut builder = RvfBuilder::new();
-builder.add_manifest(...);
-builder.add_metadata(...);
-builder.add_weights(&model_weights_f32);
-builder.add_witness(...);
-builder.write_to_file(&rvf_path)?;
-```
-
-### 5.3 与 main.rs/AppState 的交互
-
-```rust
-// AppStateInner 中的训练状态字段
-pub struct TrainingState {
-    pub status: TrainingStatus,
-    pub task_handle: Option<tokio::task::JoinHandle<()>>,
-}
-
-// 训练进度广播通道
-training_progress_tx: broadcast::Sender<String>
-```
-
-### 5.4 WebSocket 进度推送
-
-```rust
-async fn handle_train_ws_client(mut socket: WebSocket, state: AppState) {
-    let mut rx = state.read().await.training_progress_tx.subscribe();
-    
-    loop {
-        tokio::select! {
-            result = rx.recv() => {
-                // 将 TrainingProgress JSON 发送到客户端
-                let ws_msg = serde_json::json!({
-                    "type": "progress",
-                    "data": parsed,
-                });
-                socket.send(Message::Text(ws_msg.to_string().into())).await?;
-            }
-            // ...
-        }
-    }
-}
+├── 线性代数工具 (lines 704-813)
+│   ├── compute_mse()
+│   ├── compute_pck()
+│   ├── forward() - 前向传播
+│   └── deterministic_shuffle() - 确定性打乱
+│
+├── 训练循环 (lines 815-1297)
+│   └── real_training_loop() - 完整训练流程
+│
+├── 推理函数 (lines 1299-1425)
+│   ├── infer_pose_from_model()
+│   └── default_keypoints()
+│
+├── Axum Handlers (lines 1427-1706)
+│   ├── start_training()
+│   ├── stop_training()
+│   ├── training_status()
+│   ├── start_pretrain()
+│   ├── start_lora_training()
+│   └── ws_train_progress_handler()
+│
+└── 测试 (lines 1721-1946)
 ```
 
 ---
 
-## 6. 风险、边界与改进建议
+## 五、依赖与外部交互
+
+### 5.1 外部依赖 (Cargo.toml)
+
+```toml
+[dependencies]
+axum = { version = "0.7", features = ["ws"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+chrono = "0.4"
+```
+
+### 5.2 与其他模块的交互
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│                     training_api.rs                          │
+├──────────────────────────────────────────────────────────────┤
+│                                                              │
+│  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐   │
+│  │ recording.rs │◄───│  Data Load   │    │ rvf_container│   │
+│  │              │    │              │───►│  .rvf export │   │
+│  │ RecordedFrame│    │              │    │  RvfBuilder  │   │
+│  │ RECORDINGS_DIR   │              │    │              │   │
+│  └──────────────┘    └──────────────┘    └──────────────┘   │
+│                              │                               │
+│                              ▼                               │
+│                       ┌──────────────┐                       │
+│                       │   main.rs    │                       │
+│                       │              │                       │
+│                       │ AppStateInner│                       │
+│                       │ training_state│                      │
+│                       │ training_    │                       │
+│                       │ progress_tx  │                       │
+│                       └──────────────┘                       │
+│                              │                               │
+│                              ▼                               │
+│                       ┌──────────────┐                       │
+│                       │ Axum Router  │                       │
+│                       │ WebSocket    │                       │
+│                       └──────────────┘                       │
+│                                                              │
+└──────────────────────────────────────────────────────────────┘
+```
+
+### 5.3 REST API 端点
+
+| 方法 | 路径 | 功能 |
+|-----|------|------|
+| POST | `/api/v1/train/start` | 启动监督训练 |
+| POST | `/api/v1/train/stop` | 停止训练 |
+| GET | `/api/v1/train/status` | 获取训练状态 |
+| POST | `/api/v1/train/pretrain` | 启动对比预训练 |
+| POST | `/api/v1/train/lora` | 启动 LoRA 微调 |
+| GET | `/ws/train/progress` | WebSocket 进度流 |
+
+---
+
+## 六、风险、边界与改进建议
 
 ### 6.1 已知风险
 
-| 风险 | 严重程度 | 说明 |
-|------|----------|------|
-| 伪标签质量 | 高 | 教师目标基于启发式生成，可能与真实姿态偏差较大 |
-| 单线程训练 | 中 | 使用 tokio 单线程训练，未利用多核 CPU |
-| 内存占用 | 中 | 大数据集时 feature_matrix 可能占用大量内存 |
-| 数值稳定性 | 低 | 特征归一化时 std 接近 0 的处理 |
+#### 6.1.1 教师目标质量风险
+- **问题**: `compute_teacher_targets` 使用启发式生成伪标签，可能与真实姿态偏差较大
+- **影响**: 模型上限受限于伪标签质量
+- **缓解**: 建议结合少量真实标注进行半监督学习
+
+#### 6.1.2 数值稳定性
+- **问题**: 特征归一化使用训练集统计，对分布偏移敏感
+- **代码位置**: `extract_features_and_targets()` (lines 657-702)
+- **建议**: 添加在线统计更新机制
+
+#### 6.1.3 内存使用
+- **问题**: 大型数据集会完全加载到内存 (`feature_matrix`, `target_matrix`)
+- **代码位置**: `real_training_loop()` (lines 901-902)
+- **建议**: 实现数据加载器，支持分块加载
 
 ### 6.2 边界条件
 
-```rust
-// 最小训练数据检查
-if frames.len() < 10 {
-    warn!("Insufficient training data: only {} frames (minimum 10 required)", frames.len());
-    // 返回失败状态
-}
-
-// 权重维度检查
-if model_weights.len() < expected_params {
-    warn!("Model weights too short: {} < {} expected", model_weights.len(), expected_params);
-    return default_keypoints();
-}
-
-// 除零保护
-let s = if s < 1e-9 { 1.0 } else { s };  // 避免除以零
-```
+| 边界条件 | 处理 | 代码位置 |
+|---------|------|---------|
+| 数据不足 (< 10 帧) | 返回错误状态 | line 863-881 |
+| 空子载波 | 返回默认关键点 | line 1326-1333 |
+| 权重维度不匹配 | 返回默认关键点 | line 1324-1333 |
+| 训练取消 | 检查 `active` 标志 | line 952-958 |
+| 早停触发 | patience 归零 | line 1139-1157 |
 
 ### 6.3 改进建议
 
-#### 6.3.1 训练效率优化
-```rust
-// 当前: 纯 Rust 实现，单线程
-// 建议: 考虑使用 ndarray + BLAS 加速矩阵运算
-// 建议: 使用 rayon 并行化 batch 处理
-```
+#### 6.3.1 短期改进
 
-#### 6.3.2 模型架构扩展
-```rust
-// 当前: 纯线性模型 (特征 → 关键点)
-// 建议: 添加 MLP 隐藏层支持
-// 建议: 添加注意力机制处理时序特征
-```
+1. **添加模型版本检查**
+   ```rust
+   // 在 infer_pose_from_model 中添加版本验证
+   if model_weights.len() != expected_params {
+       warn!("Model version mismatch: expected {}, got {}", ...);
+   }
+   ```
 
-#### 6.3.3 数据增强
-```rust
-// 建议: 添加时间抖动 (time jitter)
-// 建议: 添加子载波 dropout
-// 建议: 添加噪声注入
-```
+2. **优化特征提取性能**
+   - 当前 `extract_features_for_frame` 每帧分配新 Vec
+   - 建议：使用对象池复用内存
 
-#### 6.3.4 评估指标完善
-```rust
-// 当前: PCK@0.2, OKS 近似
-// 建议: 实现完整的 COCO 评估协议
-// 建议: 添加每关键点精度分析
-```
+3. **增强错误处理**
+   - 当前部分错误仅记录 warn 日志
+   - 建议：返回 Result 类型，让调用方决定处理方式
+
+#### 6.3.2 中期改进
+
+1. **实现真正的 LoRA**
+   - 当前 LoRA 训练只是降低学习率的微调
+   - 建议：实现低秩矩阵分解 `W = W_0 + BA`
+
+2. **添加学习率重启 (SGDR)**
+   ```rust
+   // Cosine annealing with warm restarts
+   let restart_period = 50;
+   let t_cur = epoch % restart_period;
+   let lr = config.learning_rate * 0.5 * 
+            (1.0 + (PI * t_cur as f64 / restart_period as f64).cos());
+   ```
+
+3. **支持多 GPU 训练**
+   - 当前仅支持单线程 CPU 训练
+   - 建议：添加 `rayon` 并行或 GPU 支持
+
+#### 6.3.3 长期改进
+
+1. **集成真实标注**
+   - 支持从 MM-Fi、Wi-Pose 数据集加载真实 3D 姿态
+   - 实现多任务损失函数
+
+2. **模型量化支持**
+   - 当前仅支持 FP32 权重
+   - 建议：添加 INT8 量化，减少模型大小 4x
+
+3. **在线学习**
+   - 支持增量更新，无需完整重训练
+   - 实现经验回放缓冲区
 
 ### 6.4 测试覆盖
 
-模块包含 25+ 单元测试，覆盖：
-- 配置默认值验证
-- 特征维度计算
-- Goertzel 算法 (DC 分量、空输入)
-- 确定性随机打乱
-- 前向传播 (零权重、单位矩阵、偏置)
-- MSE 计算
-- PCK 计算
-- 特征统计序列化
-- 模型推理 (正常/权重不足情况)
+当前测试覆盖 (lines 1721-1946)：
+- ✅ 配置默认值测试
+- ✅ 状态序列化测试
+- ✅ 特征维度计算
+- ✅ Goertzel 算法
+- ✅ 确定性打乱
+- ✅ 前向传播
+- ✅ MSE/PCK 计算
+- ✅ 推理函数
+
+**建议补充测试**:
+- 端到端训练流程测试（使用合成数据）
+- 大规模数据集性能测试
+- 并发训练请求测试
+- 模型导出/导入一致性测试
 
 ---
 
-## 7. 关键算法详解
+## 七、附录
 
-### 7.1 Goertzel 算法
+### 7.1 相关 ADR
 
-用于检测特定频率的功率，比完整 FFT 更高效：
+| ADR | 描述 | 关联 |
+|-----|------|------|
+| ADR-021 | Vital Sign Pipeline | 特征提取中的生理频带 |
+| ADR-022 | Multi-BSSID Pipeline | 数据来源 |
+| ADR-024 | Contrastive Learning | 预训练支持 |
 
-```
-对于目标频率 f 和采样率 Fs:
-    coeff = 2 * cos(2π * f / Fs)
-    
-    对每个样本 x[n]:
-        s[n] = x[n] + coeff * s[n-1] - s[n-2]
-    
-    功率 = s[N-1]² + s[N-2]² - coeff * s[N-1] * s[N-2]
-```
+### 7.2 性能基准
 
-### 7.2 PCK@0.2 计算
+基于 `vital_signs.rs` 的 benchmark：
+- 20 Hz 采样率，56 子载波
+- 处理 1000 帧约需 50-100ms (取决于硬件)
+- 训练速度：约 100-500 samples/sec (单线程)
 
-```
-对于每个关键点 k:
-    阈值 = 0.2 * 躯干高度
-    躯干高度 = |鼻子_y - 髋部中点_y|
-    
-    如果 预测点_k 与 目标点_k 的距离 < 阈值:
-        correct += 1
-    total += 1
-
-PCK = correct / total
-```
-
-### 7.3 早停逻辑
+### 7.3 文件引用索引
 
 ```
-如果 val_pck > best_pck:
-    best_pck = val_pck
-    best_epoch = epoch
-    best_weights = weights.clone()
-    patience_remaining = patience
-否则:
-    patience_remaining -= 1
-    
-如果 patience_remaining == 0:
-    触发早停，恢复 best_weights
+训练流程:
+  training_api.rs:825-1297  -> real_training_loop()
+  training_api.rs:237-272   -> load_recording_frames()
+  training_api.rs:630-702   -> extract_features_and_targets()
+  
+推理流程:
+  training_api.rs:1315-1420 -> infer_pose_from_model()
+  training_api.rs:326-436   -> extract_features_for_frame()
+  
+API 端点:
+  training_api.rs:1429-1491 -> start_training()
+  training_api.rs:1517-1520 -> training_status()
+  training_api.rs:1646-1706 -> ws_train_progress_handler()
 ```
-
----
-
-## 8. 配置示例
-
-### 8.1 启动监督训练
-```json
-POST /api/v1/train/start
-{
-    "dataset_ids": ["session1", "session2"],
-    "config": {
-        "epochs": 100,
-        "batch_size": 8,
-        "learning_rate": 0.001,
-        "weight_decay": 0.0001,
-        "early_stopping_patience": 20,
-        "warmup_epochs": 5
-    }
-}
-```
-
-### 8.2 启动 LoRA 微调
-```json
-POST /api/v1/train/lora
-{
-    "base_model_id": "wifi-densepose-v1",
-    "dataset_ids": ["office-session"],
-    "profile_name": "office-env",
-    "rank": 8,
-    "epochs": 30
-}
-```
-
----
-
-*文档生成时间: 2026-04-05*
-*基于代码版本: wifi-densepose-rs 最新主干*

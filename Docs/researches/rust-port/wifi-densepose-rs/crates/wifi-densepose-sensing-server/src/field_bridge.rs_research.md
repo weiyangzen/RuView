@@ -2,117 +2,113 @@
 
 ## 1. 场景与职责
 
-`field_bridge.rs` 作为 **sensing-server 与 signal crate FieldModel 之间的桥梁**，负责将感知服务器的帧数据与基于特征值的人员计数算法连接起来。
+`field_bridge.rs` 是 WiFi-DensePose sensing-server 与底层信号处理 crate（`wifi-densepose-signal`）之间的关键桥接层。它实现了基于特征值分解（SVD）的物理感知人员计数方法，作为传统启发式计数的补充和增强。
 
 ### 核心职责
 
-1. **物理场模型集成**：将 CSI 观测数据传递给 `FieldModel` 进行环境漂移和人体扰动分解
-2. **占用估计**：利用 SVD 特征模态提供基于物理的人员计数，补充基于分数的启发式方法
-3. **校准管理**：在收集阶段向 FieldModel 提供校准数据
-4. **节点位置解析**：解析多静态融合所需的节点位置配置
+1. **场模型集成**：将 sensing-server 的帧数据转换为 `FieldModel` 可处理的格式
+2. **多层级人数估计**：
+   - 首选：基于特征值的物理模型估计（`estimate_occupancy`）
+   - 次选：微扰能量阈值法（`extract_perturbation`）
+   - 后备：基于分数的启发式方法（`score_to_person_count`）
+3. **单链路配置管理**：适配单 ESP32 节点场景（n_links=1）
+4. **节点位置解析**：解析多静态融合配置中的节点坐标
 
-### 架构定位
+### 在系统架构中的位置
 
 ```
 sensing-server (main.rs)
-    ↓ CSI 帧数据
-field_bridge.rs
-    ↓ 转换/桥接
-wifi-densepose-signal::FieldModel
-    ↓ SVD 分解
-环境漂移 + 人体扰动能量
-    ↓
-占用估计 (人数)
+    ├── field_bridge.rs (本模块)
+    │   └── wifi-densepose-signal::field_model (外部 crate)
+    ├── multistatic_bridge.rs (多静态融合桥接)
+    └── tracker_bridge.rs (追踪器桥接)
 ```
 
 ## 2. 功能点目的
 
-### 2.1 occupancy_or_fallback - 占用估计主入口
+### 2.1 occupancy_or_fallback - 分层人数估计
 
-**目的**：在 FieldModel 校准时使用特征值方法估计人数，否则回退到基于分数的启发式方法
+**目的**：提供鲁棒的人数估计，优先使用物理模型，降级时无缝切换
 
 **决策层级**：
-1. **首选**：`FieldModel::estimate_occupancy()` - 基于特征值的精确估计（需 eigenvalue 特性）
-2. **次选**：`FieldModel::extract_perturbation()` - 基于扰动能量阈值
-3. **回退**：`score_to_person_count()` - 基于分数的启发式方法
-
-**能量阈值**：
-```rust
-const ENERGY_THRESH_2: f64 = 12.0;  // 检测第二人
-const ENERGY_THRESH_3: f64 = 25.0;  // 检测第三人
+```
+FieldModel 状态
+├── Fresh/Stale (已校准)
+│   ├── estimate_occupancy() 成功 → 返回计数
+│   └── 失败 → 微扰能量阈值法
+│       ├── energy > ENERGY_THRESH_3 → 3人
+│       ├── energy > ENERGY_THRESH_2 → 2人
+│       ├── energy > 1.0 → 1人
+│       └── 否则 → 0人
+└── 其他状态 (未校准/收集中)
+    └── score_to_person_count() (启发式方法)
 ```
 
-### 2.2 maybe_feed_calibration - 校准数据供给
+### 2.2 maybe_feed_calibration - 校准数据收集
 
-**目的**：在收集阶段持续向 FieldModel 提供 CSI 帧用于基线学习
+**目的**：在空房间状态下收集基线数据，用于构建环境场模型
 
-**触发条件**：仅当 `field.status() == CalibrationStatus::Collecting` 时执行
+**触发条件**：
+- FieldModel 状态为 `Collecting`
+- 有最新的帧数据可用
 
-**数据格式**：单链路观测 `[1][n_subcarriers]` - 适配单 ESP32 节点场景
+### 2.3 parse_node_positions - 节点位置解析
 
-### 2.3 single_link_config - 单链路配置
-
-**目的**：为单 ESP32 节点（单链路）场景创建 FieldModelConfig
-
-**重要性**：避免 `DimensionMismatch` 错误 - FieldModel 默认期望多链路输入
-
-### 2.4 parse_node_positions - 节点位置解析
-
-**目的**：解析多静态融合所需的节点三维坐标
+**目的**：解析用户配置的多静态节点坐标，用于空间定位和多链路融合
 
 **输入格式**：`"x,y,z;x,y,z;..."`（分号分隔的三元组）
 
-**容错设计**：格式错误的条目被跳过并记录警告，不中断解析
-
 ## 3. 具体技术实现
 
-### 3.1 关键数据结构
+### 3.1 核心数据结构
 
 ```rust
-// 占用估计窗口大小
-const OCCUPANCY_WINDOW: usize = 50;  // ~2.5s at 20Hz
+// 模块级常量
+const OCCUPANCY_WINDOW: usize = 50;    // 用于微扰提取的帧窗口大小
+const ENERGY_THRESH_2: f64 = 12.0;     // 检测第2人的能量阈值
+const ENERGY_THRESH_3: f64 = 25.0;     // 检测第3人的能量阈值
 
-// 能量阈值（基于经验调优）
-const ENERGY_THRESH_2: f64 = 12.0;
-const ENERGY_THRESH_3: f64 = 25.0;
+// FieldModel 配置（单链路模式）
+pub fn single_link_config() -> FieldModelConfig {
+    FieldModelConfig {
+        n_links: 1,  // 关键：避免 DimensionMismatch 错误
+        ..FieldModelConfig::default()
+    }
+}
 ```
 
-### 3.2 关键流程
+### 3.2 关键算法流程
 
-#### 3.2.1 占用估计流程
+#### 3.2.1 分层人数估计流程
 
 ```rust
 pub fn occupancy_or_fallback(
     field: &FieldModel,
-    frame_history: &VecDeque<Vec<f64>>,  // 最近帧历史
-    smoothed_score: f64,                  // 平滑后的检测分数
-    prev_count: usize,                    // 上一帧人数
+    frame_history: &VecDeque<Vec<f64>>,
+    smoothed_score: f64,
+    prev_count: usize,
 ) -> usize {
     match field.status() {
         CalibrationStatus::Fresh | CalibrationStatus::Stale => {
-            // 1. 收集最近 OCCUPANCY_WINDOW 帧
-            let frames: Vec<Vec<f64>> = frame_history
-                .iter().rev().take(OCCUPANCY_WINDOW).cloned().collect();
+            // 1. 收集最近 50 帧
+            let frames = frame_history.iter().rev().take(50).cloned().collect();
             
-            if frames.is_empty() {
-                return score_to_person_count(smoothed_score, prev_count);
-            }
-            
-            // 2. 尝试特征值方法（最准确）
+            // 2. 尝试特征值方法
             match field.estimate_occupancy(&frames) {
                 Ok(count) => return count,
-                Err(_) => {} // 失败则继续
+                Err(_) => {} // 降级到微扰能量
             }
             
-            // 3. 回退到扰动能量阈值
-            let observation = vec![frames[0].clone()];  // [n_links=1][n_sc]
+            // 3. 微扰能量阈值法
+            let observation = vec![frames[0].clone()]; // [n_links=1][n_subcarriers]
             match field.extract_perturbation(&observation) {
                 Ok(perturbation) => {
-                    // 根据总能量判断人数
-                    if perturbation.total_energy > ENERGY_THRESH_3 { 3 }
-                    else if perturbation.total_energy > ENERGY_THRESH_2 { 2 }
-                    else if perturbation.total_energy > 1.0 { 1 }
-                    else { 0 }
+                    match perturbation.total_energy {
+                        e if e > 25.0 => 3,
+                        e if e > 12.0 => 2,
+                        e if e > 1.0 => 1,
+                        _ => 0,
+                    }
                 }
                 Err(_) => score_to_person_count(smoothed_score, prev_count)
             }
@@ -122,21 +118,21 @@ pub fn occupancy_or_fallback(
 }
 ```
 
-#### 3.2.2 校准数据供给流程
+#### 3.2.2 校准数据喂养流程
 
 ```rust
 pub fn maybe_feed_calibration(
     field: &mut FieldModel,
     frame_history: &VecDeque<Vec<f64>>
 ) {
-    // 仅在收集阶段执行
+    // 仅在收集状态执行
     if field.status() != CalibrationStatus::Collecting {
         return;
     }
     
     if let Some(latest) = frame_history.back() {
-        // 包装为单链路观测
-        let observations = vec![latest.clone()];  // [1][n_subcarriers]
+        // 包装为单链路观测格式
+        let observations = vec![latest.clone()]; // [1][n_subcarriers]
         if let Err(e) = field.feed_calibration(&observations) {
             tracing::debug!("FieldModel calibration feed: {e}");
         }
@@ -144,243 +140,342 @@ pub fn maybe_feed_calibration(
 }
 ```
 
-#### 3.2.3 节点位置解析流程
+### 3.3 物理模型原理
+
+#### SVD 特征值分解基础
+
+```
+FieldModel 核心算法（在 wifi-densepose-signal crate 中实现）：
+
+1. 校准阶段（空房间）：
+   - 收集 M 帧 CSI 数据，每帧 N 个子载波
+   - 构建协方差矩阵 C = X^T X / M，其中 X ∈ R^(M×N)
+   - SVD 分解：C = U Σ V^T
+   - 前 K 个特征向量构成环境基（environmental modes）
+
+2. 运行时分解：
+   - 新观测 x ∈ R^N
+   - 投影到环境基：x_proj = Σ (x·u_i) u_i
+   - 微扰残差：x_pert = x - x_proj
+   - 微扰能量：E = ||x_pert||²
+
+3. 人数估计：
+   - 微扰能量与人体数量正相关
+   - 使用阈值或回归模型映射能量→人数
+```
+
+#### 能量阈值设定依据
 
 ```rust
-pub fn parse_node_positions(input: &str) -> Vec<[f32; 3]> {
-    if input.is_empty() { return Vec::new(); }
-    
-    input
-        .split(';')  // 分号分隔多个节点
-        .enumerate()
-        .filter_map(|(idx, triplet)| {
-            let parts: Vec<&str> = triplet.split(',').collect();
-            if parts.len() != 3 {
-                tracing::warn!("Skipping malformed entry {idx}: '{triplet}'");
-                return None;
-            }
-            // 尝试解析三个坐标
-            match (parts[0].parse::<f32>(), 
-                   parts[1].parse::<f32>(), 
-                   parts[2].parse::<f32>()) {
-                (Ok(x), Ok(y), Ok(z)) => Some([x, y, z]),
-                _ => {
-                    tracing::warn!("Skipping unparseable entry {idx}: '{triplet}'");
-                    None
-                }
-            }
-        })
-        .collect()
-}
+const ENERGY_THRESH_2: f64 = 12.0;
+const ENERGY_THRESH_3: f64 = 25.0;
 ```
 
-### 3.3 FieldModel 状态机交互
-
-```
-CalibrationStatus::Uncalibrated
-        ↓ feed_calibration()
-CalibrationStatus::Collecting
-        ↓ finalize_calibration()
-CalibrationStatus::Fresh ──→ CalibrationStatus::Stale ──→ CalibrationStatus::Expired
-        (0-12h)                    (12-24h)                    (>24h)
-```
+这些阈值基于经验校准：
+- **空房间**：微扰能量 ≈ 0（仅有环境噪声）
+- **1人**：微扰能量 1-12（身体对信号的中等程度扰动）
+- **2人**：微扰能量 12-25（多个身体产生的叠加扰动）
+- **3人+**：微扰能量 > 25（显著的信号扰动）
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 内部依赖
+### 4.1 模块依赖
 
 ```
 field_bridge.rs
-├── field_model.rs (wifi-densepose-signal)  # FieldModel, CalibrationStatus
-└── main.rs (sensing-server)                # score_to_person_count
+├── wifi-densepose-signal::ruvsense::field_model
+│   ├── FieldModel          (核心场模型)
+│   ├── FieldModelConfig    (配置结构)
+│   ├── CalibrationStatus   (校准状态枚举)
+│   └── Perturbation        (微扰结果)
+└── main.rs
+    └── score_to_person_count  (启发式人数估计)
 ```
 
-### 4.2 外部调用方
+### 4.2 调用链分析
 
-```
-main.rs
-├── field_bridge::occupancy_or_fallback()   # 每帧调用估计人数
-├── field_bridge::maybe_feed_calibration()  # 校准期间调用
-└── field_bridge::parse_node_positions()    # 启动时解析配置
+#### 人数估计调用链（来自 main.rs）
+```rust
+// AppStateInner::person_count()
+fn person_count(&self) -> usize {
+    match self.field_model.as_ref() {
+        Some(fm) => {
+            // 选择帧历史（全局或最近节点）
+            let history = if !self.frame_history.is_empty() {
+                &self.frame_history
+            } else {
+                // 从 node_states 获取最近节点的历史
+                self.node_states.values()
+                    .max_by_key(|ns| ns.last_frame_time)
+                    .map(|ns| &ns.frame_history)
+                    .unwrap_or(&self.frame_history)
+            };
+            
+            // 调用桥接层
+            field_bridge::occupancy_or_fallback(
+                fm, history, 
+                self.smoothed_person_score, 
+                self.prev_person_count
+            )
+        }
+        None => score_to_person_count(self.smoothed_person_score, self.prev_person_count)
+    }
+}
 ```
 
-### 4.3 调用链详情
-
-**主循环中的占用估计**：
-```
-main.rs:tokio::spawn(async move { ... })  // 主处理循环
-    └── process_csi_frame()
-        ├── field_bridge::occupancy_or_fallback()
-        │   ├── field.status() 检查
-        │   ├── field.estimate_occupancy()  [field_model.rs]
-        │   │   └── 特征值分解 (需 eigenvalue 特性)
-        │   ├── field.extract_perturbation()  [field_model.rs]
-        │   │   └── SVD 投影计算
-        │   └── score_to_person_count()  [main.rs]
-        └── 更新 SensingUpdate.person_count
+#### 校准喂养调用链
+```rust
+// ESP32 UDP 帧处理流程
+parse_esp32_frame() → 
+    extract_features_from_frame() →
+        maybe_feed_calibration(&mut field_model, &frame_history)
 ```
 
-**校准流程**：
-```
-main.rs:handle_calibration_command()
-    └── field_bridge::maybe_feed_calibration()
-        └── field.feed_calibration()  [field_model.rs]
-            └── WelfordStats::update()  # 在线统计更新
+### 4.3 配置解析流程
+
+```rust
+// CLI 参数解析
+--node-positions "0,0,1.5;3,0,1.5;1.5,3,1.5"
+    ↓
+parse_node_positions(input)
+    ↓
+vec![
+    [0.0, 0.0, 1.5],   // 节点 0 坐标
+    [3.0, 0.0, 1.5],   // 节点 1 坐标
+    [1.5, 3.0, 1.5],   // 节点 2 坐标
+]
 ```
 
 ## 5. 依赖与外部交互
 
-### 5.1 模块依赖
+### 5.1 外部 Crate 依赖
 
-| 依赖模块 | 使用内容 | 用途 |
-|---------|---------|------|
-| `wifi-densepose-signal::field_model` | `FieldModel`, `FieldModelConfig`, `CalibrationStatus`, `BodyPerturbation` | 物理场模型核心 |
-| `main.rs` | `score_to_person_count()` | 回退计数方法 |
+| Crate | 模块 | 用途 |
+|-------|------|------|
+| wifi-densepose-signal | `ruvsense::field_model` | 核心场模型实现 |
+| tracing | `debug!`, `warn!` | 日志记录 |
 
-### 5.2 数据流
+### 5.2 FieldModel API 详解
 
+```rust
+// 来自 wifi-densepose-signal crate
+
+pub struct FieldModel {
+    // 内部状态
+}
+
+impl FieldModel {
+    /// 获取当前校准状态
+    pub fn status(&self) -> CalibrationStatus;
+    
+    /// 喂养校准数据
+    /// observations: [n_links][n_subcarriers]
+    pub fn feed_calibration(&mut self, observations: &[Vec<f64>]) 
+        -> Result<(), FieldModelError>;
+    
+    /// 估计人数（使用特征值方法）
+    /// frames: 时间窗口内的帧序列
+    pub fn estimate_occupancy(&self, frames: &[Vec<f64>]) 
+        -> Result<usize, FieldModelError>;
+    
+    /// 提取微扰能量
+    /// observation: [n_links][n_subcarriers]
+    pub fn extract_perturbation(&self, observation: &[Vec<f64>]) 
+        -> Result<Perturbation, FieldModelError>;
+}
+
+pub enum CalibrationStatus {
+    Uninitialized,  // 未初始化
+    Collecting,     // 正在收集校准数据
+    Fresh,          // 刚校准完成
+    Stale,          // 校准数据已过期
+}
+
+pub struct Perturbation {
+    pub total_energy: f64,
+    pub mode_energies: Vec<f64>,  // 各特征模式的能量分布
+}
 ```
-ESP32 CSI 帧
-    ↓ UDP 接收
-main.rs:frame_history (VecDeque<Vec<f64>>)
-    ↓ 每 100ms tick
-field_bridge::occupancy_or_fallback()
-    ├─→ FieldModel::estimate_occupancy()
-    │       ↓ 特征值分析
-    │   人数估计 (0-N)
-    │
-    ├─→ FieldModel::extract_perturbation()
-    │       ↓ 扰动能量计算
-    │   total_energy → 阈值判断
-    │
-    └─→ score_to_person_count()
-            ↓ 启发式规则
-        人数估计
-```
 
-### 5.3 配置接口
+### 5.3 与主程序的状态同步
 
-**环境变量**：
-```bash
-SENSING_NODE_POSITIONS="0,0,1.5;3,0,1.5;1.5,3,1.5"  # 三个节点位置
-```
+```rust
+// main.rs 中的 FieldModel 生命周期
 
-**CLI 参数**（main.rs）：
-```bash
-sensing-server --calibrate  # 启动校准模式
+// 1. 初始化（--calibrate 标志）
+if args.calibrate {
+    let config = field_bridge::single_link_config();
+    state.field_model = Some(FieldModel::new(config));
+    // 状态自动变为 Collecting
+}
+
+// 2. 运行时更新
+// 每帧调用 maybe_feed_calibration() 喂养数据
+// 当收集足够数据后，状态自动变为 Fresh
+
+// 3. 使用
+// person_count() 根据状态选择估计方法
+
+// 4. 过期处理
+// 校准数据随时间过期（Stale），需要重新校准
 ```
 
 ## 6. 风险、边界与改进建议
 
 ### 6.1 已知风险
 
-| 风险 | 影响 | 缓解措施 |
-|-----|------|---------|
-| **硬编码能量阈值** | 不同环境下准确性差异 | 阈值应基于校准数据自适应 |
-| **单链路限制** | 多 ESP32 场景下精度下降 | 需扩展支持多链路配置 |
-| **特征值特性依赖** | 无 BLAS 时 estimate_occupancy 不可用 | 提供清晰的回退路径 |
-| **帧历史内存** | 长期运行内存增长 | VecDeque 有界，但 50 帧可能不足 |
-| **空输入处理** | parse_node_positions 返回空 Vec | 调用方需检查长度 |
+| 风险 | 严重程度 | 说明 |
+|------|----------|------|
+| 单链路假设限制 | 中 | 当前 `single_link_config()` 固定 n_links=1，多节点部署时可能丢失信息 |
+| 硬编码阈值 | 中 | ENERGY_THRESH_2/3 是经验值，不同环境可能需要调整 |
+| 校准依赖 | 高 | 需要空房间状态进行校准，实际部署中可能难以满足 |
+| 维度不匹配 | 低 | 子载波数量变化会导致 DimensionMismatch 错误 |
 
 ### 6.2 边界条件
 
-1. **空帧历史**：`occupancy_or_fallback()` 在 `frames.is_empty()` 时立即回退
-2. **FieldModel 未校准**：所有方法回退到 `score_to_person_count()`
-3. **解析错误**：`parse_node_positions()` 跳过错误条目，可能返回空或部分结果
-4. **能量阈值边界**：`total_energy > 1.0` 区分 0/1 人，阈值以下可能误判
+```rust
+// 1. 空帧历史
+occupancy_or_fallback(field, &VecDeque::new(), score, prev) 
+    → 返回 score_to_person_count(score, prev)
+
+// 2. 校准中状态
+field.status() == CalibrationStatus::Collecting
+    → 直接返回启发式结果
+
+// 3. 微扰提取失败
+extract_perturbation() 返回 Err
+    → 降级到启发式方法
+
+// 4. 节点位置解析失败
+parse_node_positions("abc;1,2,3") 
+    → 跳过无效条目，返回 vec![[1.0, 2.0, 3.0]]
+
+// 5. 能量阈值边界
+perturbation.total_energy == 12.0 
+    → 判定为 2 人（使用 > 而非 >=）
+```
 
 ### 6.3 改进建议
 
 #### 短期（高优先级）
 
-1. **自适应能量阈值**：
+1. **自适应阈值**：
    ```rust
-   // 当前：硬编码常量
+   // 当前：硬编码阈值
    const ENERGY_THRESH_2: f64 = 12.0;
    
-   // 建议：基于校准数据动态计算
-   pub fn compute_adaptive_thresholds(field: &FieldModel) -> (f64, f64) {
-       let baseline_energy = field.get_baseline_energy();
-       (baseline_energy * 3.0, baseline_energy * 6.0)
+   // 改进：基于校准数据动态计算
+   pub fn compute_thresholds(&self, calibration_data: &[Vec<f64>]) -> Thresholds {
+       let mean_energy = compute_mean_perturbation(calibration_data);
+       Thresholds {
+           one_person: mean_energy * 2.0,
+           two_person: mean_energy * 5.0,
+           three_person: mean_energy * 10.0,
+       }
    }
    ```
 
 2. **多链路支持**：
    ```rust
-   // 当前：强制单链路
+   // 当前：固定单链路
    pub fn single_link_config() -> FieldModelConfig
    
-   // 建议：根据实际节点数配置
-   pub fn multi_link_config(n_links: usize) -> FieldModelConfig
+   // 改进：根据节点数量动态配置
+   pub fn multi_link_config(n_nodes: usize) -> FieldModelConfig {
+       FieldModelConfig {
+           n_links: n_nodes,
+           // ...
+       }
+   }
    ```
 
-3. **配置化窗口大小**：
+3. **校准质量评估**：
    ```rust
-   // 当前：硬编码 50 帧
-   const OCCUPANCY_WINDOW: usize = 50;
-   
-   // 建议：基于帧率动态调整
-   pub struct OccupancyConfig {
-       window_duration_ms: u64,  // 默认 2500ms
-       sample_rate_hz: u64,      // 默认 20Hz
+   pub fn calibration_quality(&self) -> f64 {
+       // 基于校准数据的方差、信噪比等指标
+       // 返回质量分数，低于阈值时提示重新校准
    }
    ```
 
 #### 中期（中优先级）
 
-4. **置信度输出**：
+4. **在线自适应**：
+   - 当前：校准后阈值固定
+   - 改进：运行时根据环境变化自动调整阈值
+   - 使用滑动窗口统计更新基线
+
+5. **不确定性量化**：
    ```rust
    pub struct OccupancyEstimate {
        pub count: usize,
-       pub confidence: f32,      // 基于能量与阈值的距离
-       pub method: OccupancyMethod,  // Eigenvalue | Perturbation | Heuristic
+       pub confidence: f64,      // 估计置信度
+       pub alternative: Vec<(usize, f64)>, // 备选假设及概率
    }
    ```
 
-5. **历史平滑**：
-   - 实现滑动窗口中值滤波避免瞬时跳变
-   - 考虑运动趋势预测
-
-6. **校准进度报告**：
-   ```rust
-   pub fn calibration_progress(field: &FieldModel) -> f32 {
-       field.calibration_frame_count() as f32 / 
-       field.config().min_calibration_frames as f32
-   }
-   ```
+6. **多模型融合**：
+   - 结合场模型、启发式方法和 ML 模型的输出
+   - 使用贝叶斯融合或简单投票机制
 
 #### 长期（低优先级）
 
-7. **机器学习增强**：
-   - 用轻量级分类器（如决策树）替代固定阈值
-   - 在线学习适应特定环境
+7. **无校准初始化**：
+   - 研究无需空房间校准的初始化方法
+   - 可能方向：迁移学习、元学习
 
-8. **多模态融合**：
-   - 结合 RSSI、相位信息提高精度
-   - 与其他传感器（PIR、摄像头）融合
+8. **物理模型增强**：
+   - 引入 Fresnel 区模型提高定位精度
+   - 结合多静态几何进行 3D 定位
 
-### 6.4 测试覆盖
+### 6.4 测试覆盖分析
 
 当前测试覆盖：
-- ✅ `parse_node_positions` 正常解析
-- ✅ 空输入处理
-- ✅ 无效条目跳过
-- ✅ 部分有效输入
+```rust
+#[cfg(test)]
+mod tests {
+    fn test_parse_node_positions()           // ✓ 正常解析
+    fn test_parse_node_positions_empty()     // ✓ 空输入
+    fn test_parse_node_positions_invalid()   // ✓ 无效条目
+    fn test_parse_node_positions_partial_triplet() // ✓ 部分三元组
+}
+```
 
-**建议补充**：
-- `occupancy_or_fallback` 各分支覆盖（需 mock FieldModel）
-- 能量阈值边界测试
-- 多链路场景测试
-- 长时间运行稳定性测试
+缺失测试场景：
+```rust
+#[test]
+fn test_occupancy_or_fallback_fresh() {
+    // 测试 Fresh 状态下的完整流程
+}
 
-### 6.5 性能考虑
+#[test]
+fn test_occupancy_or_fallback_estimate_failure() {
+    // 测试 estimate_occupancy 失败时的降级
+}
 
-| 操作 | 复杂度 | 优化建议 |
-|-----|-------|---------|
-| `occupancy_or_fallback` | O(OCCUPANCY_WINDOW × n_subcarriers) | 预分配 Vec 避免重复分配 |
-| `maybe_feed_calibration` | O(n_subcarriers) | 无显著瓶颈 |
-| `parse_node_positions` | O(n_nodes) | 仅在启动调用，无需优化 |
+#[test]
+fn test_perturbation_threshold_boundary() {
+    // 测试能量阈值边界条件
+    // energy = 1.0, 1.0001, 11.999, 12.0, 12.001, etc.
+}
 
-**内存占用**：
-- `frame_history`：50 帧 × 56 子载波 × 8 字节 ≈ 22KB（单链路）
-- 建议监控实际使用，必要时调整窗口大小
+#[test]
+fn test_calibration_feed_while_not_collecting() {
+    // 测试非 Collecting 状态下喂养被忽略
+}
+```
+
+### 6.5 性能特征
+
+| 操作 | 时间复杂度 | 估计延迟 |
+|------|-----------|---------|
+| occupancy_or_fallback（特征值路径） | O(N² × M) | ~5-10 ms |
+| occupancy_or_fallback（微扰路径） | O(N) | ~0.1 ms |
+| occupancy_or_fallback（启发式路径） | O(1) | ~0.01 ms |
+| parse_node_positions | O(L) | ~1 μs |
+
+其中：
+- N = 子载波数量（通常 56）
+- M = 帧窗口大小（50）
+- L = 输入字符串长度
+
+**注**：特征值路径的延迟主要来自 SVD 分解，在大规模部署时可能需要优化。

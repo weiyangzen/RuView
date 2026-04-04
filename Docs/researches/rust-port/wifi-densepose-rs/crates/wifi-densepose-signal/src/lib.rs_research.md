@@ -1,50 +1,47 @@
-# lib.rs 深度研究文档
+# lib.rs 研究文档
 
 ## 场景与职责
 
-`lib.rs` 是 `wifi-densepose-signal` crate 的**库入口模块**，承担以下核心职责：
+本文件是 `wifi-densepose-signal` crate 的库入口点，定义了整个信号处理库的公共 API 和模块结构。该 crate 是 WiFi-DensePose Rust 移植项目的核心组件，负责 WiFi CSI (Channel State Information) 信号的预处理、特征提取和运动检测。
 
-1. **模块组织**：声明并导出信号处理相关的所有子模块
-2. **公共接口聚合**：通过 `pub use` 将各模块的核心类型提升到库顶层
-3. **错误统一**：定义跨模块的 `SignalError` 统一错误类型
-4. **Prelude 模式**：提供便捷的预导入模块，简化用户代码
-
-**架构定位**：作为信号处理层的门面（Facade），为上层应用提供统一的 CSI 信号处理 API。
+**核心职责：**
+- 模块组织和公共接口暴露
+- 统一错误类型定义 (`SignalError`)
+- 便捷导入的 Prelude 模块
+- 库版本管理
 
 ## 功能点目的
 
-### 1. 子模块声明与组织
-- **目的**：将信号处理功能划分为内聚的模块单元
-- **模块列表**：
-  - `bvp`: 血容量脉搏（Blood Volume Pulse）处理
-  - `csi_processor`: CSI 数据预处理与加工
-  - `csi_ratio`: CSI 比值计算
-  - `features`: 特征提取（幅度、相位、相关、多普勒、PSD）
-  - `fresnel`: 菲涅尔区分析
-  - `hampel`: Hampel 滤波器（异常值检测）
-  - `hardware_norm`: 硬件归一化（ADR-027）
-  - `motion`: 运动检测与人体存在检测
-  - `phase_sanitizer`: 相位净化（解缠绕、平滑）
-  - `ruvsense`: RuvSense 专有算法
-  - `spectrogram`: 时频谱图生成
-  - `subcarrier_selection`: 子载波选择
+### 1. 模块组织 (Module Organization)
+将信号处理功能划分为 12 个独立模块，每个模块负责特定的信号处理任务：
+- `bvp`: 血容量脉搏信号处理
+- `csi_processor`: CSI 数据预处理和主处理流程
+- `csi_ratio`: CSI 比率计算
+- `features`: 特征提取（幅度、相位、相关、多普勒、PSD）
+- `fresnel`: 菲涅尔区分析
+- `hampel`: Hampel 滤波器（异常值检测）
+- `hardware_norm`: 跨硬件归一化
+- `motion`: 运动检测和人体存在检测
+- `phase_sanitizer`: 相位清洗（解缠绕、平滑、滤波）
+- `ruvsense`: RuVSense 特定处理
+- `spectrogram`: 时频谱图生成
+- `subcarrier_selection`: 子载波选择
 
-### 2. 公共类型重导出
-- **目的**：减少用户导入路径深度，提升 API 可用性
-- **策略**：将最常用的类型直接暴露在 `wifi_densepose_signal` 命名空间下
+### 2. 公共类型重导出 (Public Re-exports)
+为常用类型提供便捷的导入路径，避免用户需要深入了解模块结构。
 
-### 3. 统一错误处理
-- **目的**：将各模块的特定错误类型统一到 `SignalError` 枚举
-- **实现**：使用 `thiserror` 的 `#[from]` 派生实现自动转换
+### 3. 统一错误处理 (Unified Error Handling)
+定义 `SignalError` 枚举，统一封装各模块的错误类型，便于上层应用处理。
 
-### 4. Prelude 模式
-- **目的**：提供 `use wifi_densepose_signal::prelude::*` 一键导入常用类型
-- **设计**：包含 CSI 处理、特征提取、运动检测的核心类型
+### 4. Prelude 模块
+提供 `prelude` 子模块，包含最常用的类型导入，简化用户代码。
 
 ## 具体技术实现
 
-### 模块声明
+### 模块声明与结构
+
 ```rust
+// 模块声明（公开）
 pub mod bvp;
 pub mod csi_processor;
 pub mod csi_ratio;
@@ -59,9 +56,10 @@ pub mod spectrogram;
 pub mod subcarrier_selection;
 ```
 
-### 类型重导出
+### 核心类型重导出
+
 ```rust
-// CSI 处理器类型
+// CSI 处理类型
 pub use csi_processor::{
     CsiData, CsiDataBuilder, CsiPreprocessor, CsiProcessor, CsiProcessorConfig,
     CsiProcessorConfigBuilder, CsiProcessorError,
@@ -83,13 +81,14 @@ pub use hardware_norm::{
     AmplitudeStats, CanonicalCsiFrame, HardwareNormError, HardwareNormalizer, HardwareType,
 };
 
-// 相位净化类型
+// 相位清洗类型
 pub use phase_sanitizer::{
     PhaseSanitizationError, PhaseSanitizer, PhaseSanitizerConfig, UnwrappingMethod,
 };
 ```
 
 ### 统一错误类型
+
 ```rust
 #[derive(Debug, thiserror::Error)]
 pub enum SignalError {
@@ -112,11 +111,12 @@ pub enum SignalError {
     DataValidation(String),
 }
 
-// 类型别名简化
+// 便捷类型别名
 pub type Result<T> = std::result::Result<T, SignalError>;
 ```
 
 ### Prelude 模块
+
 ```rust
 pub mod prelude {
     pub use crate::csi_processor::{CsiData, CsiProcessor, CsiProcessorConfig};
@@ -127,133 +127,123 @@ pub mod prelude {
 }
 ```
 
-### 版本常量
-```rust
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-```
-
 ## 关键代码路径与文件引用
 
-### 当前文件关键行号
+### 文件结构
 
-| 功能 | 行号 | 说明 |
-|------|------|------|
-| 模块声明 | 34-45 | 12 个子模块的 `pub mod` 声明 |
-| CSI 处理器导出 | 48-51 | `csi_processor` 类型重导出 |
-| 特征提取导出 | 52-55 | `features` 类型重导出 |
-| 运动检测导出 | 56-58 | `motion` 类型重导出 |
-| 硬件归一化导出 | 59-61 | `hardware_norm` 类型重导出 |
-| 相位净化导出 | 62-64 | `phase_sanitizer` 类型重导出 |
-| 版本常量 | 67 | `CARGO_PKG_VERSION` 编译期注入 |
-| `SignalError` 定义 | 73-98 | 统一错误枚举 |
-| `Result` 类型别名 | 70 | 简化返回类型签名 |
-| Prelude 模块 | 101-107 | 便捷导入集合 |
+| 模块 | 文件路径 | 功能描述 |
+|------|----------|----------|
+| bvp | `src/bvp.rs` | 血容量脉搏信号处理 |
+| csi_processor | `src/csi_processor.rs` | CSI 数据预处理 |
+| csi_ratio | `src/csi_ratio.rs` | CSI 比率计算 |
+| features | `src/features.rs` | 特征提取 |
+| fresnel | `src/fresnel.rs` | 菲涅尔区分析 |
+| hampel | `src/hampel.rs` | Hampel 滤波器 |
+| hardware_norm | `src/hardware_norm.rs` | 硬件归一化 |
+| motion | `src/motion.rs` | 运动检测 |
+| phase_sanitizer | `src/phase_sanitizer.rs` | 相位清洗 |
+| ruvsense | `src/ruvsense.rs` | RuVSense 处理 |
+| spectrogram | `src/spectrogram.rs` | 时频谱图 |
+| subcarrier_selection | `src/subcarrier_selection.rs` | 子载波选择 |
 
-### 模块依赖图
+### 依赖关系
 
 ```
-lib.rs (门面)
-├── csi_processor
-│   └── 被 features, motion 依赖
-├── features
-│   └── 被 motion 依赖
-├── motion
-│   └── 依赖 features, csi_processor
-├── phase_sanitizer
-│   └── 独立模块
-├── hardware_norm
-│   └── 独立模块
-├── spectrogram
-│   └── 依赖 rustfft, ruvector-attn-mincut
-├── subcarrier_selection
-│   └── 依赖 ruvector-mincut
-└── 其他模块 (bvp, csi_ratio, fresnel, hampel, ruvsense)
+lib.rs (入口)
+  ├── csi_processor ──→ features
+  │       │                │
+  │       └────────────────┘
+  │
+  ├── phase_sanitizer ←── hardware_norm
+  │
+  ├── motion ←────────── features
+  │
+  ├── spectrogram
+  │
+  └── subcarrier_selection ←── ruvector-mincut
 ```
 
 ## 依赖与外部交互
 
-### 内部模块依赖
-- **csi_processor**: 提供基础 CSI 数据结构
-- **features**: 依赖 `csi_processor::CsiData`
-- **motion**: 依赖 `features::CsiFeatures`
+### 外部 Crate 依赖
 
-### 外部 Crate 依赖（通过 workspace）
+| Crate | 用途 |
+|-------|------|
+| `thiserror` | 错误派生宏 |
+| `serde` | 序列化/反序列化 |
+| `serde_json` | JSON 处理 |
+| `chrono` | 时间戳处理 |
+| `ndarray` | N 维数组操作 |
+| `ndarray-linalg` | 线性代数运算（可选） |
+| `rustfft` | FFT 计算 |
+| `num-complex` | 复数运算 |
+| `num-traits` | 数值 trait |
+| `ruvector-mincut` | 最小割算法 |
+| `ruvector-attn-mincut` | 注意力门控 |
+| `ruvector-attention` | 注意力机制 |
+| `ruvector-solver` | 求解器 |
+| `midstreamer-temporal-compare` | 时序比较 |
+| `midstreamer-attractor` | 吸引子分析 |
+| `wifi-densepose-core` | 核心类型 |
+
+### Feature Flags
+
 ```toml
-# 核心依赖（通过 Cargo.toml）
-thiserror = "..."  # 错误处理
-serde = "..."      # 序列化
-chrono = "..."     # 时间戳
-ndarray = "..."    # 数值数组
-rustfft = "..."    # FFT 计算
-num-complex = "..." # 复数运算
-ruvector-mincut = "..."      # 图割算法
-ruvector-attn-mincut = "..." # 注意力门控
+[features]
+default = ["eigenvalue"]
+eigenvalue = ["ndarray-linalg"]  # 启用基于特征值的人数统计
 ```
 
-### 被调用方（调用者）
-- **wifi-densepose-core**: 核心 crate 可能依赖此信号处理 crate
-- **上层应用**: 通过 `use wifi_densepose_signal::prelude::*` 使用
+- 启用 `eigenvalue`: 使用 BLAS 加速的特征值分解
+- 禁用 `eigenvalue`: 使用对角线回退算法（无 BLAS 依赖）
 
 ## 风险、边界与改进建议
 
-### 已知风险
+### 当前限制
 
 1. **错误类型不完全覆盖**
-   - 风险：`FeatureExtraction` 和 `MotionDetection` 使用 `String` 而非结构化错误
-   - 影响：错误处理不够类型安全，匹配困难
+   - `FeatureExtraction` 和 `MotionDetection` 使用简单的 `String` 错误
+   - 建议定义专门的错误类型以获得更好的类型安全
 
-2. **Prelude 膨胀风险**
-   - 风险：随着功能增加，prelude 可能变得过于庞大
-   - 影响：命名空间污染，编译时间增加
+2. **Prelude 模块范围**
+   - 当前 prelude 只包含最基础的类型
+   - 对于高级用户可能需要导入更多类型
 
-3. **模块可见性一致性问题**
-   - 风险：所有模块都是 `pub mod`，内部实现细节可能泄露
-   - 建议：某些内部工具模块可考虑 `pub(crate)`
-
-### 边界条件
-
-| 边界条件 | 处理方式 | 说明 |
-|----------|----------|------|
-| 版本获取 | `env!("CARGO_PKG_VERSION")` | 编译期宏，不会失败 |
-| 错误转换 | `#[from]` 派生 | 自动实现 `From` trait |
-| 空 preludes | 当前无 | prelude 中所有类型都有效 |
+3. **模块间依赖复杂**
+   - `motion` 依赖 `features`
+   - `features` 依赖 `csi_processor`
+   - 形成依赖链，可能影响编译并行性
 
 ### 改进建议
 
-1. **结构化错误类型**
+1. **错误类型完善**
    ```rust
-   // 建议将 String 错误改为结构化
-   pub enum FeatureExtractionError {
-       InvalidInput { reason: String },
-       ComputationFailed { step: &'static str },
-       // ...
-   }
+   // 建议添加
+   #[derive(Debug, thiserror::Error)]
+   pub enum FeatureExtractionError { ... }
+   
+   #[derive(Debug, thiserror::Error)]
+   pub enum MotionDetectionError { ... }
    ```
 
-2. **分层 Prelude**
+2. **扩展 Prelude**
    ```rust
-   // 建议按功能分层
    pub mod prelude {
-       pub mod csi { /* CSI 相关 */ }
-       pub mod features { /* 特征相关 */ }
-       pub mod motion { /* 运动检测相关 */ }
+       // 添加更多常用类型
+       pub use crate::hardware_norm::{HardwareNormalizer, HardwareType};
+       pub use crate::spectrogram::{compute_spectrogram, SpectrogramConfig};
+       pub use crate::subcarrier_selection::{select_sensitive_subcarriers, SubcarrierSelectionConfig};
    }
    ```
 
-3. **模块可见性审查**
-   - 审查 `bvp`, `csi_ratio`, `fresnel` 等模块是否必须 `pub`
-   - 考虑将某些模块降级为 `pub(crate)`
+3. **版本兼容性**
+   - 当前使用 `env!("CARGO_PKG_VERSION")` 获取版本
+   - 建议添加 API 版本兼容性检查机制
 
-4. **文档示例增强**
-   - 当前文档示例是 `no_run`，建议添加可运行的完整示例
-   - 添加更多使用模式的代码片段
+4. **文档示例完善**
+   - 当前文档示例较为简单
+   - 建议添加完整的端到端使用示例
 
-5. **特性门控（Feature Gates）**
-   - 考虑为重型依赖（如 `ndarray-linalg`）添加可选特性
-   - 允许用户按需编译
-
-### 版本兼容性
-
-- **当前版本策略**：使用 `env!("CARGO_PKG_VERSION")` 暴露版本
-- **建议**：遵循语义化版本控制（SemVer）
-- **注意**：公共 API 变更需同步更新文档示例
+5. **性能基准测试**
+   - 已配置 `criterion` 基准测试框架
+   - 建议添加各模块的性能基准测试
