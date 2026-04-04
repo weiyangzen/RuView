@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:32:51 +0800
+Generated at: 2026-04-05 07:32:56 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -902,7 +902,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] scripts/publish-huggingface.py
 - [x] [FILE] scripts/publish-huggingface.sh
 - [x] [FILE] scripts/qemu-chaos-test.sh
-- [ ] [FILE] scripts/qemu-cli.sh
+- [x] [FILE] scripts/qemu-cli.sh
 - [ ] [FILE] scripts/qemu-esp32s3-test.sh
 - [ ] [FILE] scripts/qemu-mesh-test.sh
 - [x] [FILE] scripts/qemu-snapshot-test.sh
@@ -912,7 +912,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] scripts/rf-scan.js
 - [x] [FILE] scripts/rf-tomography.js
 - [x] [FILE] scripts/room-fingerprint.js
-- [ ] [FILE] scripts/seed_csi_bridge.py
+- [x] [FILE] scripts/seed_csi_bridge.py
 - [ ] [FILE] scripts/sleep-monitor.js
 - [x] [FILE] scripts/snn-csi-processor.js
 - [x] [FILE] scripts/stress-monitor.js
@@ -922,18 +922,18 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] scripts/swarm_presets/large_mesh.yaml
 - [x] [FILE] scripts/swarm_presets/line_relay.yaml
 - [x] [FILE] scripts/swarm_presets/ring_fault.yaml
-- [ ] [FILE] scripts/swarm_presets/smoke.yaml
+- [x] [FILE] scripts/swarm_presets/smoke.yaml
 - [ ] [FILE] scripts/swarm_presets/standard.yaml
 - [x] [FILE] scripts/through-wall-detector.js
 - [x] [FILE] scripts/train-camera-free.js
-- [ ] [FILE] scripts/train-ruvllm.js
+- [x] [FILE] scripts/train-ruvllm.js
 - [ ] [FILE] scripts/train-wiflow.js
 - [x] [FILE] scripts/training-config-sweep.json
 - [x] [FILE] scripts/validate_mesh_test.py
-- [ ] [FILE] scripts/validate_qemu_output.py
+- [x] [FILE] scripts/validate_qemu_output.py
 - [ ] [FILE] scripts/wiflow-model.js
-- [ ] [FILE] ui/app.js
-- [ ] [FILE] ui/components/DashboardTab.js
+- [x] [FILE] ui/app.js
+- [x] [FILE] ui/components/DashboardTab.js
 - [ ] [FILE] ui/components/HardwareTab.js
 - [ ] [FILE] ui/components/LiveDemoTab.js
 - [ ] [FILE] ui/components/ModelPanel.js

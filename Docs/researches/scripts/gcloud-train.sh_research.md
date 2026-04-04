@@ -1,138 +1,154 @@
 # GCloud GPU Training Script 研究文档
 
-## 场景与职责
-
-`gcloud-train.sh` 是 WiFi-DensePose 项目的云端训练编排脚本，用于在 Google Cloud Platform 上自动创建 GPU 虚拟机、运行 Rust 训练流水线、下载模型产物并清理资源。该脚本实现了完整的云端训练生命周期管理。
-
-**核心职责：**
-1. 按需创建配置优化的 GCloud GPU 实例
-2. 自动安装 NVIDIA 驱动、Rust 工具链和 PyTorch
-3. 支持单配置训练、超参数搜索和合成数据冒烟测试
-4. 自动下载训练产物（检查点、日志、模型）
-5. 训练完成后自动销毁 VM 以避免持续费用
-
-**适用场景：**
-- 大规模模型训练（需要 A100/H100）
-- 超参数搜索（并行运行多个配置）
-- 快速原型验证（L4 GPU）
-- 无本地 GPU 资源的开发者
+## 文件信息
+- **路径**: `scripts/gcloud-train.sh`
+- **大小**: 17,924 bytes
+- **类型**: Bash 自动化脚本
+- **关联项目**: WiFi-DensePose Rust 训练管道
 
 ---
 
-## 功能点目的
+## 1. 场景与职责
 
-### 1. GPU 配置映射
+### 1.1 使用场景
 
-脚本支持三种 GPU 类型，自动映射到对应的机器类型：
+`gcloud-train.sh` 是一个完整的云端 GPU 训练自动化脚本，用于在 Google Cloud Platform (GCP) 上执行 WiFi-DensePose 模型的训练任务。主要应用场景：
 
-| GPU 类型 | 机器类型 | 启动盘 | 成本估算 | 适用场景 |
-|----------|----------|--------|----------|----------|
-| L4 | g2-standard-8 | 200GB | ~$0.80/小时 | 原型、小批量搜索 |
-| A100 | a2-highgpu-1g | 300GB | ~$3.60/小时 | 完整训练 |
-| H100 | a3-highgpu-1g | 300GB | ~$11.00/小时 | 大批量、快速迭代 |
+1. **原型开发**: 使用 L4 GPU 进行快速迭代 (~$0.80/hr)
+2. **完整训练**: 使用 A100 40GB 进行生产级训练 (~$3.60/hr)
+3. **大规模实验**: 使用 H100 80GB 进行大批量快速迭代 (~$11.00/hr)
+4. **超参数搜索**: 自动化执行多配置训练任务
+5. **成本优化**: 自动创建/销毁 VM 避免持续计费
 
-### 2. 训练模式
+### 1.2 核心职责
+
+- 创建配置好的 GCloud VM 实例（GPU + 深度学习镜像）
+- 自动安装 Rust 工具链和系统依赖
+- 上传本地训练数据到云端
+- 执行单配置或超参数扫描训练
+- 下载训练产物（模型检查点、日志）
+- 自动清理 VM 资源（除非指定 `--keep-vm`）
+
+---
+
+## 2. 功能点目的
+
+### 2.1 GPU 配置映射
+
+脚本支持三种 GPU 类型，每种有不同的机器配置：
+
+| GPU 类型 | 加速器 | 机器类型 | 启动盘 | 适用场景 |
+|----------|--------|----------|--------|----------|
+| L4 | nvidia-l4 | g2-standard-8 | 200GB | 原型/小批量扫描 |
+| A100 | nvidia-tesla-a100 | a2-highgpu-1g | 300GB | 完整训练 |
+| H100 | nvidia-h100-80gb | a3-highgpu-1g | 300GB | 大批量/快速迭代 |
+
+### 2.2 训练模式
 
 | 模式 | 触发条件 | 行为 |
 |------|----------|------|
-| 单配置 | `--config file.json` | 使用指定配置文件训练 |
-| 超参数搜索 | `--sweep` | 运行 `training-config-sweep.json` 中的所有配置 |
-| 冒烟测试 | `--dry-run` | 使用合成数据快速验证 |
-| 默认 | 无参数 | 使用默认配置训练 |
+| **默认** | 无 `--config` | 使用内置默认配置训练 |
+| **单配置** | `--config FILE` | 使用指定 JSON 配置文件 |
+| **超参数扫描** | `--sweep` | 执行 `training-config-sweep.json` 中的所有配置 |
+| **干运行** | `--dry-run` | 使用合成数据进行冒烟测试 |
 
-### 3. 安全与成本保护
+### 2.3 超参数扫描配置
 
-- **自动关机**：设置 `shutdown -P +$((MAX_HOURS * 60))` 防止 VM 无限运行
-- **gcloud 认证检查**：验证用户已登录并设置项目
-- **可选保留**：`--keep-vm` 允许调试时保留实例
+关联文件 `scripts/training-config-sweep.json` 定义 10 个配置：
+
+```json
+{
+  "base": {
+    "num_subcarriers": 56,
+    "num_keypoints": 17,
+    "num_epochs": 50,
+    ...
+  },
+  "configs": [
+    {"_name": "baseline", "learning_rate": 1e-3, "batch_size": 8, ...},
+    {"_name": "low_lr_large_batch", "learning_rate": 1e-4, "batch_size": 16, ...},
+    {"_name": "high_lr_small_batch", "learning_rate": 2e-3, "batch_size": 4, ...},
+    // ... 共 10 个配置
+  ]
+}
+```
+
+扫描变量包括：
+- `learning_rate`: 1e-4 ~ 2e-3
+- `batch_size`: 4 ~ 16
+- `backbone_channels`: 128 ~ 256
+- `window_frames`: 50 ~ 100
+- `warmup_epochs`: 3 ~ 10
+- `lambda_kp/dp/tr`: 损失函数权重
 
 ---
 
-## 具体技术实现
+## 3. 具体技术实现
 
-### 启动脚本生成
-
-脚本动态生成 VM 启动脚本，执行以下初始化：
+### 3.1 VM 创建流程
 
 ```bash
-STARTUP_SCRIPT='
-#!/bin/bash
-set -euo pipefail
-
-# 1. 等待 NVIDIA 驱动
-for i in $(seq 1 60); do
-    if nvidia-smi &>/dev/null; then break; fi
-    sleep 5
-done
-
-# 2. 安装 Rust
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-
-# 3. 安装系统依赖
-apt-get install -y pkg-config libssl-dev cmake clang
-
-# 4. 配置 libtorch
-PYTORCH_LIB=$(python3 -c "import torch; print(torch.__path__[0] + '/lib')")
-export LIBTORCH=$PYTORCH_LIB
-'
-```
-
-### VM 创建参数
-
-```bash
+# 1. 创建 VM 实例
 gcloud compute instances create "$INSTANCE_NAME" \
     --machine-type="$MACHINE_TYPE" \
     --accelerator="type=$ACCELERATOR,count=1" \
     --image-family="common-cu121-ubuntu-2204" \
     --image-project="deeplearning-platform-release" \
     --boot-disk-size="${BOOT_DISK_GB}GB" \
-    --boot-disk-type="pd-ssd" \
-    --maintenance-policy=TERMINATE \
     --metadata="install-nvidia-driver=True" \
-    --scopes="default,storage-rw"
+    --metadata-from-file="startup-script=<(...)"
+
+# 2. 启动脚本执行
+#    - 等待 NVIDIA 驱动就绪
+#    - 安装 Rust 工具链
+#    - 安装系统依赖 (pkg-config, libssl-dev, cmake, clang)
+#    - 配置 LIBTORCH 环境
 ```
 
-**关键配置：**
-- 使用 Deep Learning VM 镜像（预装 CUDA）
-- `maintenance-policy=TERMINATE`：主机维护时终止（GPU VM 不支持迁移）
-- `storage-rw` 范围：允许访问 GCS 存储桶
+### 3.2 安全机制
 
-### 训练执行流程
-
-```
-训练流程
-├── 单配置模式
-│   └── train --config ~/train-config.json --cuda
-├── 超参数搜索模式
-│   ├── 读取 sweep-configs.json
-│   ├── 循环每个配置
-│   │   ├── 合并 base + config
-│   │   ├── 设置独立 checkpoint_dir
-│   │   └── 执行训练
-│   └── 收集所有结果
-└── 默认模式
-    └── train --cuda [--dry-run]
+```bash
+# 自动关机定时器（防止无限计费）
+sudo shutdown -P +$((MAX_HOURS * 60)) &
 ```
 
-**超参数搜索配置格式：**
-```json
-{
-  "base": { "num_epochs": 50, "seed": 42 },
-  "configs": [
-    {"_name": "baseline", "learning_rate": 1e-3, "batch_size": 8},
-    {"_name": "low_lr", "learning_rate": 1e-4, "batch_size": 16}
-  ]
-}
+默认最大运行时间：2 小时
+
+### 3.3 数据上传流程
+
+```bash
+# 本地 → 云端传输
+1. tar czf 压缩本地数据目录
+2. gcloud compute scp 上传到 VM
+3. 在 VM 上解压到 ~/wifi-densepose/data/
 ```
 
-### 产物下载
+### 3.4 训练执行流程
+
+**单配置模式**:
+```bash
+cd ~/wifi-densepose/rust-port/wifi-densepose-rs
+./target/release/train --config ~/train-config.json --cuda
+```
+
+**扫描模式**:
+```bash
+for i in $(seq 0 $((NUM_CONFIGS - 1))); do
+    # 提取配置 i
+    python3 -c "...提取并合并配置..."
+    # 执行训练
+    ./target/release/train --config /tmp/sweep_config_${i}.json --cuda
+    # 记录耗时
+done
+```
+
+### 3.5 产物下载流程
 
 ```bash
 # 在 VM 上打包
 tar czf ~/training-artifacts.tar.gz checkpoints/ logs/
 
 # 下载到本地
-LOCAL_RESULTS="training-results/${INSTANCE_NAME}"
 gcloud compute scp "${INSTANCE_NAME}:~/training-artifacts.tar.gz" \
     "${LOCAL_RESULTS}/"
 
@@ -142,148 +158,231 @@ tar xzf "${LOCAL_RESULTS}/training-artifacts.tar.gz" -C "$LOCAL_RESULTS/"
 
 ---
 
-## 关键代码路径与文件引用
+## 4. 关键代码路径与文件引用
 
-### 核心流程
-
-| 阶段 | 代码位置 | 功能 |
-|------|----------|------|
-| 参数解析 | 53-74 | 解析 CLI 参数 |
-| GPU 映射 | 78-94 | 定义 GPU 类型到机器类型的映射 |
-| 认证检查 | 131-136 | 验证 gcloud 登录状态 |
-| 启动脚本 | 142-203 | 生成 VM 初始化脚本 |
-| VM 创建 | 205-223 | 执行 gcloud compute instances create |
-| 等待就绪 | 227-246 | 轮询等待 setup 完成 |
-| 代码克隆 | 248-273 | 克隆仓库并编译 |
-| 数据上传 | 275-300 | 打包并上传训练数据 |
-| 训练执行 | 302-400 | 根据模式执行训练 |
-| 产物下载 | 402-443 | 下载并解压训练产物 |
-| 清理 | 445-454 | 删除 VM（除非 --keep-vm） |
-
-### 依赖文件
-
-| 文件 | 路径 | 关系 |
-|------|------|------|
-| 训练配置 | `scripts/training-config-sweep.json` | 超参数搜索配置 |
-| 训练二进制 | `rust-port/wifi-densepose-rs/target/release/train` | 实际训练程序 |
-| 数据目录 | `data/recordings/` | 默认训练数据来源 |
-
-### 训练配置示例
-
-```json
-{
-  "num_subcarriers": 56,
-  "native_subcarriers": 114,
-  "num_antennas_tx": 3,
-  "num_antennas_rx": 3,
-  "heatmap_size": 56,
-  "num_keypoints": 17,
-  "num_body_parts": 24,
-  "learning_rate": 1e-3,
-  "batch_size": 8,
-  "backbone_channels": 256,
-  "window_frames": 100,
-  "num_epochs": 50
-}
-```
-
----
-
-## 依赖与外部交互
-
-### 外部依赖
-
-| 工具 | 用途 | 安装检查 |
-|------|------|----------|
-| gcloud CLI | GCP 资源管理 | 运行时检查 |
-| git | 代码克隆 | VM 预装 |
-| cargo/rustc | Rust 编译 | VM 启动脚本安装 |
-| nvidia-smi | GPU 验证 | VM 预装 |
-| python3 | 配置处理 | VM 预装 |
-
-### 外部系统交互
+### 4.1 脚本内部结构
 
 ```
-┌─────────────────┐     gcloud API      ┌─────────────────┐
-│  gcloud-train   │ ──────────────────> │  Google Cloud   │
-│     (本地)       │   create instance   │   Platform      │
-└─────────────────┘                     └─────────────────┘
-        │                                        │
-        │ SSH (gcloud compute ssh)               │
-        ▼                                        ▼
-┌─────────────────┐                     ┌─────────────────┐
-│   VM Instance   │                     │   GPU (L4/      │
-│  (Ubuntu 22.04) │ <─── CUDA/PyTorch ──┤  A100/H100)     │
-└─────────────────┘                     └─────────────────┘
-        │
-        │ git clone
-        ▼
-┌─────────────────┐
-│  WiFi-DensePose │
-│   Repository    │
-└─────────────────┘
+gcloud-train.sh
+├── 配置默认值 (lines 36-49)
+│   ├── PROJECT, GPU_TYPE, ZONE
+│   ├── MAX_HOURS, DATA_DIR
+n│   └── REPO_URL, BRANCH
+├── 参数解析 (lines 53-74)
+├── GPU 配置映射 (lines 78-103)
+│   ├── GPU_ACCELERATOR[]
+│   ├── GPU_MACHINE_TYPE[]
+│   └── GPU_BOOT_DISK[]
+├── gcloud 认证检查 (lines 131-138)
+├── 启动脚本生成 (lines 142-203)
+├── 7 步执行流程 (lines 205-455)
+│   ├── [1/7] 创建 VM
+│   ├── [2/7] 等待启动
+│   ├── [3/7] 克隆仓库并构建
+│   ├── [4/7] 上传训练数据
+│   ├── [5/7] 执行训练
+│   ├── [6/7] 下载结果
+│   └── [7/7] 清理 VM
+└── 摘要输出 (lines 457-469)
 ```
 
-### GCP 权限要求
+### 4.2 依赖的外部文件
 
-| 权限 | 用途 |
+| 文件 | 用途 |
 |------|------|
-| `compute.instances.create` | 创建 VM |
-| `compute.instances.delete` | 删除 VM |
-| `compute.instances.setMetadata` | 设置启动脚本 |
-| `compute.instances.get` | 查询 VM 状态 |
-| `compute.instances.osLogin` | SSH 访问 |
-| `compute.disks.create` | 创建启动盘 |
+| `scripts/training-config-sweep.json` | 超参数扫描配置 |
+| `rust-port/wifi-densepose-rs/Cargo.toml` | Rust 项目配置 |
+| `data/recordings/` | 本地训练数据源 |
+
+### 4.3 输出目录结构
+
+```
+training-results/
+└── wdp-train-{GPU_TYPE}-{TIMESTAMP}/
+    ├── training-artifacts.tar.gz  # 检查点和日志
+    ├── sweep-results.tar.gz       # 扫描结果（如适用）
+    └── train.log                  # 训练日志
+```
 
 ---
 
-## 风险、边界与改进建议
+## 5. 依赖与外部交互
 
-### 已知风险
+### 5.1 外部依赖
+
+| 工具 | 用途 | 检查方式 |
+|------|------|----------|
+| gcloud CLI | GCP 资源管理 | `gcloud auth list` |
+| git | 仓库克隆 | 系统命令 |
+| tar | 数据压缩 | 系统命令 |
+
+### 5.2 GCP 服务
+
+| 服务 | 用途 |
+|------|------|
+| Compute Engine | VM 实例管理 |
+| Deep Learning VM | 预配置镜像 (CUDA + PyTorch) |
+| Cloud Storage (间接) | 通过 `--scopes=storage-rw` 授权 |
+
+### 5.3 VM 内部依赖
+
+```bash
+# 系统包
+apt-get install pkg-config libssl-dev cmake clang
+
+# Rust 工具链
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+
+# Python 包（来自 Deep Learning VM）
+import torch  # 用于定位 libtorch
+```
+
+### 5.4 网络架构
+
+```
+开发者机器                    Google Cloud Platform
+     │                               │
+     │  gcloud compute instances     │
+     │  create / ssh / scp          │
+     │──────────────────────────────→│
+     │                               │
+     │                    ┌───────────────┐
+     │                    │  VM Instance  │
+     │                    │  (GPU + CUDA) │
+     │                    │               │
+     │                    │  • Rust       │
+     │                    │  • libtorch   │
+     │                    │  • Train bin  │
+     │                    └───────────────┘
+     │                               │
+     │  git clone github.com/...    │
+     │  cargo build --release       │
+     │  ./train --config ...        │
+     │                               │
+```
+
+---
+
+## 6. 风险、边界与改进建议
+
+### 6.1 已知风险
 
 | 风险 | 影响 | 缓解措施 |
 |------|------|----------|
-| VM 启动失败 | 训练无法进行 | 15 分钟超时检查 |
-| 训练中断 | 进度丢失 | 定期保存检查点 |
-| 成本超支 | 高额账单 | 自动关机 + 默认 2 小时限制 |
-| 配额不足 | GPU 不可用 | 提前检查配额 |
-| 网络中断 | 数据上传失败 | 重试机制和本地缓存 |
+| GPU 配额不足 | VM 创建失败 | 提前申请配额 |
+| 启动脚本超时 | 训练未开始 | 15 分钟超时检查 |
+| 数据上传失败 | 训练无数据 | 自动回退到 --dry-run |
+| 训练进程崩溃 | 部分结果丢失 | 每配置独立执行 |
+| VM 删除失败 | 持续计费 | 手动检查 + 提醒 |
 
-### 边界条件
+### 6.2 边界条件
 
-1. **数据大小限制**：训练数据通过 SCP 上传，大数据集建议使用 GCS
-2. **VM 命名**：自动生成基于时间戳的名称，避免冲突
-3. **SSH 延迟**：gcloud compute ssh 首次连接可能有 10-30 秒延迟
-4. **Rust 编译时间**：首次编译可能需要 10-20 分钟
+1. **数据大小**: 上传数据通过临时 tar 文件，受本地磁盘限制
+2. **训练时长**: 默认 2 小时自动关机
+3. **扫描配置数**: 受 `training-config-sweep.json` 定义限制
+4. **GPU 可用性**: 某些区域/时段可能无 A100/H100
 
-### 改进建议
+### 6.3 成本考虑
 
-1. **可靠性增强**
-   - 添加训练中断恢复机制（从最新检查点继续）
-   - 实现训练进度监控和自动告警
-   - 添加 VM 健康检查和自动重启
+| GPU | 每小时成本 | 2小时扫描成本 |
+|-----|-----------|--------------|
+| L4 | ~$0.80 | ~$1.60 |
+| A100 | ~$3.60 | ~$7.20 |
+| H100 | ~$11.00 | ~$22.00 |
 
-2. **功能扩展**
-   - 支持多 GPU 训练（分布式数据并行）
-   - 集成 TensorBoard 远程访问
-   - 支持自定义 Docker 镜像
+10 配置扫描（每配置 30 分钟）:
+- L4: ~$4.00
+- A100: ~$18.00
+- H100: ~$55.00
 
-3. **成本优化**
-   - 实现抢占式实例支持（降低成本 60-80%）
-   - 添加自动空闲检测和暂停
-   - 支持按需实例类型切换
+### 6.4 改进建议
 
-4. **用户体验**
-   - 添加训练实时日志流式传输
-   - 实现 Web UI 管理训练任务
-   - 支持训练配置模板
+1. **抢占式实例支持**:
+   ```bash
+   --preemptible  # 可节省 60-80% 成本
+   ```
 
-5. **安全加固**
+2. **检查点恢复**:
+   - 支持从之前的中断点继续训练
+   - 定期同步检查点到 GCS
+
+3. **并行扫描**:
+   - 创建多个 VM 并行执行不同配置
+   - 需要更复杂的协调机制
+
+4. **自动超参数优化**:
+   - 集成 Optuna 或 Ray Tune
+   - 基于中间结果动态调整
+
+5. **监控集成**:
+   - 添加 TensorBoard 远程访问
+   - 集成 Cloud Monitoring 告警
+
+6. **安全增强**:
    - 使用服务账号而非用户凭证
-   - 添加 VPC 和防火墙规则配置
-   - 实现训练数据加密传输
+   - 添加 VPC 防火墙规则
+   - 加密传输中的数据
 
-6. **CI/CD 集成**
-   - 添加 GitHub Actions 工作流模板
-   - 支持训练触发 webhook
-   - 集成模型注册表自动上传
+7. **错误恢复**:
+   ```bash
+   # 添加重试逻辑
+   for attempt in {1..3}; do
+       gcloud compute ssh ... && break
+       sleep 30
+   done
+   ```
+
+8. **成本预算**:
+   - 添加预算告警
+   - 集成 Cloud Billing API
+
+### 6.5 测试建议
+
+```bash
+# 干运行测试（无实际训练）
+bash scripts/gcloud-train.sh --dry-run --gpu l4
+
+# 单配置测试
+bash scripts/gcloud-train.sh --config my-config.json --gpu l4 --hours 1
+
+# 小规模扫描测试
+bash scripts/gcloud-train.sh --sweep --gpu l4 --hours 4
+
+# 保留 VM 用于调试
+bash scripts/gcloud-train.sh --dry-run --keep-vm
+```
+
+---
+
+## 附录: 命令行用法
+
+```bash
+# 基本用法（L4 GPU，默认配置）
+bash scripts/gcloud-train.sh
+
+# 指定 GPU 类型和区域
+bash scripts/gcloud-train.sh --gpu a100 --zone us-west1-b
+
+# 超参数扫描
+bash scripts/gcloud-train.sh --sweep --gpu l4 --hours 4
+
+# 自定义配置
+bash scripts/gcloud-train.sh --config my-training-config.json
+
+# 干运行测试
+bash scripts/gcloud-train.sh --dry-run --gpu l4
+
+# 保留 VM 用于调试
+bash scripts/gcloud-train.sh --keep-vm --instance my-test-vm
+
+# 使用自定义数据目录
+bash scripts/gcloud-train.sh --data-dir /path/to/recordings
+
+# 完整示例
+bash scripts/gcloud-train.sh \
+    --gpu h100 \
+    --zone us-central1-a \
+    --hours 8 \
+    --sweep \
+    --data-dir data/recordings/experiment-1
+```
