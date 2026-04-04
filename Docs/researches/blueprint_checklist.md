@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:51:52 +0800
+Generated at: 2026-04-05 06:53:06 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -675,7 +675,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/dataset.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/embedding.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/field_bridge.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/graph_transformer.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/graph_transformer.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/lib.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/main.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/model_manager.rs
@@ -683,13 +683,13 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/recording.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/rvf_container.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/rvf_pipeline.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/sona.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/sona.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/sparse_inference.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/tracker_bridge.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/tracker_bridge.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/trainer.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/training_api.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/vital_signs.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/tests/multi_node_test.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/tests/multi_node_test.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/tests/rvf_container_test.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/tests/vital_signs_test.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/Cargo.toml

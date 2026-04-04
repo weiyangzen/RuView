@@ -1,200 +1,134 @@
-# rvf_parser.c 深度研究文档
+# rvf_parser.c 研究报告
 
-## 文件信息
-- **路径**: `firmware/esp32-csi-node/main/rvf_parser.c`
-- **大小**: 7,951 bytes
-- **所属模块**: ESP32-S3 CSI Node - RVF 容器解析器
-- **架构标准**: ADR-040 (WASM 可编程感知)
+## 场景与职责
 
----
+`rvf_parser.c` 实现 RVF（RuVector Format）容器解析器，核心场景包括：
 
-## 1. 场景与职责
+1. **WASM 模块验证**：解析上传的 RVF 格式 WASM 模块
+2. **安全校验**：验证构建哈希和数字签名
+3. **格式兼容性检查**：确保模块与运行时兼容
+4. **元数据提取**：读取模块名称、能力、预算等清单信息
+5. **原始 WASM 回退**：支持无 RVF 包装的原生 WASM 文件
 
-### 1.1 核心定位
-`rvf_parser.c` 实现了 **RVF (RuVector Format) 容器解析器**，用于验证和解析包含 WASM 模块的签名容器。它是 WASM 可编程感知功能的安全入口，确保只有经过验证的模块才能在设备上执行。
+该模块作为 WASM 可编程感知（ADR-040）的安全网关，确保只有经过验证的模块才能加载执行。
 
-### 1.2 运行场景
+## 功能点目的
 
-| 场景 | 描述 |
-|------|------|
-| **WASM 上传** | 通过 HTTP 接收 RVF 容器，解析后加载到运行时 |
-| **安全验证** | 验证签名、哈希、版本兼容性 |
-| **开发测试** | 支持原始 WASM 回退（无签名） |
-| **CI 验证** | 验证构建工具生成的 RVF 文件格式正确性 |
+### 1. RVF 容器解析 (`rvf_parse`)
+- **目的**：将二进制 RVF 容器解析为结构化数据
+- **验证项**：
+  - Magic 数：`0x01465652` ("RVF\x01")
+  - 格式版本：当前为 1
+  - 结构大小：Header 32 字节，Manifest 96 字节
+  - 总长度一致性验证
+  - WASM 大小合理性（1B - 128KB）
+  - 签名长度（0 或 64 字节）
 
-### 1.3 关键职责
+### 2. 构建哈希验证
+- **目的**：确保 WASM 载荷未被篡改
+- **算法**：SHA-256
+- **实现**：使用 mbedtls SHA-256 计算 WASM 载荷哈希
+- **比较**：与 Manifest 中存储的 build_hash 对比
 
-1. **格式验证**: 检查 Magic、版本、长度等字段
-2. **完整性校验**: SHA-256 构建哈希验证
-3. **签名验证**: Ed25519/SHA-256-HMAC 签名验证
-4. **能力检查**: 验证模块请求的 API 版本和能力
-5. **零拷贝解析**: 所有指针指向输入缓冲区，无堆分配
+### 3. 签名验证 (`rvf_verify_signature`)
+- **目的**：验证模块发布者身份
+- **算法**：Ed25519（设计目标）/ SHA-256-HMAC（当前实现）
+- **当前实现**：
+  - 签名覆盖区域：Header + Manifest + WASM
+  - 验证方案：`SHA-256(pubkey || signed_region)`
+  - 比较：签名前 32 字节与计算的哈希
+- **限制**：ESP-IDF v5.2 mbedtls 不包含 Ed25519
 
----
+### 4. 原始 WASM 检测 (`rvf_is_raw_wasm`)
+- **目的**：支持未包装的原生 WASM 文件
+- **Magic**：`0x6D736100` ("\0asm")
+- **用途**：开发调试，生产环境建议禁用
 
-## 2. 功能点目的
+### 5. 清单验证
+- **Host API 版本**：检查 required_host_api <= RVF_HOST_API_V1
+- **模块名称**：确保 null 终止
+- **能力标志**：解析 capabilities 位掩码
 
-### 2.1 RVF 容器格式
+## 具体技术实现
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│ Header (32 bytes)                                           │
-│   - magic: 0x01465652 ("RVF\x01")                           │
-│   - format_version: 1                                       │
-│   - flags: HAS_SIGNATURE | HAS_TEST_VECTORS                 │
-│   - manifest_len: 96 (固定)                                  │
-│   - wasm_len: N (WASM 载荷大小)                              │
-│   - signature_len: 0 或 64                                   │
-│   - test_vectors_len: M                                      │
-│   - total_len: 32 + 96 + N + signature_len + M              │
-├─────────────────────────────────────────────────────────────┤
-│ Manifest (96 bytes)                                         │
-│   - module_name[32]: 模块名称                               │
-│   - required_host_api: 1                                    │
-│   - capabilities: RVF_CAP_* 位掩码                          │
-│   - max_frame_us: 每帧预算 (微秒)                            │
-│   - max_events_per_sec: 事件率限制                           │
-│   - memory_limit_kb: WASM 堆限制                             │
-│   - event_schema_version: 事件模式版本                        │
-│   - build_hash[32]: WASM 载荷的 SHA-256                      │
-│   - min/max_subcarriers: 子载波要求                          │
-│   - author[10]: 作者信息                                     │
-├─────────────────────────────────────────────────────────────┤
-│ WASM Payload (N bytes)                                      │
-│   - 标准 wasm32-unknown-unknown 二进制                       │
-│   - 以 "\0asm" magic (0x6D736100) 开头                      │
-├─────────────────────────────────────────────────────────────┤
-│ Signature (0 或 64 bytes)                                   │
-│   - Ed25519 签名 或 SHA-256-HMAC                             │
-│   - 覆盖: header + manifest + wasm                           │
-├─────────────────────────────────────────────────────────────┤
-│ Test Vectors (M bytes, 可选)                                 │
-│   - 用于验证模块行为的测试输入/输出                           │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### 2.2 能力标志
-
-```c
-#define RVF_CAP_READ_PHASE     (1 << 0)   // csi_get_phase
-#define RVF_CAP_READ_AMPLITUDE (1 << 1)   // csi_get_amplitude
-#define RVF_CAP_READ_VARIANCE  (1 << 2)   // csi_get_variance
-#define RVF_CAP_READ_VITALS    (1 << 3)   // csi_get_bpm_*, presence
-#define RVF_CAP_READ_HISTORY   (1 << 4)   // csi_get_phase_history
-#define RVF_CAP_EMIT_EVENTS    (1 << 5)   // csi_emit_event
-#define RVF_CAP_LOG            (1 << 6)   // csi_log
-#define RVF_CAP_ALL            0x7F
-```
-
-### 2.3 解析流程
+### RVF 容器布局
 
 ```
-rvf_parse(data, len, out)
-├── 参数检查 (NULL 检查)
-├── 最小长度检查 (32 + 96 + 8 = 136 bytes)
-├── 解析 Header
-│   ├── 验证 Magic (0x01465652)
-│   ├── 验证 format_version (1)
-│   ├── 验证 manifest_len (96)
-│   ├── 验证 wasm_len (1-131072)
-│   └── 验证 total_len 一致性
-├── 定位各区域
-│   ├── manifest = data + 32
-│   ├── wasm_data = data + 32 + 96
-│   ├── signature = wasm_data + wasm_len (如果存在)
-│   └── test_vectors = signature + signature_len (如果存在)
-├── 验证 Manifest
-│   ├── 检查 required_host_api <= 1
-│   └── 确保 module_name 以 null 结尾
-├── 验证构建哈希
-│   ├── 计算 WASM 载荷的 SHA-256
-│   └── 与 manifest->build_hash 比较
-├── 验证 WASM Magic
-│   └── 检查前 4 字节是否为 0x6D736100
-└── 填充输出结构
+[Header: 32 bytes]
+├── magic: uint32 = 0x01465652
+├── format_version: uint16 = 1
+├── flags: uint16
+├── manifest_len: uint32 = 96
+├── wasm_len: uint32
+├── signature_len: uint32 (0 or 64)
+├── test_vectors_len: uint32
+├── total_len: uint32
+└── reserved: uint32 = 0
+
+[Manifest: 96 bytes]
+├── module_name[32]: char
+├── required_host_api: uint16
+├── capabilities: uint32
+├── max_frame_us: uint32
+├── max_events_per_sec: uint16
+├── memory_limit_kb: uint16
+├── event_schema_version: uint16
+├── build_hash[32]: uint8
+├── min_subcarriers: uint16
+├── max_subcarriers: uint16
+├── author[10]: char
+└── _reserved[2]: uint8
+
+[WASM Payload: wasm_len bytes]
+[Signature: signature_len bytes (optional)]
+[Test Vectors: test_vectors_len bytes (optional)]
 ```
 
-### 2.4 签名验证
-
-**当前实现**: SHA-256-HMAC（Ed25519 的替代方案）
-
-```
-签名算法:
-expected = SHA-256(pubkey || header || manifest || wasm)
-
-验证:
-memcmp(signature[0:32], expected, 32) == 0
-```
-
-**原因**: ESP-IDF v5.2 mbedtls 不包含 Ed25519 验证
-
----
-
-## 3. 具体技术实现
-
-### 3.1 快速检测函数
-
-```c
-bool rvf_is_rvf(const uint8_t *data, uint32_t data_len)
-{
-    if (data == NULL || data_len < 4) return false;
-    uint32_t magic;
-    memcpy(&magic, data, sizeof(magic));
-    return magic == RVF_MAGIC;  // 0x01465652
-}
-
-bool rvf_is_raw_wasm(const uint8_t *data, uint32_t data_len)
-{
-    if (data == NULL || data_len < 4) return false;
-    uint32_t magic;
-    memcpy(&magic, data, sizeof(magic));
-    return magic == WASM_BINARY_MAGIC;  // 0x6D736100
-}
-```
-
-### 3.2 主解析函数
+### 解析实现
 
 ```c
 esp_err_t rvf_parse(const uint8_t *data, uint32_t data_len, rvf_parsed_t *out)
 {
-    // 参数检查
+    /* 1. 参数检查 */
     if (data == NULL || out == NULL) return ESP_ERR_INVALID_ARG;
     memset(out, 0, sizeof(rvf_parsed_t));
     
-    // 最小长度: header(32) + manifest(96) + wasm_min(8)
+    /* 2. 最小大小检查 */
     if (data_len < RVF_HEADER_SIZE + RVF_MANIFEST_SIZE + 8) {
-        ESP_LOGE(TAG, "RVF too small: %lu bytes", (unsigned long)data_len);
         return ESP_ERR_INVALID_SIZE;
     }
     
-    // 解析 Header
+    /* 3. 解析 Header */
     const rvf_header_t *hdr = (const rvf_header_t *)data;
     
-    // 验证 Magic
     if (hdr->magic != RVF_MAGIC) {
         ESP_LOGE(TAG, "Bad RVF magic: 0x%08lx", (unsigned long)hdr->magic);
         return ESP_ERR_INVALID_STATE;
     }
     
-    // 验证版本
     if (hdr->format_version != RVF_FORMAT_VERSION) {
         ESP_LOGE(TAG, "Unsupported RVF version: %u", hdr->format_version);
         return ESP_ERR_NOT_SUPPORTED;
     }
     
-    // ... 更多验证 ...
-    
-    // 计算期望的总长度
-    uint32_t expected_total = RVF_HEADER_SIZE + RVF_MANIFEST_SIZE
-                            + hdr->wasm_len + hdr->signature_len
-                            + hdr->test_vectors_len;
-    
-    if (hdr->total_len != expected_total) {
-        ESP_LOGE(TAG, "RVF total_len mismatch");
+    /* 4. 验证大小 */
+    if (hdr->manifest_len != RVF_MANIFEST_SIZE) {
         return ESP_ERR_INVALID_SIZE;
     }
     
-    // 定位各区域
+    if (hdr->wasm_len == 0 || hdr->wasm_len > (128 * 1024)) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    
+    /* 5. 验证总长度 */
+    uint32_t expected_total = RVF_HEADER_SIZE + RVF_MANIFEST_SIZE
+                            + hdr->wasm_len + hdr->signature_len
+                            + hdr->test_vectors_len;
+    if (hdr->total_len != expected_total || data_len < expected_total) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    
+    /* 6. 定位各区域 */
     uint32_t offset = RVF_HEADER_SIZE;
     const rvf_manifest_t *manifest = (const rvf_manifest_t *)(data + offset);
     offset += RVF_MANIFEST_SIZE;
@@ -208,19 +142,16 @@ esp_err_t rvf_parse(const uint8_t *data, uint32_t data_len, rvf_parsed_t *out)
         offset += hdr->signature_len;
     }
     
-    // 验证 Manifest
+    /* 7. 验证 Manifest */
     if (manifest->required_host_api > RVF_HOST_API_V1) {
-        ESP_LOGE(TAG, "Module requires host API v%u", manifest->required_host_api);
         return ESP_ERR_NOT_SUPPORTED;
     }
     
-    // 确保 module_name 以 null 结尾
     if (manifest->module_name[31] != '\0') {
-        ESP_LOGE(TAG, "Module name not null-terminated");
         return ESP_ERR_INVALID_STATE;
     }
     
-    // 验证构建哈希
+    /* 8. 验证构建哈希 */
     uint8_t computed_hash[32];
     mbedtls_sha256(wasm_data, hdr->wasm_len, computed_hash, 0);
     
@@ -229,34 +160,29 @@ esp_err_t rvf_parse(const uint8_t *data, uint32_t data_len, rvf_parsed_t *out)
         return ESP_ERR_INVALID_CRC;
     }
     
-    // 验证 WASM Magic
+    /* 9. 验证 WASM Magic */
     uint32_t wasm_magic;
     memcpy(&wasm_magic, wasm_data, sizeof(wasm_magic));
     if (wasm_magic != WASM_BINARY_MAGIC) {
-        ESP_LOGE(TAG, "WASM payload has bad magic");
         return ESP_ERR_INVALID_STATE;
     }
     
-    // 填充输出
+    /* 10. 填充输出 */
     out->header = hdr;
     out->manifest = manifest;
     out->wasm_data = wasm_data;
     out->wasm_len = hdr->wasm_len;
     out->signature = signature;
-    // ...
-    
-    ESP_LOGI(TAG, "RVF parsed: \"%s\" v%u, wasm=%lu bytes",
-             manifest->module_name, manifest->required_host_api,
-             (unsigned long)hdr->wasm_len);
     
     return ESP_OK;
 }
 ```
 
-### 3.3 签名验证实现
+### 签名验证实现
 
 ```c
-esp_err_t rvf_verify_signature(const rvf_parsed_t *parsed, const uint8_t *data,
+esp_err_t rvf_verify_signature(const rvf_parsed_t *parsed, 
+                                const uint8_t *data,
                                 const uint8_t *pubkey)
 {
     if (parsed == NULL || data == NULL || pubkey == NULL) {
@@ -264,278 +190,223 @@ esp_err_t rvf_verify_signature(const rvf_parsed_t *parsed, const uint8_t *data,
     }
     
     if (parsed->signature == NULL) {
-        ESP_LOGE(TAG, "No signature in RVF");
         return ESP_ERR_NOT_FOUND;
     }
     
-    // 签名覆盖: header + manifest + wasm
+    /* 签名覆盖区域长度 */
     uint32_t signed_len = RVF_HEADER_SIZE + RVF_MANIFEST_SIZE + parsed->wasm_len;
     
-    // SHA-256-HMAC: SHA-256(pubkey || signed_region)
-    uint8_t hash_input_prefix[32];
-    memcpy(hash_input_prefix, pubkey, 32);
-    
+    /* 计算 SHA-256(pubkey || signed_region) */
     mbedtls_sha256_context ctx;
     mbedtls_sha256_init(&ctx);
     mbedtls_sha256_starts(&ctx, 0);
-    mbedtls_sha256_update(&ctx, hash_input_prefix, 32);
+    
+    /* 先哈希公钥 */
+    mbedtls_sha256_update(&ctx, pubkey, 32);
+    
+    /* 再哈希签名区域 */
     mbedtls_sha256_update(&ctx, data, signed_len);
     
     uint8_t expected[32];
     mbedtls_sha256_finish(&ctx, expected);
     mbedtls_sha256_free(&ctx);
     
-    // 比较前 32 字节
+    /* 比较签名前 32 字节 */
     if (memcmp(parsed->signature, expected, 32) != 0) {
-        ESP_LOGE(TAG, "Signature verification failed");
         return ESP_ERR_INVALID_CRC;
     }
     
-    ESP_LOGI(TAG, "Signature verified (SHA-256-HMAC)");
     return ESP_OK;
 }
 ```
 
----
+## 关键代码路径与文件引用
 
-## 4. 关键代码路径与文件引用
-
-### 4.1 文件结构
+### 文件依赖
 
 ```
 rvf_parser.c
-├── 头文件包含 (L9-13)
-├── 日志标签 (L15)
-├── rvf_is_rvf() (L17-23)
-├── rvf_is_raw_wasm() (L25-31)
-├── rvf_parse() (L33-169)
-│   ├── 参数检查 (L35-38)
-│   ├── 长度检查 (L40-44)
-│   ├── Header 解析和验证 (L46-89)
-│   ├── 区域定位 (L91-111)
-│   ├── Manifest 验证 (L113-124)
-│   ├── 构建哈希验证 (L126-137)
-│   ├── WASM Magic 验证 (L139-148)
-│   └── 填充输出 (L150-168)
-└── rvf_verify_signature() (L171-239)
-    ├── 参数检查 (L173-176)
-│   ├── 签名存在检查 (L178-181)
-│   ├── 计算签名长度 (L183)
-│   ├── SHA-256-HMAC 计算 (L185-228)
-│   └── 签名比较 (L231-238)
+├── rvf_parser.h         /* 类型定义和常量 */
+├── esp_log.h            /* 日志 */
+└── mbedtls/sha256.h     /* SHA-256 计算 */
 ```
 
-### 4.2 调用链
+### 调用关系
 
-```
-wasm_upload.c (HTTP 上传处理)
-├── rvf_is_rvf(data, len)
-│   └── true: 是 RVF 容器
-├── rvf_parse(data, len, &parsed)
-│   └── 验证格式、哈希
-├── rvf_verify_signature(&parsed, data, pubkey)
-│   └── 验证签名
-└── wasm_runtime_load(parsed.wasm_data, parsed.wasm_len, ...)
-    └── 加载到运行时
-```
-
-### 4.3 依赖关系
-
-```
-rvf_parser.c
-├── 依赖的头文件
-│   ├── "rvf_parser.h"      (结构定义)
-│   ├── <string.h>          (memcpy, memcmp, memset)
-│   ├── "esp_log.h"         (日志)
-│   └── "mbedtls/sha256.h"  (SHA-256 计算)
-├── 被依赖的模块
-│   └── wasm_upload.c       (调用解析和验证)
-```
-
----
-
-## 5. 依赖与外部交互
-
-### 5.1 加密库依赖
-
-| 库 | 用途 | 替代方案 |
-|----|------|----------|
-| mbedtls SHA-256 | 哈希计算 | 硬件 SHA 加速器 |
-| mbedtls (未来) | Ed25519 验证 | TweetNaCl, libsodium |
-
-### 5.2 与 wasm_upload.c 的交互
-
+**被调用**（由 wasm_upload.c）：
 ```c
-// wasm_upload.c 中的使用流程
-static esp_err_t wasm_upload_handler(httpd_req_t *req)
-{
-    // 1. 读取上传数据
-    uint8_t *buf = malloc(req->content_len);
-    httpd_req_recv(req, buf, req->content_len);
+/* 检查是否为 RVF 格式 */
+if (rvf_is_rvf(data, len)) {
+    /* 解析 RVF */
+    rvf_parsed_t parsed;
+    esp_err_t err = rvf_parse(data, len, &parsed);
     
-    // 2. 检测格式
-    if (rvf_is_rvf(buf, req->content_len)) {
-        // 3. 解析 RVF
-        rvf_parsed_t parsed;
-        esp_err_t err = rvf_parse(buf, req->content_len, &parsed);
-        if (err != ESP_OK) { ... }
-        
-        // 4. 验证签名（如果启用）
-        if (g_nvs_config.wasm_verify && g_nvs_config.wasm_pubkey_valid) {
-            err = rvf_verify_signature(&parsed, buf, g_nvs_config.wasm_pubkey);
-            if (err != ESP_OK) { ... }
-        }
-        
-        // 5. 加载到运行时
-        wasm_runtime_load(parsed.wasm_data, parsed.wasm_len, &module_id);
-    } else if (rvf_is_raw_wasm(buf, req->content_len)) {
-        // 原始 WASM（仅开发模式）
-        if (g_nvs_config.wasm_verify) {
-            // 拒绝：需要签名
-        }
-        wasm_runtime_load(buf, req->content_len, &module_id);
+    /* 验证签名 */
+    if (g_nvs_config.wasm_verify && g_nvs_config.wasm_pubkey_valid) {
+        err = rvf_verify_signature(&parsed, data, g_nvs_config.wasm_pubkey);
     }
+    
+    /* 加载 WASM */
+    wasm_runtime_load(parsed.wasm_data, parsed.wasm_len, &module_id);
+    wasm_runtime_set_manifest(module_id, parsed.manifest->module_name, ...);
 }
 ```
 
----
+### 模块交互
 
-## 6. 风险、边界与改进建议
+```
+┌─────────────────┐
+│  wasm_upload.c  │
+│  (HTTP 上传处理) │
+└────────┬────────┘
+         │ 1. rvf_is_rvf()
+         │ 2. rvf_parse()
+         │ 3. rvf_verify_signature()
+         ↓
+┌─────────────────┐
+│  rvf_parser.c   │
+│  (容器解析)      │
+└────────┬────────┘
+         │
+    ┌────┴────┐
+    ↓         ↓
+┌───────┐ ┌───────────┐
+│mbedtls│ │wasm_runtime│
+│SHA-256│ │  (加载)    │
+└───────┘ └───────────┘
+```
 
-### 6.1 安全风险
+## 依赖与外部交互
 
-| 风险 | 等级 | 描述 | 缓解 |
-|------|------|------|------|
-| 签名绕过 | **高** | 禁用 `wasm_verify` 接受原始 WASM | 生产环境强制启用验证 |
-| 哈希碰撞 | 低 | SHA-256 理论碰撞 | 使用 SHA-256 足够安全 |
-| 缓冲区溢出 | 中 | 长度验证不完整 | 严格的边界检查 |
-| 时序攻击 | 低 | memcmp 非恒定时间 | 使用恒定时间比较 |
+### ESP-IDF 依赖
 
-### 6.2 边界条件
+| 组件 | 用途 |
+|---|---|
+| `mbedtls` | SHA-256 哈希计算 |
+| `esp_log` | 错误日志 |
 
-1. **最小文件大小**
-   ```c
-   // header(32) + manifest(96) + wasm_min(8) = 136 bytes
-   if (data_len < 136) return ESP_ERR_INVALID_SIZE;
-   ```
+### 密码学依赖
 
-2. **最大 WASM 大小**
-   ```c
-   // 128KB (RVF 限制)
-   if (hdr->wasm_len > 128 * 1024) return ESP_ERR_INVALID_SIZE;
-   ```
+| 算法 | 用途 | 实现 |
+|---|---|---|
+| SHA-256 | 构建哈希验证 | mbedtls |
+| SHA-256-HMAC | 签名验证（临时） | mbedtls |
+| Ed25519 | 签名验证（目标） | 待实现 |
 
-3. **Module Name 长度**
-   ```c
-   // 固定 32 字节，必须 null 结尾
-   if (manifest->module_name[31] != '\0') return ESP_ERR_INVALID_STATE;
-   ```
+### 安全考虑
 
-### 6.3 改进建议
+1. **缓冲区溢出防护**
+   - 所有大小检查在指针解引用前完成
+   - 使用 `const` 限定输入缓冲区
 
-#### 高优先级
+2. **时序攻击防护**
+   - `memcmp` 用于哈希比较（可考虑常量时间比较）
+
+3. **降级攻击防护**
+   - 版本检查确保不加载旧格式
+
+## 风险、边界与改进建议
+
+### 已知风险
+
+1. **Ed25519 未实现**
+   - 风险：当前 SHA-256-HMAC 方案安全性较弱
+   - 原因：ESP-IDF v5.2 mbedtls 不包含 Ed25519
+   - 建议：链接 TweetNaCl 或等待 ESP-IDF 更新
+
+2. **内存拷贝**
+   - 风险：`memcpy` 读取可能未对齐的数据
+   - 现状：ESP32 支持非对齐访问
+   - 建议：使用 `memcpy` 而非直接指针转换
+
+3. **签名长度固定**
+   - 风险：仅支持 64 字节签名
+   - 现状：Ed25519 签名固定 64 字节
+   - 建议：添加签名算法标识字段
+
+4. **无时间戳**
+   - 风险：无法验证模块有效期
+   - 建议：添加时间戳和过期检查
+
+### 边界条件
+
+| 边界 | 处理 |
+|---|---|
+| data = NULL | 返回 ESP_ERR_INVALID_ARG |
+| data_len < 最小值 | 返回 ESP_ERR_INVALID_SIZE |
+| Magic 不匹配 | 返回 ESP_ERR_INVALID_STATE |
+| 版本不匹配 | 返回 ESP_ERR_NOT_SUPPORTED |
+| WASM 大小 = 0 | 返回 ESP_ERR_INVALID_SIZE |
+| WASM 大小 > 128KB | 返回 ESP_ERR_INVALID_SIZE |
+| 哈希不匹配 | 返回 ESP_ERR_INVALID_CRC |
+| 签名缺失 | 返回 ESP_ERR_NOT_FOUND |
+| 签名验证失败 | 返回 ESP_ERR_INVALID_CRC |
+
+### 改进建议
 
 1. **Ed25519 支持**
    ```c
-   // 当 CONFIG_MBEDTLS_EDDSA_C 启用时
-   #ifdef CONFIG_MBEDTLS_EDDSA_C
-   esp_err_t rvf_verify_ed25519(const rvf_parsed_t *parsed, 
-                                 const uint8_t *pubkey);
-   #endif
+   /* 添加签名算法标识 */
+   #define RVF_SIG_ED25519 1
+   #define RVF_SIG_HMAC_SHA256 2
+   
+   /* 使用 TweetNaCl 或 similar */
+   #include "ed25519.h"
+   int ed25519_verify(const uint8_t *signature, const uint8_t *message,
+                      size_t message_len, const uint8_t *public_key);
    ```
 
-2. **恒定时间比较**
+2. **证书链支持**
    ```c
-   // 替换 memcmp
-   static bool constant_time_cmp(const uint8_t *a, const uint8_t *b, size_t len) {
-       volatile uint8_t result = 0;
-       for (size_t i = 0; i < len; i++) {
-           result |= a[i] ^ b[i];
-       }
-       return result == 0;
+   /* 支持多级证书链 */
+   typedef struct {
+       uint8_t cert_count;
+       uint8_t *certificates;
+   } rvf_cert_chain_t;
+   ```
+
+3. **时间戳验证**
+   ```c
+   /* Manifest 添加时间戳 */
+   uint64_t issue_timestamp;
+   uint64_t expiry_timestamp;
+   
+   /* 验证时检查 */
+   if (now > manifest->expiry_timestamp) {
+       return ESP_ERR_INVALID_RESPONSE; /* 模块已过期 */
    }
    ```
 
-#### 中优先级
-
-3. **测试向量验证**
+4. **增量哈希验证**
    ```c
-   // 验证 test_vectors 中的输入/输出对
-   esp_err_t rvf_verify_test_vectors(const rvf_parsed_t *parsed);
+   /* 大文件流式验证 */
+   typedef struct {
+       mbedtls_sha256_context ctx;
+   } rvf_hash_ctx_t;
+   
+   void rvf_hash_init(rvf_hash_ctx_t *ctx);
+   void rvf_hash_update(rvf_hash_ctx_t *ctx, const uint8_t *data, size_t len);
+   esp_err_t rvf_hash_finish(rvf_hash_ctx_t *ctx, uint8_t *hash);
    ```
 
-4. **能力冲突检查**
+5. **审计日志**
    ```c
-   // 检查请求的 capabilities 是否被支持
-   esp_err_t rvf_check_capabilities(const rvf_parsed_t *parsed, 
-                                     uint32_t host_capabilities);
+   /* 记录验证事件 */
+   typedef struct {
+       char module_name[32];
+       uint8_t build_hash[32];
+       uint64_t verify_timestamp;
+       bool signature_valid;
+   } rvf_audit_entry_t;
+   
+   void rvf_log_audit(const rvf_audit_entry_t *entry);
    ```
 
-#### 低优先级
+### 测试建议
 
-5. **压缩支持**
-   ```c
-   // 支持 gzip/brotli 压缩的 WASM
-   #define RVF_FLAG_WASM_GZIPPED (1 << 2)
-   esp_err_t rvf_decompress_wasm(const rvf_parsed_t *parsed, 
-                                  uint8_t *out, size_t out_len);
-   ```
-
-6. **多签名支持**
-   ```c
-   // 支持多个签名（多签钱包模式）
-   uint8_t required_signatures;  // 需要的最小签名数
-   uint8_t signature_count;      // 实际签名数
-   ```
-
-### 6.4 测试覆盖建议
-
-| 测试场景 | 验证点 |
-|----------|--------|
-| 有效 RVF | 成功解析 |
-| 错误 Magic | ESP_ERR_INVALID_STATE |
-| 错误版本 | ESP_ERR_NOT_SUPPORTED |
-| 哈希不匹配 | ESP_ERR_INVALID_CRC |
-| 签名无效 | ESP_ERR_INVALID_CRC |
-| 原始 WASM | rvf_is_raw_wasm 返回 true |
-| 超大 WASM | ESP_ERR_INVALID_SIZE |
-| 截断文件 | ESP_ERR_INVALID_SIZE |
-
----
-
-## 7. 与 ADR-040 的关联
-
-### 7.1 ADR-040 要求
-
-> WASM 模块必须通过签名容器（RVF）上传，支持 Ed25519 签名验证
-
-### 7.2 实现映射
-
-| ADR-040 要求 | 本文件实现 |
-|--------------|------------|
-| RVF 格式 | Header + Manifest + WASM + Signature |
-| 签名验证 | SHA-256-HMAC（Ed25519 替代） |
-| 构建哈希 | SHA-256(WASM) |
-| 能力声明 | RVF_CAP_* 位掩码 |
-| 零拷贝 | 所有指针指向输入缓冲区 |
-
-### 7.3 安全模型
-
-```
-信任链:
-1. 构建工具 (受信任) -> 生成 RVF，计算哈希，签名
-2. 设备公钥 (NVS 存储) -> 验证签名
-3. rvf_parser.c -> 解析和验证容器
-4. wasm_runtime.c -> 在沙箱中执行
-```
-
-### 7.4 未来扩展
-
-```c
-// 版本 2 可能添加:
-- 压缩支持 (gzip/brotli)
-- 多签名 (M-of-N)
-- 时间戳和过期
-- 撤销列表检查
-- 依赖管理 (模块间依赖)
-```
+1. **格式边界测试**：最小/最大大小、各字段边界值
+2. **损坏数据测试**：随机位翻转、截断数据
+3. **哈希碰撞测试**：验证哈希比较正确性
+4. **签名测试**：有效/无效签名、缺失签名
+5. **性能测试**：大文件解析性能
+6. **安全测试**：模糊测试发现潜在漏洞
