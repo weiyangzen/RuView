@@ -1,496 +1,414 @@
-# WiFi-DensePose v1/src 代码库深度研究文档
-
-**研究范围**: `/home/sansha/Github/RuView/v1/src`  
-**研究时间**: 2026-04-05  
-**执行器**: kimi (k2p5)  
-
----
+# v1/src 目录深度研究文档
 
 ## 1. 场景与职责
 
 ### 1.1 项目定位
-
-WiFi-DensePose 是一个基于 WiFi 信道状态信息 (CSI) 的人体姿态估计系统。该系统通过分析 WiFi 信号的多径传播特性，利用深度学习模型推断人体姿态，无需视觉传感器即可实现人体检测和姿态估计。
+`v1/src` 是 WiFi-DensePose API 的核心源代码目录，实现基于 WiFi CSI (Channel State Information) 信号的人体姿态估计与活动识别系统。该系统通过分析 WiFi 信号的信道状态信息，无需摄像头即可检测人体位置、姿态和活动状态。
 
 ### 1.2 核心职责
 
-| 职责域 | 描述 |
-|--------|------|
-| **CSI 数据采集** | 从 WiFi 路由器/AP 采集原始 CSI 数据 |
-| **信号处理** | 对 CSI 数据进行预处理、相位校正、特征提取 |
-| **姿态估计** | 使用 DensePose 神经网络模型进行人体姿态推断 |
-| **实时流处理** | WebSocket 实时数据流传输 |
-| **API 服务** | RESTful API 提供数据访问和控制接口 |
-| **系统监控** | 健康检查、性能指标、日志记录 |
+| 模块 | 职责描述 |
+|------|----------|
+| **应用入口** (`main.py`, `cli.py`, `app.py`) | 系统启动、CLI 命令接口、FastAPI 应用工厂 |
+| **配置管理** (`config/`) | 环境配置、领域配置、设置验证 |
+| **核心算法** (`core/`) | CSI 数据处理、相位净化、路由器接口 |
+| **感知层** (`sensing/`) | RSSI 数据采集、特征提取、分类器、WebSocket 服务 |
+| **服务层** (`services/`) | 服务编排、姿态估计、流服务、硬件服务、健康检查、指标收集 |
+| **API 层** (`api/`) | RESTful API、WebSocket 连接管理、路由、中间件 |
+| **数据层** (`database/`) | SQLAlchemy 模型、数据库连接管理 |
+| **模型层** (`models/`) | PyTorch 神经网络模型 (DensePose、模态转换) |
+| **硬件层** (`hardware/`) | CSI 数据提取器、路由器接口 |
+| **任务层** (`tasks/`) | 定时清理、监控、备份任务 |
+| **命令层** (`commands/`) | 启动、停止、状态命令 |
 
 ### 1.3 运行模式
-
-- **开发模式**: 使用模拟数据 (`mock_pose_data=True`) 进行功能测试
-- **生产模式**: 连接真实 WiFi 硬件采集 CSI 数据
-- **混合模式**: 部分服务使用真实数据，部分使用模拟数据
+- **Server 模式**: 通过 uvicorn 运行 FastAPI 应用，提供 HTTP/WebSocket API
+- **CLI 模式**: 通过命令行接口管理服务器、数据库、任务
+- **感知模式**: 独立的 WebSocket 感知服务器 (`sensing/ws_server.py`)
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 核心功能模块
+### 2.1 CSI 数据处理流程
 
 ```
-v1/src/
-├── api/                    # REST API 和 WebSocket 接口
-├── commands/               # CLI 命令实现 (start/stop/status)
-├── config/                 # 配置管理 (Settings/DomainConfig)
-├── core/                   # 核心算法 (CSI处理/相位校正)
-├── database/               # 数据库连接和模型
-├── hardware/               # 硬件接口 (路由器/CSI提取)
-├── middleware/             # FastAPI 中间件 (认证/限流/错误处理)
-├── models/                 # PyTorch 神经网络模型
-├── services/               # 业务服务层 (编排/硬件/姿态/流)
-├── tasks/                  # 后台任务 (清理/监控/备份)
-└── testing/                # 测试数据生成器
+┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
+│   硬件采集       │ -> │   CSI 解析       │ -> │   预处理        │
+│  (ESP32/Router) │    │ (ESP32CSIParser)│    │ (CSIProcessor)  │
+└─────────────────┘    └─────────────────┘    └─────────────────┘
+                                                        │
+                        ┌─────────────────┐    ┌───────▼─────────┐
+                        │   姿态估计       │ <- │   特征提取       │
+                        │ (DensePoseHead) │    │ (extract_features)
+                        └─────────────────┘    └─────────────────┘
 ```
 
-### 2.2 功能点详细说明
+### 2.2 姿态估计服务
+- **目的**: 从 CSI 数据估计人体姿态
+- **输入**: 预处理后的 CSI 振幅/相位数据
+- **处理**: 模态转换网络将 CSI 转为视觉特征，DensePose 头输出人体部位分割和 UV 坐标
+- **输出**: 人体关键点、边界框、活动分类、置信度分数
 
-#### 2.2.1 CSI 数据处理 (`core/csi_processor.py`)
+### 2.3 感知后端 (Sensing Backend)
+- **目的**: 基于 RSSI 的轻量级存在/运动检测
+- **能力**: PRESENCE (存在检测)、MOTION (运动检测)
+- **不支持**: RESPIRATION、LOCATION、POSE (需要 CSI 硬件)
+- **数据流**: RSSI 采集 -> 特征提取 (时域/频域) -> 分类器 -> WebSocket 广播
 
-**目的**: 将原始 CSI 数据转换为可用于姿态估计的特征
+### 2.4 服务编排
+- **目的**: 统一管理所有服务的生命周期
+- **服务**: HardwareService、PoseService、StreamService、HealthCheckService、MetricsService
+- **功能**: 初始化、启动、停止、健康检查、指标收集
 
-**处理流程**:
-1. **预处理**: 噪声过滤、加窗、归一化
-2. **特征提取**: 幅度特征、相位特征、相关性特征、多普勒特征
-3. **人体检测**: 基于运动模式分析检测人体存在
-
-**关键配置**:
-```python
-{
-    'sampling_rate': 1000,      # 采样率 Hz
-    'window_size': 512,         # 窗口大小
-    'overlap': 0.5,             # 窗口重叠率
-    'noise_threshold': 0.1,     # 噪声阈值
-    'human_detection_threshold': 0.8  # 人体检测阈值
-}
-```
-
-#### 2.2.2 相位校正 (`core/phase_sanitizer.py`)
-
-**目的**: 消除 CSI 相位数据中的不连续性和噪声
-
-**处理步骤**:
-1. **相位解卷绕**: 使用 numpy/scipy 解决 2π 跳变问题
-2. **异常值移除**: Z-score 方法检测并插值异常值
-3. **平滑处理**: 移动平均滤波
-4. **低通滤波**: Butterworth 滤波器去除高频噪声
-
-#### 2.2.3 姿态估计服务 (`services/pose_service.py`)
-
-**目的**: 从 CSI 数据推断人体姿态
-
-**技术实现**:
-- **模态转换网络**: 将 CSI 数据转换为视觉特征空间
-- **DensePose 头**: 输出人体部位分割和 UV 坐标
-- **活动分类**: 基于特征范数进行简单活动识别
-
-**关键数据结构**:
-```python
-# 17 个 COCO 格式关键点
-keypoint_names = [
-    "nose", "left_eye", "right_eye", "left_ear", "right_ear",
-    "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
-    "left_wrist", "right_wrist", "left_hip", "right_hip",
-    "left_knee", "right_knee", "left_ankle", "right_ankle",
-]
-```
-
-#### 2.2.4 WebSocket 流服务 (`api/websocket/`)
-
-**目的**: 实时推送姿态数据到客户端
-
-**组件**:
-- `connection_manager.py`: 管理 WebSocket 连接生命周期
-- `pose_stream.py`: 姿态数据流处理和广播
-
-**消息类型**:
-- `pose_data`: 实时姿态数据
-- `csi_update`: CSI 数据更新
-- `system_status`: 系统状态
-- `heartbeat`: 心跳检测
-
-#### 2.2.5 硬件接口 (`hardware/csi_extractor.py`, `core/router_interface.py`)
-
-**目的**: 从 WiFi 设备采集 CSI 数据
-
-**支持硬件**:
-- ESP32 (文本和二进制格式)
-- Atheros 路由器 (待实现)
-
-**数据格式**:
-- ESP32 文本: `CSI_DATA:timestamp,antennas,subcarriers,freq,bw,snr,[amp],[phase]`
-- ESP32 二进制: ADR-018 规范 (20字节头部 + I/Q数据)
+### 2.5 实时流服务
+- **目的**: 通过 WebSocket 向客户端推送实时数据
+- **数据类型**: 姿态数据、CSI 数据、系统状态、事件
+- **功能**: 客户端连接管理、订阅过滤、心跳检测
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 关键流程
+### 3.1 关键数据结构
 
-#### 3.1.1 应用启动流程
-
-```
-main.py
-  └── main()
-      ├── get_settings()              # 加载配置
-      ├── setup_logging()             # 配置日志
-      ├── ServiceOrchestrator.initialize()
-      │   ├── HealthCheckService      # 健康检查服务
-      │   ├── MetricsService          # 指标服务
-      │   ├── HardwareService         # 硬件服务
-      │   ├── PoseService             # 姿态服务
-      │   └── StreamService           # 流服务
-      ├── create_app()                # 创建 FastAPI 应用
-      └── uvicorn.Server.serve()      # 启动服务器
-```
-
-#### 3.1.2 CSI 数据处理流程
-
-```
-HardwareService._data_collection_loop()
-  └── RouterInterface.get_csi_data()
-      ├── Mock: MockCSIGenerator.generate()
-      └── Real: CSIExtractor.extract_csi()
-          └── ESP32BinaryParser.parse()
-              └── 解析二进制帧格式
-
-PoseService.process_csi_data()
-  ├── CSIProcessor.process_csi_data()
-  │   ├── preprocess_csi_data()     # 预处理
-  │   ├── extract_features()        # 特征提取
-  │   └── detect_human_presence()   # 人体检测
-  ├── PhaseSanitizer.sanitize()     # 相位校正
-  └── _estimate_poses()
-      ├── ModalityTranslationNetwork  # 模态转换
-      └── DensePoseHead              # 姿态估计
-```
-
-#### 3.1.3 WebSocket 数据流流程
-
-```
-PoseStreamHandler._stream_loop()
-  ├── pose_service.get_current_pose_data()
-  ├── _process_and_broadcast_pose_data()
-  │   └── PoseStreamData 模型验证
-  └── connection_manager.broadcast()
-      └── WebSocketConnection.send_json()
-```
-
-### 3.2 关键数据结构
-
-#### 3.2.1 CSI 数据模型 (`hardware/csi_extractor.py`)
-
+#### 3.1.1 CSI 数据 (`hardware/csi_extractor.py`)
 ```python
 @dataclass
 class CSIData:
-    timestamp: datetime          # 时间戳
-    amplitude: np.ndarray        # 幅度 (n_antennas, n_subcarriers)
-    phase: np.ndarray            # 相位 (n_antennas, n_subcarriers)
-    frequency: float             # 中心频率 (Hz)
-    bandwidth: float             # 带宽 (Hz)
-    num_subcarriers: int         # 子载波数量
-    num_antennas: int            # 天线数量
-    snr: float                   # 信噪比 (dB)
-    metadata: Dict[str, Any]     # 元数据
+    timestamp: datetime       # 采集时间戳
+    amplitude: np.ndarray     # 振幅矩阵 (n_antennas, n_subcarriers)
+    phase: np.ndarray         # 相位矩阵 (n_antennas, n_subcarriers)
+    frequency: float          # 载波频率 (Hz)
+    bandwidth: float          # 带宽 (Hz)
+    num_subcarriers: int      # 子载波数量
+    num_antennas: int         # 天线数量
+    snr: float                # 信噪比 (dB)
+    metadata: Dict[str, Any]  # 元数据
 ```
 
-#### 3.2.2 特征数据结构 (`core/csi_processor.py`)
+#### 3.1.2 RSSI 样本 (`sensing/rssi_collector.py`)
+```python
+@dataclass(frozen=True)
+class WifiSample:
+    timestamp: float          # UNIX 时间戳
+    rssi_dbm: float           # 信号强度 (dBm)
+    noise_dbm: float          # 噪声底 (dBm)
+    link_quality: float       # 链路质量 (0-1)
+    tx_bytes: int             # 发送字节数
+    rx_bytes: int             # 接收字节数
+    retry_count: int          # 重试计数
+    interface: str            # 接口名称
+```
 
+#### 3.1.3 RSSI 特征 (`sensing/feature_extractor.py`)
 ```python
 @dataclass
-class CSIFeatures:
-    amplitude_mean: np.ndarray           # 平均幅度
-    amplitude_variance: np.ndarray       # 幅度方差
-    phase_difference: np.ndarray         # 相位差
-    correlation_matrix: np.ndarray       # 天线间相关性
-    doppler_shift: np.ndarray            # 多普勒频移
-    power_spectral_density: np.ndarray   # 功率谱密度
-    timestamp: datetime
-    metadata: Dict[str, Any]
-
-@dataclass
-class HumanDetectionResult:
-    human_detected: bool
-    confidence: float
-    motion_score: float
-    timestamp: datetime
-    features: CSIFeatures
-    metadata: Dict[str, Any]
+class RssiFeatures:
+    # 时域特征
+    mean: float = 0.0
+    variance: float = 0.0
+    std: float = 0.0
+    skewness: float = 0.0
+    kurtosis: float = 0.0
+    range: float = 0.0
+    iqr: float = 0.0
+    
+    # 频域特征
+    dominant_freq_hz: float = 0.0
+    breathing_band_power: float = 0.0   # 0.1-0.5 Hz (呼吸频段)
+    motion_band_power: float = 0.0      # 0.5-3.0 Hz (运动频段)
+    total_spectral_power: float = 0.0
+    
+    # 变点检测
+    change_points: List[int] = field(default_factory=list)
+    n_change_points: int = 0
 ```
 
-#### 3.2.3 配置模型 (`config/settings.py`, `config/domains.py`)
+#### 3.1.4 数据库模型 (`database/models.py`)
+- **Device**: WiFi 设备信息 (路由器、传感器)
+- **Session**: 数据采集会话
+- **CSIData**: CSI 原始数据 (振幅、相位数组)
+- **PoseDetection**: 姿态检测结果
+- **SystemMetric**: 系统指标
+- **AuditLog**: 审计日志
 
-**Settings (Pydantic BaseSettings)**:
+### 3.2 关键流程
+
+#### 3.2.1 CSI 处理流水线 (`core/csi_processor.py`)
 ```python
-class Settings(BaseSettings):
-    # 应用配置
-    app_name: str = "WiFi-DensePose API"
-    version: str = "1.0.0"
-    environment: str = "development"
+async def process_csi_data(csi_data: CSIData) -> HumanDetectionResult:
+    # 1. 预处理: 去噪、加窗、归一化
+    preprocessed = preprocess_csi_data(csi_data)
     
-    # 数据库配置
-    database_url: Optional[str]
-    db_pool_size: int = 10
+    # 2. 特征提取: 振幅统计、相位差、相关矩阵、多普勒特征
+    features = extract_features(preprocessed)
     
-    # Redis 配置
-    redis_enabled: bool = True
-    redis_host: str = "localhost"
+    # 3. 人体检测: 运动分析、置信度计算、时序平滑
+    detection = detect_human_presence(features)
     
-    # CSI 处理配置
-    csi_sampling_rate: int = 1000
-    csi_window_size: int = 512
-    
-    # 姿态估计配置
-    pose_confidence_threshold: float = 0.5
-    pose_max_persons: int = 10
+    return detection
 ```
 
-**DomainConfig (领域配置)**:
+#### 3.2.2 相位净化流程 (`core/phase_sanitizer.py`)
 ```python
-class DomainConfig:
-    zones: Dict[str, ZoneConfig]           # 检测区域
-    routers: Dict[str, RouterConfig]       # 路由器配置
-    pose_models: Dict[str, PoseModelConfig]  # 模型配置
-    streaming: StreamingConfig             # 流配置
-    alerts: AlertConfig                    # 告警配置
+def sanitize_phase(phase_data: np.ndarray) -> np.ndarray:
+    # 1. 相位解缠绕 (unwrap): 消除 2π 跳变
+    unwrapped = unwrap_phase(phase_data)
+    
+    # 2. 异常值移除: Z-score 检测 + 线性插值
+    cleaned = remove_outliers(unwrapped)
+    
+    # 3. 平滑处理: 移动平均
+    smoothed = smooth_phase(cleaned)
+    
+    # 4. 噪声滤波: 低通滤波 (Butterworth)
+    filtered = filter_noise(smoothed)
+    
+    return filtered
 ```
 
-### 3.3 协议与接口
+#### 3.2.3 RSSI 采集流程 (`sensing/rssi_collector.py`)
+```python
+# 平台适配采集器
+LinuxWifiCollector    -> /proc/net/wireless + iw dev station dump
+WindowsWifiCollector  -> netsh wlan show interfaces
+MacosWifiCollector    -> Swift CoreWLAN 工具
+SimulatedCollector    -> 确定性合成信号
+Esp32UdpCollector     -> UDP 5005 端口 ADR-018 二进制帧
+```
 
-#### 3.3.1 REST API 端点
+#### 3.2.4 WebSocket 连接管理 (`api/websocket/connection_manager.py`)
+```python
+class ConnectionManager:
+    # 连接索引结构
+    connections: Dict[str, WebSocketConnection]           # client_id -> connection
+    connections_by_type: Dict[str, Set[str]]              # stream_type -> client_ids
+    connections_by_zone: Dict[str, Set[str]]              # zone_id -> client_ids
+    
+    # 核心操作
+    async def connect(websocket, stream_type, zone_ids) -> str
+    async def disconnect(client_id) -> bool
+    async def broadcast(data, stream_type=None, zone_ids=None) -> int
+    async def send_to_client(client_id, data) -> bool
+```
 
-| 端点 | 方法 | 描述 |
-|------|------|------|
-| `/` | GET | API 信息 |
-| `/api/v1/info` | GET | 详细配置信息 |
-| `/api/v1/status` | GET | 系统状态 |
-| `/api/v1/pose/current` | GET | 当前姿态估计 |
-| `/api/v1/pose/analyze` | POST | 触发姿态分析 |
-| `/api/v1/pose/zones/{id}/occupancy` | GET | 区域 occupancy |
-| `/api/v1/pose/zones/summary` | GET | 区域汇总 |
-| `/api/v1/pose/historical` | POST | 历史数据查询 |
-| `/api/v1/pose/calibrate` | POST | 系统校准 |
-| `/api/v1/stream/status` | GET | 流状态 |
-| `/api/v1/stream/start` | POST | 启动流 |
-| `/api/v1/stream/stop` | POST | 停止流 |
-| `/health` | GET | 健康检查 |
+### 3.3 协议与格式
 
-#### 3.3.2 WebSocket 端点
+#### 3.3.1 ADR-018 二进制帧格式 (ESP32 CSI)
+```
+Offset  Size  Field
+0       4     Magic: 0xC5110001 (LE)
+4       1     Node ID
+5       1     Number of antennas
+6       2     Number of subcarriers (LE u16)
+8       4     Frequency MHz (LE u32)
+12      4     Sequence number (LE u32)
+16      1     RSSI (i8)
+17      1     Noise floor (i8)
+18      2     Reserved
+20      N*2   I/Q pairs (n_antennas * n_subcarriers * 2 bytes, signed i8)
+```
 
-| 端点 | 描述 |
-|------|------|
-| `/api/v1/stream/pose` | 实时姿态数据流 |
-| `/api/v1/stream/events` | 实时事件流 |
-
-#### 3.3.3 CLI 命令
-
-```bash
-# 服务管理
-wifi-densepose start [--host] [--port] [--workers] [--daemon]
-wifi-densepose stop [--force] [--timeout]
-wifi-densepose status [--format] [--detailed]
-
-# 数据库管理
-wifi-densepose db init [--url]
-wifi-densepose db migrate [--revision]
-wifi-densepose db rollback [--steps]
-
-# 任务管理
-wifi-densepose tasks run [--task]
-wifi-densepose tasks status
-
-# 配置管理
-wifi-densepose config show
-wifi-densepose config validate
-wifi-densepose config failsafe
+#### 3.3.2 WebSocket 消息格式
+```json
+{
+  "type": "sensing_update",
+  "timestamp": 1234567890.123,
+  "source": "esp32",
+  "nodes": [...],
+  "features": {
+    "mean_rssi": -50.5,
+    "variance": 2.3,
+    "motion_band_power": 0.15,
+    "breathing_band_power": 0.08
+  },
+  "classification": {
+    "motion_level": "active",
+    "presence": true,
+    "confidence": 0.85
+  },
+  "signal_field": {
+    "grid_size": [20, 1, 20],
+    "values": [...]
+  }
+}
 ```
 
 ### 3.4 神经网络架构
 
 #### 3.4.1 DensePose Head (`models/densepose_head.py`)
+```python
+DensePoseHead(
+    input_channels=256,
+    num_body_parts=24,      # 人体部位数量
+    num_uv_coordinates=2,   # UV 坐标维度
+    hidden_channels=[128, 64],
+    use_fpn=True,           # 特征金字塔网络
+    output_stride=4
+)
 
-```
-输入: 视觉特征 (batch, channels, H, W)
-    │
-    ├── FPN (可选) ─────────────────┐
-    │                                │
-    └── Shared Conv Layers           │
-           │                         │
-           ├── Segmentation Head ────┤
-           │    - Conv + BN + ReLU   │
-           │    - ConvTranspose      │
-           │    - Output: (B, num_parts+1, H, W)
-           │
-           └── UV Regression Head ───┘
-                - Conv + BN + ReLU
-                - ConvTranspose
-                - Output: (B, 2, H, W)
+# 输出
+{
+    'segmentation': (batch, num_parts+1, H, W),  # 部位分割 logits
+    'uv_coordinates': (batch, 2, H, W)           # UV 坐标 (0-1)
+}
 ```
 
-#### 3.4.2 Modality Translation Network (`models/modality_translation.py`)
+#### 3.4.2 模态转换网络 (`models/modality_translation.py`)
+```python
+ModalityTranslationNetwork(
+    input_channels=64,       # CSI 数据通道
+    hidden_channels=[128, 256, 512],
+    output_channels=256,     # 视觉特征通道
+    use_attention=True,      # 多头注意力
+    attention_heads=8
+)
 
-```
-CSI 输入 (B, input_channels, H, W)
-    │
-    ├── Encoder ─────────────────────┐
-    │    - Conv2d (stride=1)         │
-    │    - Conv2d (stride=2) x N     │
-    │    - Output: 多层特征          │
-    │                                │
-    ├── Attention (可选) ────────────┤
-    │    - MultiheadAttention        │
-    │                                │
-    └── Decoder ─────────────────────┘
-         - ConvTranspose2d x N
-         - Conv2d + Tanh
-         - Output: (B, output_channels, H, W)
+# 架构: Encoder (Conv2d + BatchNorm + ReLU) -> Attention -> Decoder (ConvTranspose2d)
 ```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 入口点
+### 4.1 启动流程
+```
+main.py:run() -> main.py:main()
+  -> config/settings.py:get_settings()
+  -> logger.py:setup_logging()
+  -> services/orchestrator.py:ServiceOrchestrator.initialize()
+    -> services/health_check.py:HealthCheckService.initialize()
+    -> services/metrics.py:MetricsService.initialize()
+    -> services/hardware_service.py:HardwareService.initialize()
+    -> services/pose_service.py:PoseService.initialize()
+    -> services/stream_service.py:StreamService.initialize()
+  -> app.py:create_app()
+    -> app.py:setup_middleware()
+    -> app.py:setup_routers()
+  -> uvicorn.Server.serve()
+```
 
-| 入口 | 文件 | 说明 |
-|------|------|------|
-| CLI | `src/cli.py` | Click 命令行接口 |
-| 主程序 | `src/main.py` | 异步主入口 |
-| FastAPI | `src/app.py` | 应用工厂 |
-| 包入口 | `src/__init__.py` | 包初始化 |
+### 4.2 API 请求处理
+```
+api/routers/pose.py:get_current_pose_estimation()
+  -> api/dependencies.py:get_pose_service()
+  -> services/pose_service.py:estimate_poses()
+    -> services/pose_service.py:_process_csi()
+      -> core/csi_processor.py:process_csi_data()
+    -> services/pose_service.py:_estimate_poses()
+      -> models/modality_translation.py:forward()
+      -> models/densepose_head.py:forward()
+```
 
-### 4.2 核心算法文件
+### 4.3 WebSocket 流处理
+```
+api/routers/stream.py:websocket_pose_stream()
+  -> api/websocket/connection_manager.py:connect()
+  -> api/websocket/pose_stream.py:PoseStreamHandler.start_streaming()
+    -> api/websocket/pose_stream.py:_stream_loop()
+      -> services/pose_service.py:get_current_pose_data()
+      -> api/websocket/connection_manager.py:broadcast()
+```
 
-| 文件 | 功能 | 关键类/函数 |
-|------|------|-------------|
-| `core/csi_processor.py` | CSI 处理 | `CSIProcessor`, `CSIFeatures`, `HumanDetectionResult` |
-| `core/phase_sanitizer.py` | 相位校正 | `PhaseSanitizer` |
-| `core/router_interface.py` | 路由器接口 | `RouterInterface` |
-| `hardware/csi_extractor.py` | CSI 提取 | `CSIExtractor`, `ESP32BinaryParser` |
+### 4.4 感知流水线
+```
+sensing/ws_server.py:SensingWebSocketServer.run()
+  -> sensing/ws_server.py:_create_collector()
+    -> sensing/rssi_collector.py:create_collector()  # 平台检测
+  -> sensing/rssi_collector.py:LinuxWifiCollector.start()
+    -> _sample_loop() -> _read_sample()
+  -> sensing/feature_extractor.py:extract()
+    -> _compute_time_domain() -> _compute_frequency_domain()
+  -> sensing/classifier.py:classify()
+  -> sensing/ws_server.py:_broadcast()
+```
 
-### 4.3 服务层文件
+### 4.5 数据库操作
+```
+database/connection.py:DatabaseManager.initialize()
+  -> _initialize_postgresql() / _initialize_sqlite_fallback()
+  -> _initialize_redis()
+  
+database/models.py  # SQLAlchemy 模型定义
+  -> Base = declarative_base()
+  -> Device, Session, CSIData, PoseDetection, SystemMetric, AuditLog
+```
 
-| 文件 | 功能 | 关键类 |
-|------|------|--------|
-| `services/orchestrator.py` | 服务编排 | `ServiceOrchestrator` |
-| `services/pose_service.py` | 姿态服务 | `PoseService` |
-| `services/stream_service.py` | 流服务 | `StreamService` |
-| `services/hardware_service.py` | 硬件服务 | `HardwareService` |
-| `services/health_check.py` | 健康检查 | `HealthCheckService` |
-| `services/metrics.py` | 指标收集 | `MetricsService` |
+### 4.6 定时任务
+```
+tasks/cleanup.py:CleanupManager.run_all_tasks()
+  -> OldCSIDataCleanup.execute()
+  -> OldPoseDetectionCleanup.execute()
+  -> OldMetricsCleanup.execute()
+  -> OldAuditLogCleanup.execute()
+  -> OrphanedSessionCleanup.execute()
+  -> InvalidDataCleanup.execute()
 
-### 4.4 API 层文件
+tasks/monitoring.py:MonitoringManager.run_all_tasks()
+  -> SystemResourceMonitoring.collect_metrics()  # psutil
+  -> DatabaseMonitoring.collect_metrics()
+  -> ApplicationMonitoring.collect_metrics()
+  -> PerformanceMonitoring.collect_metrics()
 
-| 文件 | 功能 | 关键类/函数 |
-|------|------|-------------|
-| `api/main.py` | FastAPI 应用 | `app`, `lifespan` |
-| `api/dependencies.py` | 依赖注入 | `get_pose_service`, `get_current_user` |
-| `api/routers/pose.py` | 姿态 API | `router` |
-| `api/routers/stream.py` | 流 API | `router` |
-| `api/routers/health.py` | 健康 API | `router` |
-| `api/websocket/connection_manager.py` | 连接管理 | `ConnectionManager` |
-| `api/websocket/pose_stream.py` | 姿态流 | `PoseStreamHandler` |
-
-### 4.5 中间件文件
-
-| 文件 | 功能 | 关键类 |
-|------|------|--------|
-| `middleware/auth.py` | 认证中间件 | `AuthenticationMiddleware`, `TokenManager` |
-| `middleware/rate_limit.py` | 限流中间件 | `RateLimitMiddleware`, `RateLimiter` |
-| `middleware/error_handler.py` | 错误处理 | `ErrorHandlingMiddleware`, `ErrorHandler` |
-
-### 4.6 配置文件
-
-| 文件 | 功能 | 关键类 |
-|------|------|--------|
-| `config/settings.py` | 应用配置 | `Settings` |
-| `config/domains.py` | 领域配置 | `DomainConfig`, `ZoneConfig`, `RouterConfig` |
-| `config.py` | 配置管理器 | `ConfigManager` |
-
-### 4.7 模型文件
-
-| 文件 | 功能 | 关键类 |
-|------|------|--------|
-| `models/densepose_head.py` | DensePose 头 | `DensePoseHead` |
-| `models/modality_translation.py` | 模态转换 | `ModalityTranslationNetwork` |
-
-### 4.8 数据库文件
-
-| 文件 | 功能 | 关键类 |
-|------|------|--------|
-| `database/connection.py` | 连接管理 | `DatabaseManager` |
-| `database/models.py` | ORM 模型 | `CSIData`, `PoseDetection`, `SystemMetric` |
-
-### 4.9 后台任务文件
-
-| 文件 | 功能 | 关键类 |
-|------|------|--------|
-| `tasks/cleanup.py` | 清理任务 | `CleanupManager`, `OldCSIDataCleanup` |
-| `tasks/monitoring.py` | 监控任务 | `MonitoringManager`, `SystemResourceMonitoring` |
-| `tasks/backup.py` | 备份任务 | `BackupManager` |
-
-### 4.10 测试文件
-
-| 文件 | 功能 | 关键类/函数 |
-|------|------|-------------|
-| `testing/mock_pose_generator.py` | 姿态模拟 | `generate_mock_poses`, `generate_mock_zone_occupancy` |
-| `testing/mock_csi_generator.py` | CSI 模拟 | `MockCSIGenerator` |
+tasks/backup.py:BackupManager.run_all_tasks()
+  -> DatabaseBackup.execute_backup()      # pg_dump
+  -> ConfigurationBackup.execute_backup() # tar
+  -> DataExportBackup.execute_backup()    # JSON gzip
+  -> LogsBackup.execute_backup()          # tar
+```
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 Python 依赖
+### 5.1 核心依赖
 
-**核心框架**:
-- `fastapi` - Web 框架
-- `uvicorn` - ASGI 服务器
-- `pydantic` - 数据验证
-- `pydantic-settings` - 配置管理
-
-**数据库**:
-- `sqlalchemy` - ORM
-- `asyncpg` - PostgreSQL 异步驱动
-- `aiosqlite` - SQLite 异步驱动
-- `redis` - Redis 客户端
-
-**机器学习**:
-- `torch` - PyTorch 深度学习框架
-- `numpy` - 数值计算
-- `scipy` - 科学计算 (信号处理)
-
-**工具**:
-- `click` - CLI 框架
-- `python-jose` - JWT 处理
-- `passlib` - 密码哈希
-- `psutil` - 系统监控
-
-### 5.2 外部服务交互
-
-| 服务 | 用途 | 连接方式 |
+| 依赖 | 用途 | 版本约束 |
 |------|------|----------|
-| PostgreSQL | 主数据库 | SQLAlchemy + asyncpg |
-| SQLite | 降级数据库 | SQLAlchemy + aiosqlite |
-| Redis | 缓存/限流 | redis-py |
-| WiFi 路由器 | CSI 数据采集 | SSH/UDP (ESP32) |
+| **fastapi** | Web 框架、API 路由 | >=0.100.0 |
+| **uvicorn** | ASGI 服务器 | >=0.23.0 |
+| **sqlalchemy[asyncio]** | ORM、数据库操作 | >=2.0.0 |
+| **asyncpg** | PostgreSQL 异步驱动 | >=0.28.0 |
+| **redis** | 缓存、消息队列 | >=4.6.0 |
+| **pydantic** | 数据验证、设置管理 | >=2.0.0 |
+| **pydantic-settings** | 环境变量配置 | >=2.0.0 |
+| **torch** | 深度学习推理 | >=2.0.0 |
+| **numpy** | 数值计算 | >=1.24.0 |
+| **scipy** | 信号处理 (FFT、滤波) | >=1.11.0 |
+| **psutil** | 系统监控 | >=5.9.0 |
+| **websockets** | WebSocket 服务 | >=11.0 |
+| **click** | CLI 框架 | >=8.1.0 |
 
-### 5.3 硬件交互
+### 5.2 外部系统交互
 
-**ESP32**:
-- 协议: UDP 二进制帧 (ADR-018)
-- 端口: 5005 (可配置)
-- 格式: 20字节头部 + I/Q数据
+#### 5.2.1 数据库
+- **PostgreSQL**: 主数据库，存储 CSI 数据、姿态检测结果、系统指标
+- **SQLite**: 降级方案，当 PostgreSQL 不可用时使用
+- **Redis**: 缓存、速率限制、会话存储
 
-**路由器 (Atheros)**:
-- 协议: SSH + 自定义命令
-- 状态: 待实现
+#### 5.2.2 硬件接口
+- **ESP32**: UDP 5005 端口接收 ADR-018 二进制 CSI 帧
+- **Linux WiFi**: `/proc/net/wireless` + `iw dev station dump`
+- **Windows WiFi**: `netsh wlan show interfaces`
+- **macOS WiFi**: Swift CoreWLAN 工具 (`mac_wifi.swift`)
+
+#### 5.2.3 外部命令
+- `pg_dump`: 数据库备份
+- `tar`: 配置和日志归档
+- `swiftc`: 编译 macOS WiFi 工具
+
+### 5.3 配置依赖
+```
+环境变量 -> config/settings.py:Settings (Pydantic)
+  -> .env 文件 (可选)
+  -> 环境特定覆盖
+  
+domains.py:DomainConfig  # 领域配置
+  -> ZoneConfig: 检测区域配置
+  -> RouterConfig: 路由器配置
+  -> PoseModelConfig: 姿态模型配置
+```
 
 ---
 
@@ -498,156 +416,180 @@ CSI 输入 (B, input_channels, H, W)
 
 ### 6.1 已知风险
 
-#### 6.1.1 高风险
+#### 6.1.1 硬件依赖风险
+| 风险 | 影响 | 缓解措施 |
+|------|------|----------|
+| ESP32 CSI 数据不可用 | 无法获取真实 CSI 数据 | SimulatedCollector 降级 |
+| 路由器 SSH 连接失败 | 无法从路由器采集 CSI | mock_mode 支持 |
+| 平台不支持 (Windows/macOS) | RSSI 采集受限 | 平台特定采集器实现 |
+| Swift 编译器未安装 | macOS WiFi 采集失败 | 自动检测并回退到模拟 |
 
-| 风险 | 描述 | 影响 | 缓解措施 |
-|------|------|------|----------|
-| **生产数据缺失** | `_collect_real_csi_data()` 抛出 RuntimeError，真实 CSI 采集未实现 | 无法在生产环境使用真实硬件 | 需要实现特定固件的 CSI 采集驱动 |
-| **模型权重缺失** | DensePose 模型初始化但未加载预训练权重 | 姿态估计结果无意义 | 提供模型权重加载机制 |
-| **JWT 密钥安全** | `secret_key` 必须手动配置，默认可能不安全 | 认证绕过风险 | 强制生产环境配置强密钥 |
+#### 6.1.2 性能风险
+| 风险 | 影响 | 缓解措施 |
+|------|------|----------|
+| CSI 数据量过大 | 内存/存储压力 | 批量清理任务、数据保留策略 |
+| 高并发 WebSocket 连接 | 服务器负载过高 | 连接数限制、心跳检测 |
+| PyTorch 推理延迟 | 实时性下降 | GPU 加速、模型量化 |
+| 数据库连接池耗尽 | 请求失败 | 连接池配置、降级到 SQLite |
 
-#### 6.1.2 中风险
-
-| 风险 | 描述 | 影响 |
-|------|------|------|
-| **数据库降级** | PostgreSQL 失败时自动降级到 SQLite | 数据持久性和并发性能下降 |
-| **Redis 依赖** | 限流等功能依赖 Redis | Redis 不可用时功能降级 |
-| **Mock 数据泄露** | 开发模式可能意外部署到生产 | 产生虚假姿态数据 |
+#### 6.1.3 安全风险
+| 风险 | 影响 | 缓解措施 |
+|------|------|----------|
+| JWT 认证未配置 | 未授权访问 | 强制认证配置检查 |
+| 敏感配置泄露 | 安全漏洞 | 配置脱敏 (dev/config 端点) |
+| WebSocket 无认证 | 数据泄露 | token 验证机制 |
 
 ### 6.2 边界条件
 
-#### 6.2.1 性能边界
+#### 6.2.1 数据边界
+- **CSI 数据**: 最大历史 500 帧 (`csi_max_history_size`)
+- **RSSI 缓冲区**: 120 秒 (`buffer_seconds`)
+- **WebSocket 缓冲区**: 100 帧 (`stream_buffer_size`)
+- **清理批次**: 1000 条记录 (`cleanup_batch_size`)
 
-```python
-# 流处理帧率限制
-stream_fps: int = Field(default=30, ge=1, le=60)
+#### 6.2.2 配置边界
+- **Stream FPS**: 1-60 fps
+- **置信度阈值**: 0.0-1.0
+- **检测人数上限**: 50 人
+- **查询时间范围**: 最大 7 天
 
-# 最大检测人数
-pose_max_persons: int = Field(default=10)
-
-# CSI 缓冲区大小
-csi_buffer_size: int = Field(default=1000)
-
-# WebSocket 连接数限制
-max_connections: int = Field(default=100)
-```
-
-#### 6.2.2 数据边界
-
-```python
-# 置信度阈值范围
-confidence_threshold: float = Field(ge=0.0, le=1.0)
-
-# 历史数据查询限制
-max_range = timedelta(days=7)  # 最多 7 天
-
-# CSI 数据保留
-csi_data_retention_days: int = Field(default=30)
-```
+#### 6.2.3 网络边界
+- **WebSocket 超时**: 300 秒
+- **Ping 间隔**: 60 秒
+- **速率限制**: 100 请求/小时 (匿名), 1000 请求/小时 (认证)
 
 ### 6.3 改进建议
 
 #### 6.3.1 架构改进
+1. **微服务拆分**: 将感知层、姿态估计、数据存储拆分为独立服务
+2. **消息队列**: 引入 Redis Streams / Kafka 解耦数据采集与处理
+3. **边缘计算**: 在 ESP32/路由器端进行初步特征提取，减少传输带宽
+4. **模型优化**: 量化 (INT8)、剪枝、知识蒸馏降低推理延迟
 
-1. **微服务拆分**
-   - 将 CSI 采集、姿态估计、API 服务拆分为独立服务
-   - 使用消息队列 (Redis Streams/RabbitMQ) 进行异步通信
+#### 6.3.2 功能增强
+1. **多房间支持**: 完善 Zone/Router 关联，支持跨房间定位
+2. **活动识别**: 扩展分类器支持更多活动类型 (跌倒检测、手势识别)
+3. **历史回放**: 支持 CSI 数据回放用于调试和模型训练
+4. **可视化界面**: 开发 Web UI 替代命令行管理
 
-2. **模型服务化**
-   - 将 PyTorch 模型部署为独立推理服务 (TorchServe/Triton)
-   - 支持 GPU 加速和批量推理
+#### 6.3.3 可靠性提升
+1. **断点续传**: CSI 数据流支持断点续传
+2. **数据校验**: 增加 CRC/校验和确保 CSI 数据完整性
+3. **自动恢复**: 硬件连接断开后自动重连
+4. **健康检查**: 更细粒度的服务健康检查指标
 
-3. **边缘计算**
-   - 在 ESP32/路由器端进行初步数据过滤
-   - 减少网络传输和服务器负载
+#### 6.3.4 安全加固
+1. **TLS/SSL**: WebSocket 和 API 支持 TLS 加密
+2. **API 密钥**: 支持 API Key 认证方式
+3. **审计日志**: 完善审计日志记录所有敏感操作
+4. **数据加密**: 敏感配置和数据库字段加密存储
 
-#### 6.3.2 代码改进
-
-1. **真实 CSI 采集实现**
-   ```python
-   # 优先级: 高
-   # 文件: hardware/csi_extractor.py, core/router_interface.py
-   # 需要: 实现 Atheros/Nexmon CSI 工具的数据解析
-   ```
-
-2. **模型权重管理**
-   ```python
-   # 优先级: 高
-   # 文件: services/pose_service.py
-   # 需要: 实现模型权重加载和版本管理
-   ```
-
-3. **测试覆盖**
-   ```python
-   # 优先级: 中
-   # 当前测试主要在 testing/ 目录
-   # 需要: 单元测试、集成测试、E2E 测试
-   ```
-
-4. **配置验证增强**
-   ```python
-   # 优先级: 中
-   # 文件: config/settings.py
-   # 需要: 生产环境强制检查关键配置
-   ```
-
-#### 6.3.3 运维改进
-
-1. **监控告警**
-   - 增加 Prometheus 指标导出
-   - 配置 Grafana 仪表板
-   - 关键指标告警 (检测率、延迟、错误率)
-
-2. **日志聚合**
-   - 结构化日志输出 (JSON)
-   - 集成 ELK/Loki 日志系统
-   - 分布式链路追踪
-
-3. **配置管理**
-   - 支持配置中心 (Consul/etcd)
-   - 配置热更新
-   - 环境隔离配置
-
-### 6.4 技术债务
-
-| 债务项 | 严重程度 | 描述 |
-|--------|----------|------|
-| 硬编码参数 | 中 | 部分算法参数分散在代码中 |
-| 异常处理不一致 | 中 | 部分模块使用自定义异常，部分使用通用 Exception |
-| 文档缺失 | 中 | API 文档需要完善 |
-| 类型注解不完整 | 低 | 部分函数缺少返回类型注解 |
+#### 6.3.5 测试覆盖
+1. **单元测试**: 为核心算法 (CSI 处理、特征提取) 增加单元测试
+2. **集成测试**: API 端到端测试、WebSocket 压力测试
+3. **硬件测试**: ESP32 数据注入测试框架
+4. **性能测试**: 基准测试、负载测试、内存泄漏检测
 
 ---
 
 ## 7. 附录
 
-### 7.1 文件统计
+### 7.1 文件清单
 
 ```
-总文件数: ~50 个 Python 文件
-代码行数: ~15,000 行 (估算)
-核心模块: 14 个目录
-测试模块: 1 个目录
+v1/src/
+├── __init__.py
+├── main.py                    # 应用入口
+├── cli.py                     # 命令行接口
+├── app.py                     # FastAPI 应用工厂
+├── config.py                  # 配置管理器
+├── logger.py                  # 日志配置
+│
+├── api/
+│   ├── main.py               # API 主模块
+│   ├── dependencies.py       # 依赖注入
+│   ├── middleware/           # 中间件
+│   ├── routers/              # API 路由
+│   │   ├── health.py
+│   │   ├── pose.py
+│   │   └── stream.py
+│   └── websocket/            # WebSocket
+│       ├── connection_manager.py
+│       └── pose_stream.py
+│
+├── commands/                 # CLI 命令
+│   ├── start.py
+│   ├── stop.py
+│   └── status.py
+│
+├── config/                   # 配置模块
+│   ├── settings.py          # Pydantic 设置
+│   └── domains.py           # 领域配置
+│
+├── core/                     # 核心算法
+│   ├── csi_processor.py     # CSI 处理
+│   ├── phase_sanitizer.py   # 相位净化
+│   └── router_interface.py  # 路由器接口
+│
+├── database/                 # 数据层
+│   ├── connection.py        # 连接管理
+│   ├── models.py            # SQLAlchemy 模型
+│   └── migrations/          # 数据库迁移
+│
+├── hardware/                 # 硬件接口
+│   └── csi_extractor.py     # CSI 提取器
+│
+├── middleware/               # 中间件
+│   ├── auth.py
+│   ├── cors.py
+│   ├── error_handler.py
+│   └── rate_limit.py
+│
+├── models/                   # 神经网络
+│   ├── densepose_head.py    # DensePose 头
+│   └── modality_translation.py  # 模态转换
+│
+├── sensing/                  # 感知层
+│   ├── backend.py           # 感知后端
+│   ├── classifier.py        # 分类器
+│   ├── feature_extractor.py # 特征提取
+│   ├── rssi_collector.py    # RSSI 采集
+│   └── ws_server.py         # WebSocket 服务
+│
+├── services/                 # 服务层
+│   ├── orchestrator.py      # 服务编排
+│   ├── pose_service.py      # 姿态服务
+│   ├── stream_service.py    # 流服务
+│   ├── hardware_service.py  # 硬件服务
+│   ├── health_check.py      # 健康检查
+│   └── metrics.py           # 指标收集
+│
+├── tasks/                    # 定时任务
+│   ├── cleanup.py           # 清理任务
+│   ├── monitoring.py        # 监控任务
+│   └── backup.py            # 备份任务
+│
+└── testing/                  # 测试工具
+    ├── mock_csi_generator.py
+    └── mock_pose_generator.py
 ```
 
 ### 7.2 关键配置项
 
 | 配置项 | 默认值 | 说明 |
 |--------|--------|------|
-| `APP_NAME` | WiFi-DensePose API | 应用名称 |
-| `ENVIRONMENT` | development | 运行环境 |
-| `DATABASE_URL` | None | 数据库连接串 |
-| `REDIS_ENABLED` | True | 是否启用 Redis |
-| `MOCK_HARDWARE` | False | 使用模拟硬件 |
-| `MOCK_POSE_DATA` | False | 使用模拟姿态数据 |
-| `ENABLE_AUTHENTICATION` | True | 启用认证 |
-| `ENABLE_RATE_LIMITING` | True | 启用限流 |
-| `CSI_SAMPLING_RATE` | 1000 | CSI 采样率 |
-| `POSE_CONFIDENCE_THRESHOLD` | 0.5 | 姿态置信度阈值 |
+| `wifi_interface` | wlan0 | WiFi 接口名 |
+| `csi_buffer_size` | 1000 | CSI 缓冲区大小 |
+| `csi_sampling_rate` | 1000 | CSI 采样率 (Hz) |
+| `pose_confidence_threshold` | 0.5 | 姿态检测置信度阈值 |
+| `stream_fps` | 30 | 流输出帧率 |
+| `enable_database_failsafe` | True | 数据库降级开关 |
+| `enable_redis_failsafe` | True | Redis 降级开关 |
+| `mock_hardware` | False | 模拟硬件模式 |
+| `mock_pose_data` | False | 模拟姿态数据模式 |
 
-### 7.3 参考资料
+---
 
-- DensePose 论文: https://densepose.org/
-- ESP32 CSI 工具: https://github.com/StevenMHernandez/ESP32-CSI-Tool
-- Atheros CSI 工具: https://wands.sg/research/wifi/AtherosCSI/
-- FastAPI 文档: https://fastapi.tiangolo.com/
+*文档生成时间: 2026-04-05*
+*研究范围: v1/src 目录下的所有 Python 源代码*
+*研究深度: 代码级分析，包含数据结构、算法流程、依赖关系*

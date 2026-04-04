@@ -1,6 +1,6 @@
 # v1/src/api/routers 深度研究文档
 
-**研究范围**: `v1/src/api/routers/` 目录及其上下文依赖  
+**研究范围**: `v1/src/api/routers/` 目录及其直接依赖上下文  
 **研究执行器**: kimi (k2p5)  
 **生成时间**: 2026-04-05  
 
@@ -10,508 +10,412 @@
 
 ### 1.1 模块定位
 
-`v1/src/api/routers/` 是 WiFi-DensePose API 的**核心路由层**，负责定义和实现所有 REST API 端点。该模块位于 FastAPI 应用架构的控制器层，承上启下：
-
-- **向上**: 暴露 HTTP/WebSocket 接口供客户端调用
-- **向下**: 调用 Service 层完成业务逻辑
-- **横向**: 与中间件、依赖注入系统协作实现横切关注点
+`v1/src/api/routers/` 是 WiFi-DensePose API 的核心路由层，负责定义和实现所有 REST API 端点以及 WebSocket 实时流端点。该模块位于 FastAPI 应用架构的入口层，承接 HTTP/WebSocket 请求并将其分发至底层服务。
 
 ### 1.2 核心职责
 
-| 职责 | 说明 |
-|------|------|
-| **API 端点定义** | 使用 FastAPI 的 `APIRouter` 定义 RESTful 端点 |
-| **请求/响应模型** | 使用 Pydantic 定义数据验证和序列化模型 |
-| **依赖注入集成** | 通过 `Depends` 注入服务和认证依赖 |
-| **WebSocket 支持** | 提供实时数据流的 WebSocket 端点 |
-| **错误处理** | 统一处理业务异常并返回标准错误响应 |
+| 职责域 | 说明 |
+|--------|------|
+| **HTTP API 路由** | 提供健康检查、姿态估计、区域管理、历史数据查询等 REST 端点 |
+| **WebSocket 流** | 实现实时姿态数据流和事件流的 WebSocket 端点 |
+| **请求验证** | 通过 Pydantic 模型进行请求/响应数据验证 |
+| **依赖注入** | 集成 FastAPI Depends 机制，实现服务、认证、权限的依赖管理 |
+| **错误处理** | 统一异常捕获和标准化错误响应 |
 
 ### 1.3 业务场景
 
-该模块服务于以下业务场景：
-
-1. **姿态估计查询**: 客户端获取当前 WiFi 信号分析出的人体姿态数据
-2. **区域 occupancy 监控**: 查询特定区域的人员数量和分布
-3. **实时数据流**: WebSocket 连接推送实时姿态检测数据
-4. **系统健康监控**: 提供健康检查、就绪检查、指标收集等运维端点
-5. **系统管理**: 启停流服务、校准系统、管理客户端连接
+- **健康监控**: 系统健康检查、就绪探针、存活探针（用于 K8s 部署）
+- **姿态估计**: 基于 WiFi CSI 数据的实时人体姿态检测与分析
+- **区域管理**: 多区域（Zone）的 occupancy 监控和统计
+- **实时流**: WebSocket 低延迟姿态数据推送（30 FPS）
+- **历史数据**: 7 天内历史姿态数据查询与分析
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 模块文件结构
+### 2.1 路由模块总览
 
 ```
 v1/src/api/routers/
-├── __init__.py      # 包初始化，导出三个路由模块
-├── health.py        # 健康检查与系统监控端点 (421行)
-├── pose.py          # 姿态估计相关端点 (420行)
-└── stream.py        # 流服务与 WebSocket 端点 (465行)
+├── __init__.py      # 路由包导出
+├── health.py        # 健康检查端点 (6 endpoints)
+├── pose.py          # 姿态估计端点 (10 endpoints)
+└── stream.py        # 流管理端点 (8 endpoints + 2 WebSocket)
 ```
 
-### 2.2 各文件功能详解
+### 2.2 health.py - 健康检查路由
 
-#### 2.2.1 `__init__.py`
+**文件路径**: `v1/src/api/routers/health.py` (421 行)
 
-**目的**: 包入口，统一导出路由模块供上层导入。
-
-```python
-from . import pose, stream, health
-__all__ = ["pose", "stream", "health"]
-```
-
-**被引用位置**:
-- `v1/src/api/main.py`: `from src.api.routers import pose, stream, health`
-- `v1/src/app.py`: `from src.api.routers import pose, stream, health`
-- `v1/tests/integration/test_api_endpoints.py`: 直接导入各 router
-
-#### 2.2.2 `health.py` - 健康监控路由
-
-**端点清单**:
-
-| 端点 | 方法 | 路径 | 认证 | 功能 |
-|------|------|------|------|------|
-| `health_check` | GET | `/health` | 可选 | 综合系统健康检查，返回各组件状态 |
-| `readiness_check` | GET | `/ready` | 可选 | 就绪检查，判断系统是否可接收请求 |
-| `liveness_check` | GET | `/live` | 否 | 存活检查，供负载均衡器使用 |
-| `get_health_metrics` | GET | `/metrics` | 可选 | 详细系统指标，认证用户获取更多信息 |
-| `get_version_info` | GET | `/version` | 否 | 应用版本信息 |
+| 端点 | 方法 | 目的 | 认证 |
+|------|------|------|------|
+| `/health` | GET | 综合系统健康检查，返回各组件状态 | 可选 |
+| `/ready` | GET | 就绪探针，检查服务是否可接受流量 | 可选 |
+| `/live` | GET | 存活探针，简单存活确认 | 公开 |
+| `/metrics` | GET | 系统指标（CPU/内存/磁盘/网络） | 可选 |
+| `/version` | GET | 应用版本信息 | 公开 |
 
 **核心数据结构**:
+- `ComponentHealth`: 单个组件健康状态（name, status, message, last_check, uptime_seconds, metrics）
+- `SystemHealth`: 整体系统健康（status, timestamp, uptime_seconds, components, system_metrics）
+- `ReadinessCheck`: 就绪检查结果（ready, timestamp, checks, message）
 
-```python
-# ComponentHealth: 单个组件健康状态
-{
-    "name": str,              # 组件名称
-    "status": str,            # healthy/degraded/unhealthy
-    "message": Optional[str], # 状态消息
-    "last_check": datetime,   # 最后检查时间
-    "uptime_seconds": float,  # 运行时间
-    "metrics": Dict[str, Any] # 组件指标
-}
+### 2.3 pose.py - 姿态估计路由
 
-# SystemHealth: 整体系统健康状态
-{
-    "status": str,            # 整体状态
-    "timestamp": datetime,    # 检查时间戳
-    "uptime_seconds": float,  # 系统运行时间
-    "components": Dict[str, ComponentHealth],  # 各组件状态
-    "system_metrics": Dict[str, Any]  # 系统级指标(CPU/内存/磁盘/网络)
-}
-```
+**文件路径**: `v1/src/api/routers/pose.py` (420 行)
 
-**系统指标采集** (使用 `psutil` 库):
-- CPU: 使用率百分比、核心数
-- 内存: 总量/可用/已用(GB)、使用百分比
-- 磁盘: 总量/可用/已用(GB)、使用百分比
-- 网络: 收发字节数、收发数据包数
+| 端点 | 方法 | 目的 | 认证 |
+|------|------|------|------|
+| `/current` | GET | 获取当前姿态估计结果 | 可选 |
+| `/analyze` | POST | 触发自定义参数的姿态分析 | 必需 |
+| `/zones/{zone_id}/occupancy` | GET | 特定区域 occupancy | 可选 |
+| `/zones/summary` | GET | 所有区域汇总 | 可选 |
+| `/historical` | POST | 历史数据查询（最多7天） | 必需 |
+| `/activities` | GET | 最近检测到的活动 | 可选 |
+| `/calibrate` | POST | 启动系统校准 | 必需 |
+| `/calibration/status` | GET | 校准状态查询 | 必需 |
+| `/stats` | GET | 姿态估计统计 | 可选 |
 
-#### 2.2.3 `pose.py` - 姿态估计路由
+**核心数据结构**:
+- `PoseEstimationRequest`: 请求参数（zone_ids, confidence_threshold, max_persons, include_keypoints, include_segmentation）
+- `PersonPose`: 单人姿态数据（person_id, confidence, bounding_box, keypoints, segmentation, activity）
+- `PoseEstimationResponse`: 响应结构（timestamp, frame_id, persons, zone_summary, processing_time_ms）
+- `HistoricalDataRequest`: 历史查询（start_time, end_time, zone_ids, aggregation_interval, include_raw_data）
 
-**端点清单**:
+**关键业务规则**:
+- 历史查询时间范围限制：最多 7 天 (`max_range = timedelta(days=7)`)
+- 置信度阈值范围：0.0 - 1.0
+- max_persons 范围：1 - 50
+- 校准过程耗时约 5 分钟
 
-| 端点 | 方法 | 路径 | 认证 | 功能 |
+### 2.4 stream.py - 流管理路由
+
+**文件路径**: `v1/src/api/routers/stream.py` (465 行)
+
+| 端点 | 方法 | 类型 | 目的 | 认证 |
 |------|------|------|------|------|
-| `get_current_pose_estimation` | GET | `/current` | 可选 | 获取当前姿态估计数据 |
-| `analyze_pose_data` | POST | `/analyze` | 必需 | 自定义参数触发姿态分析 |
-| `get_zone_occupancy` | GET | `/zones/{zone_id}/occupancy` | 可选 | 获取指定区域 occupancy |
-| `get_zones_summary` | GET | `/zones/summary` | 可选 | 获取所有区域汇总 |
-| `get_historical_data` | POST | `/historical` | 必需 | 查询历史姿态数据 |
-| `get_detected_activities` | GET | `/activities` | 可选 | 获取最近检测到的活动 |
-| `calibrate_pose_system` | POST | `/calibrate` | 必需 | 启动系统校准 |
-| `get_calibration_status` | GET | `/calibration/status` | 必需 | 获取校准状态 |
-| `get_pose_statistics` | GET | `/stats` | 可选 | 获取姿态估计统计 |
+| `/pose` | WebSocket | WS | 实时姿态数据流 | Token 查询参数 |
+| `/events` | WebSocket | WS | 实时事件流 | Token 查询参数 |
+| `/status` | GET | HTTP | 流服务状态 | 可选 |
+| `/start` | POST | HTTP | 启动流服务 | 必需 |
+| `/stop` | POST | HTTP | 停止流服务 | 必需 |
+| `/clients` | GET | HTTP | 已连接客户端列表 | 必需 |
+| `/clients/{client_id}` | DELETE | HTTP | 断开指定客户端 | 必需 |
+| `/broadcast` | POST | HTTP | 广播消息到客户端 | 必需 |
+| `/metrics` | GET | HTTP | 流性能指标 | 可选 |
 
-**核心请求/响应模型**:
-
-```python
-# PoseEstimationRequest: 姿态估计请求
-{
-    "zone_ids": Optional[List[str]],      # 指定分析区域
-    "confidence_threshold": Optional[float],  # 置信度阈值(0-1)
-    "max_persons": Optional[int],         # 最大检测人数(1-50)
-    "include_keypoints": bool,            # 是否包含关键点
-    "include_segmentation": bool          # 是否包含分割掩码
-}
-
-# PersonPose: 单个人体姿态
-{
-    "person_id": str,                     # 人员唯一标识
-    "confidence": float,                  # 检测置信度
-    "bounding_box": Dict[str, float],     # 边界框(x,y,width,height)
-    "keypoints": Optional[List[Dict]],    # 关键点列表
-    "segmentation": Optional[Dict],       # DensePose 分割数据
-    "zone_id": Optional[str],             # 所在区域
-    "activity": Optional[str],            # 检测到的活动
-    "timestamp": datetime                 # 检测时间戳
-}
-
-# PoseEstimationResponse: 姿态估计响应
-{
-    "timestamp": datetime,                # 分析时间戳
-    "frame_id": str,                      # 帧唯一标识
-    "persons": List[PersonPose],          # 检测到的人员列表
-    "zone_summary": Dict[str, int],       # 各区域人数统计
-    "processing_time_ms": float,          # 处理耗时(ms)
-    "metadata": Dict[str, Any]            # 额外元数据
-}
-```
-
-**关键约束**:
-- 历史数据查询时间范围限制: 最大 7 天
-- 聚合间隔: 60-3600 秒
-- 统计查询时间范围: 1-168 小时
-
-#### 2.2.4 `stream.py` - 流服务路由
-
-**端点清单**:
-
-| 端点 | 方法 | 路径 | 类型 | 认证 | 功能 |
-|------|------|------|------|------|------|
-| `websocket_pose_stream` | WebSocket | `/pose` | WS | 可选(token) | 实时姿态数据流 |
-| `websocket_events_stream` | WebSocket | `/events` | WS | 可选(token) | 实时事件流 |
-| `get_stream_status` | GET | `/status` | HTTP | 否 | 获取流服务状态 |
-| `start_streaming` | POST | `/start` | HTTP | 必需 | 启动流服务 |
-| `stop_streaming` | POST | `/stop` | HTTP | 必需 | 停止流服务 |
-| `get_connected_clients` | GET | `/clients` | HTTP | 必需 | 获取已连接客户端列表 |
-| `disconnect_client` | DELETE | `/clients/{client_id}` | HTTP | 必需 | 断开指定客户端 |
-| `broadcast_message` | POST | `/broadcast` | HTTP | 必需 | 广播消息到客户端 |
-| `get_streaming_metrics` | GET | `/metrics` | HTTP | 否 | 获取流性能指标 |
+**核心数据结构**:
+- `StreamSubscriptionRequest`: 订阅配置（zone_ids, stream_types, min_confidence, max_fps, include_metadata）
+- `StreamStatus`: 流状态（is_active, connected_clients, streams, uptime_seconds）
 
 **WebSocket 消息协议**:
-
-```python
-# 客户端 -> 服务器
-{
-    "type": "ping" | "update_config" | "get_status",
-    "config": Dict[str, Any]  # 仅 update_config 时
-}
-
-# 服务器 -> 客户端
-{
-    "type": "connection_established" | "pong" | "config_updated" | 
-            "status" | "error" | "pose_data",
-    "timestamp": str,  # ISO format
-    "data": Any       # 根据 type 变化
-}
-```
-
-**WebSocket 连接参数**:
-- `zone_ids`: 逗号分隔的区域 ID 列表
-- `min_confidence`: 最小置信度阈值(0-1)
-- `max_fps`: 最大帧率(1-60)
-- `token`: 认证令牌(如启用认证)
+- 客户端 → 服务器: `{"type": "ping"}` / `{"type": "update_config", "config": {...}}` / `{"type": "get_status"}`
+- 服务器 → 客户端: `{"type": "pong", "timestamp": "..."}` / `{"type": "pose_data", ...}` / `{"type": "system_event", ...}`
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 依赖注入系统
+### 3.1 路由注册机制
 
-路由层通过 `src/api/dependencies.py` 获取依赖:
-
-```python
-# 服务依赖 (使用 @lru_cache() 缓存)
-get_pose_service() -> PoseService
-get_stream_service() -> StreamService
-get_hardware_service() -> HardwareService
-
-# 认证依赖
-get_current_user() -> Optional[Dict]  # 可选认证
-get_current_active_user() -> Dict     # 必需认证
-require_auth() -> Dict                # 强制认证
-
-# 权限依赖
-require_permission(permission: str) -> Callable
-validate_zone_access(zone_id: str) -> str
-validate_router_access(router_id: str) -> str
-```
-
-### 3.2 服务调用流程
-
-#### 3.2.1 姿态估计流程 (`/pose/current`)
-
-```
-Client Request
-    ↓
-FastAPI Router (pose.py)
-    ↓
-Depends(get_pose_service) → PoseService (cached)
-    ↓
-Depends(get_current_user) → Optional[User]
-    ↓
-pose_service.estimate_poses(
-    zone_ids, confidence_threshold, max_persons, ...
-)
-    ↓
-返回 PoseEstimationResponse
-```
-
-#### 3.2.2 健康检查流程 (`/health`)
-
-```
-Client Request
-    ↓
-health_check(request: Request)
-    ↓
-request.app.state.{hardware_service, pose_service, stream_service}
-    ↓
-并行调用各服务的 health_check() 方法
-    ↓
-聚合结果 → SystemHealth
-```
-
-#### 3.2.3 WebSocket 连接流程 (`/stream/pose`)
-
-```
-Client WebSocket Connect
-    ↓
-websocket_pose_stream(websocket, zone_ids, min_confidence, max_fps, token)
-    ↓
-1. websocket.accept()
-2. 认证检查 (如启用)
-3. connection_manager.connect(...) → client_id
-    ↓
-发送 connection_established 消息
-    ↓
-进入消息循环:
-    - receive_text() → 处理 ping/update_config/get_status
-    - WebSocketDisconnect → 断开连接
-    ↓
-connection_manager.disconnect(client_id)
-```
-
-### 3.3 关键数据结构
-
-#### 3.3.1 路由注册表 (在 `main.py` 和 `app.py` 中)
+**主应用注册** (`v1/src/api/main.py` 248-264):
 
 ```python
-# main.py 中的路由注册
+# Include routers
 app.include_router(health.router, prefix="/health", tags=["Health"])
-app.include_router(pose.router, prefix="/api/v1/pose", tags=["Pose Estimation"])
-app.include_router(stream.router, prefix="/api/v1/stream", tags=["Streaming"])
+app.include_router(pose.router, prefix=f"{settings.api_prefix}/pose", tags=["Pose Estimation"])
+app.include_router(stream.router, prefix=f"{settings.api_prefix}/stream", tags=["Streaming"])
 ```
 
-#### 3.3.2 中间件集成
+**路由前缀规则**:
+- Health: `/health`
+- Pose: `/api/v1/pose`
+- Stream: `/api/v1/stream`
 
+### 3.2 依赖注入系统
+
+**依赖定义** (`v1/src/api/dependencies.py`):
+
+| 依赖函数 | 用途 | 缓存 |
+|----------|------|------|
+| `get_pose_service()` | 获取 PoseService 实例 | `@lru_cache()` |
+| `get_stream_service()` | 获取 StreamService 实例 | `@lru_cache()` |
+| `get_hardware_service()` | 获取 HardwareService 实例 | `@lru_cache()` |
+| `get_current_user()` | 获取当前认证用户 | 无 |
+| `require_auth()` | 强制认证依赖 | 无 |
+| `validate_zone_access()` | 区域访问权限验证 | 无 |
+
+**依赖使用示例** (pose.py):
 ```python
-# 中间件执行顺序 (后添加的先执行)
-1. CORS Middleware
-2. TrustedHost Middleware (production)
-3. Auth Middleware (如启用)
-4. RateLimit Middleware (如启用)
-5. Request Logging Middleware
+@router.get("/current", response_model=PoseEstimationResponse)
+async def get_current_pose_estimation(
+    request: PoseEstimationRequest = Depends(),
+    pose_service: PoseService = Depends(get_pose_service),
+    current_user: Optional[Dict] = Depends(get_current_user)
+):
 ```
 
-### 3.4 认证与授权协议
+### 3.3 WebSocket 连接管理
 
-#### 3.4.1 JWT 认证流程
+**连接管理器** (`v1/src/api/websocket/connection_manager.py`):
 
 ```python
-# 1. 从请求中提取 token
-token = _extract_token(request)
-#    - Authorization: Bearer <token> 头
-#    - URL query param: ?token=<token>
-#    - Cookie: access_token
-
-# 2. 验证 token
-payload = jwt.decode(token, secret_key, algorithms=[jwt_algorithm])
-
-# 3. 构建用户对象
-user_data = {
-    "id": payload["sub"],
-    "username": payload.get("username"),
-    "email": payload.get("email"),
-    "is_admin": payload.get("is_admin", False),
-    "permissions": payload.get("permissions", []),
-    "accessible_zones": payload.get("accessible_zones", [])
-}
+class ConnectionManager:
+    def __init__(self):
+        self.connections: Dict[str, WebSocketConnection] = {}
+        self.connections_by_type: Dict[str, Set[str]] = defaultdict(set)
+        self.connections_by_zone: Dict[str, Set[str]] = defaultdict(set)
 ```
 
-#### 3.4.2 权限控制矩阵
+**连接生命周期**:
+1. 客户端连接 → `connection_manager.connect()` → 返回 client_id
+2. 消息循环 → `handle_websocket_message()` 处理 ping/config 消息
+3. 客户端断开 → `connection_manager.disconnect()` 清理资源
 
-| 端点 | 匿名 | 普通用户 | 管理员 |
-|------|------|----------|--------|
-| GET /health/* | ✓ | ✓ | ✓ |
-| GET /pose/current | ✓ | ✓ | ✓ |
-| POST /pose/analyze | ✗ | ✓ | ✓ |
-| POST /pose/calibrate | ✗ | ✗ | ✓ |
-| POST /stream/start | ✗ | ✗ | ✓ |
-| DELETE /stream/clients/{id} | ✗ | ✗ | ✓ |
+**广播机制**:
+```python
+await connection_manager.broadcast(
+    data=broadcast_data,
+    stream_type="pose",
+    zone_ids=[pose_data.zone_id]
+)
+```
 
-### 3.5 限流算法
+### 3.4 认证与授权流程
 
-使用**滑动窗口算法**实现速率限制:
+**认证中间件** (`v1/src/api/middleware/auth.py`):
 
 ```python
-# 限流配置
-rate_limits = {
-    "anonymous": {"requests": 100, "window": 3600, "burst": 10},
-    "authenticated": {"requests": 1000, "window": 3600, "burst": 50},
-    "admin": {"requests": 10000, "window": 3600, "burst": 100}
-}
+class AuthMiddleware(BaseHTTPMiddleware):
+    # 公开路径（无需认证）
+    public_paths = {"/", "/docs", "/health", "/ready", "/live", ...}
+    
+    # 受保护路径（必需认证）
+    protected_paths = {
+        "/api/v1/pose/analyze",
+        "/api/v1/pose/calibrate",
+        "/api/v1/stream/start",
+        ...
+    }
+```
 
-# 路径特定限流
-path_limits = {
-    "/api/v1/pose/current": {"requests": 60, "window": 60},
-    "/api/v1/pose/analyze": {"requests": 10, "window": 60},
-    "/api/v1/pose/calibrate": {"requests": 1, "window": 300}
-}
+**JWT 验证流程**:
+1. 从 Header/Cookie/Query 提取 token
+2. `jwt.decode(token, secret_key, algorithms=[jwt_algorithm])`
+3. 验证过期时间、用户权限
+4. 将用户信息存入 `request.state.user`
+
+### 3.5 限流实现
+
+**限流中间件** (`v1/src/api/middleware/rate_limit.py`):
+
+**限流策略**:
+| 用户类型 | 请求限制 | 窗口 | Burst |
+|----------|----------|------|-------|
+| anonymous | 100 | 3600s | 10 |
+| authenticated | 1000 | 3600s | 50 |
+| admin | 10000 | 3600s | 100 |
+
+**路径特定限制**:
+- `/api/v1/pose/current`: 60 req/min
+- `/api/v1/pose/analyze`: 10 req/min
+- `/api/v1/pose/calibrate`: 1 req/5min
+
+**滑动窗口算法**:
+```python
+def _check_limit(self, client_id, limit_type, max_requests, window, now):
+    key = f"{client_id}:{limit_type}"
+    requests = self.request_counts[key]
+    
+    # 移除窗口外请求
+    cutoff = now - window
+    while requests and requests[0] <= cutoff:
+        requests.popleft()
+    
+    # 检查限制
+    if len(requests) >= max_requests:
+        return {"allowed": False, "retry_after": ...}
+```
+
+### 3.6 请求/响应验证
+
+**Pydantic 模型验证** (pose.py):
+
+```python
+class PoseEstimationRequest(BaseModel):
+    zone_ids: Optional[List[str]] = Field(default=None)
+    confidence_threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    max_persons: Optional[int] = Field(default=None, ge=1, le=50)
+    include_keypoints: bool = Field(default=True)
+    include_segmentation: bool = Field(default=False)
+```
+
+**验证规则**:
+- `confidence_threshold`: 0.0 - 1.0
+- `max_persons`: 1 - 50
+- `aggregation_interval`: 60 - 3600 秒
+
+### 3.7 异常处理
+
+**全局异常处理器** (main.py 174-219):
+
+```python
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": exc.status_code, "message": exc.detail, "type": "http_error"}}
+    )
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=422,
+        content={"error": {"code": 422, "message": "Validation error", "details": exc.errors()}}
+    )
 ```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 完整调用链
-
-#### 4.1.1 姿态估计请求处理链
+### 4.1 请求处理流程
 
 ```
-v1/src/api/routers/pose.py:115-141
-    @router.get("/current", response_model=PoseEstimationResponse)
-    async def get_current_pose_estimation(
-        request: PoseEstimationRequest = Depends(),
-        pose_service: PoseService = Depends(get_pose_service),
-        current_user: Optional[Dict] = Depends(get_current_user)
-    )
+HTTP Request
     ↓
-v1/src/api/dependencies.py:25-34
-    @lru_cache()
-    def get_pose_service() -> PoseService:
-        return PoseService(settings=settings, domain_config=domain_config)
+RateLimitMiddleware (src/api/middleware/rate_limit.py:68)
     ↓
-v1/src/services/pose_service.py:491-581
-    async def estimate_poses(self, zone_ids=None, confidence_threshold=None, ...)
+AuthMiddleware (src/api/middleware/rate_limit.py:50)
     ↓
-v1/src/services/pose_service.py:151-181 (if real CSI data)
-    async def process_csi_data(self, csi_data: np.ndarray, metadata: Dict)
+Router Endpoint (src/api/routers/*.py)
     ↓
-v1/src/core/csi_processor.py (CSI 处理)
-v1/src/models/densepose_head.py (姿态估计模型)
+Dependency Injection (src/api/dependencies.py)
+    ↓
+Service Layer (src/services/*.py)
+    ↓
+Response (JSON/WebSocket)
 ```
 
-#### 4.1.2 WebSocket 流处理链
+### 4.2 WebSocket 流处理流程
 
 ```
-v1/src/api/routers/stream.py:68-153
-    @router.websocket("/pose")
-    async def websocket_pose_stream(websocket, zone_ids, min_confidence, max_fps, token)
+WebSocket Connect
     ↓
-v1/src/api/websocket/connection_manager.py:125-164
-    async def connect(self, websocket, stream_type, zone_ids, **config) -> str
+stream.py:websocket_pose_stream (line 68)
     ↓
-v1/src/api/websocket/pose_stream.py:54-62
-    async def start_streaming(self)
+connection_manager.connect() (src/api/websocket/connection_manager.py:125)
     ↓
-v1/src/api/websocket/pose_stream.py:80-110
-    async def _stream_loop(self)
+Message Loop (while True)
     ↓
-v1/src/services/pose_service.py:783-827
-    async def get_current_pose_data(self)
+handle_websocket_message() (stream.py:230)
     ↓
-connection_manager.broadcast(data, stream_type="pose", zone_ids=[...])
+PoseStreamHandler._stream_loop() (src/api/websocket/pose_stream.py:80)
+    ↓
+pose_service.get_current_pose_data() (src/services/pose_service.py:783)
+    ↓
+connection_manager.broadcast() (connection_manager.py:230)
 ```
 
-### 4.2 核心文件依赖图
+### 4.3 关键文件引用矩阵
 
-```
-v1/src/api/routers/
-├── __init__.py
-│   └── (exports pose, stream, health)
-│
-├── health.py
-│   ├── src.api.dependencies:get_current_user
-│   └── src.config.settings:get_settings
-│
-├── pose.py
-│   ├── src.api.dependencies:
-│   │   ├── get_pose_service → src.services.pose_service:PoseService
-│   │   ├── get_hardware_service → src.services.hardware_service:HardwareService
-│   │   ├── get_current_user
-│   │   └── require_auth
-│   └── src.config.settings:get_settings
-│
-└── stream.py
-    ├── src.api.dependencies:
-    │   ├── get_stream_service → src.services.stream_service:StreamService
-    │   ├── get_pose_service
-    │   ├── get_current_user_ws
-    │   └── require_auth
-    └── src.api.websocket.connection_manager:connection_manager
-        └── src.api.websocket.pose_stream:PoseStreamHandler
-```
+| 路由文件 | 依赖文件 | 依赖类型 |
+|----------|----------|----------|
+| `routers/health.py` | `dependencies.py`, `config/settings.py` | 依赖注入、配置 |
+| `routers/pose.py` | `dependencies.py`, `services/pose_service.py`, `services/hardware_service.py` | 服务调用 |
+| `routers/stream.py` | `dependencies.py`, `websocket/connection_manager.py`, `websocket/pose_stream.py` | WebSocket |
+| `main.py` | `routers/*`, `middleware/*`, `dependencies.py` | 应用组装 |
 
-### 4.3 配置依赖
+### 4.4 代码行数统计
 
-```
-src.config.settings:Settings
-├── 环境变量加载 (.env)
-├── 验证器 (field_validator)
-│   ├── environment: development/staging/production
-│   ├── log_level: DEBUG/INFO/WARNING/ERROR/CRITICAL
-│   ├── pose_confidence_threshold: 0.0-1.0
-│   └── stream_fps: 1-60
-└── 派生属性
-    ├── is_development/is_production
-    ├── get_database_url()
-    ├── get_redis_url()
-    ├── get_cors_config()
-    └── get_logging_config()
-
-src.config.domains:DomainConfig
-├── ZoneConfig: 区域配置
-├── RouterConfig: 路由器配置
-├── PoseModelConfig: 姿态模型配置
-├── StreamingConfig: 流配置
-└── AlertConfig: 告警配置
-```
+| 文件 | 行数 | 核心功能 |
+|------|------|----------|
+| `routers/health.py` | 421 | 健康检查 5 端点 |
+| `routers/pose.py` | 420 | 姿态估计 10 端点 |
+| `routers/stream.py` | 465 | 流管理 8+2 端点 |
+| `dependencies.py` | 467 | 依赖注入、认证 |
+| `main.py` | 430 | 应用生命周期 |
+| `middleware/auth.py` | 303 | JWT 认证 |
+| `middleware/rate_limit.py` | 325 | 限流 |
+| `websocket/connection_manager.py` | 461 | WebSocket 连接管理 |
+| `websocket/pose_stream.py` | 384 | 姿态流处理 |
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 直接依赖
-
-| 依赖 | 来源 | 用途 |
-|------|------|------|
-| `fastapi` | PyPI | Web 框架，提供 APIRouter、WebSocket、Depends |
-| `pydantic` | PyPI | 数据验证和序列化 (BaseModel, Field) |
-| `psutil` | PyPI | 系统指标采集 (CPU/内存/磁盘/网络) |
-| `python-jose` | PyPI | JWT 令牌验证 |
-| `numpy` | PyPI | CSI 数据处理 |
-| `torch` | PyPI | 神经网络模型推理 |
-
-### 5.2 内部模块依赖
+### 5.1 内部服务依赖
 
 ```
-上游调用方:
-├── v1/src/api/main.py         # FastAPI 应用主入口
-├── v1/src/app.py              # 应用工厂 (create_app)
-└── v1/tests/integration/test_api_endpoints.py  # 集成测试
-
-下游被调用方:
-├── v1/src/api/dependencies.py    # 依赖注入容器
-├── v1/src/api/middleware/auth.py # 认证中间件
-├── v1/src/api/middleware/rate_limit.py # 限流中间件
-├── v1/src/api/websocket/connection_manager.py # WebSocket 连接管理
-├── v1/src/api/websocket/pose_stream.py        # 姿态流处理器
-├── v1/src/services/pose_service.py    # 姿态估计业务逻辑
-├── v1/src/services/stream_service.py  # 流服务业务逻辑
-├── v1/src/services/hardware_service.py # 硬件接口服务
-├── v1/src/config/settings.py    # 应用配置
-└── v1/src/config/domains.py     # 域配置
+routers/
+├── pose.py
+│   ├── PoseService (src/services/pose_service.py)
+│   └── HardwareService (src/services/hardware_service.py)
+├── stream.py
+│   ├── StreamService (src/services/stream_service.py)
+│   ├── PoseService (src/services/pose_service.py)
+│   └── ConnectionManager (src/api/websocket/connection_manager.py)
+└── health.py
+    ├── hardware_service (app.state)
+    ├── pose_service (app.state)
+    └── stream_service (app.state)
 ```
 
-### 5.3 外部服务交互
+### 5.2 核心服务接口
 
-| 服务 | 交互方式 | 用途 |
-|------|----------|------|
-| WiFi 路由器 | SSH/自定义协议 | 采集 CSI 数据 |
-| PostgreSQL/SQLite | SQLAlchemy | 历史数据存储 |
-| Redis | redis-py | 缓存、限流、会话 |
-| WebSocket 客户端 | WebSocket | 实时数据推送 |
+**PoseService** 关键方法 (`src/services/pose_service.py`):
+```python
+async def estimate_poses(...) -> Dict[str, Any]
+async def get_zone_occupancy(zone_id: str) -> Dict[str, Any]
+async def get_historical_data(...) -> Dict[str, Any]
+async def get_recent_activities(...) -> List[Dict]
+async def start_calibration() -> str
+async def health_check() -> Dict[str, Any]
+async def get_current_pose_data() -> Dict[str, Any]  # WebSocket 使用
+```
+
+**StreamService** 关键方法 (`src/services/stream_service.py`):
+```python
+async def start()
+async def stop()
+async def get_status() -> Dict[str, Any]
+async def health_check() -> Dict[str, Any]
+async def is_active() -> bool
+```
+
+**HardwareService** 关键方法 (`src/services/hardware_service.py`):
+```python
+async def initialize()
+async def health_check() -> Dict[str, Any]
+async def get_status() -> Dict[str, Any]
+```
+
+### 5.3 配置依赖
+
+**Settings** (`src/config/settings.py`):
+```python
+app_name: str
+version: str
+api_prefix: str = "/api/v1"
+enable_authentication: bool
+enable_rate_limiting: bool
+enable_websockets: bool
+enable_real_time_processing: bool
+mock_pose_data: bool
+mock_hardware: bool
+```
+
+### 5.4 第三方依赖
+
+| 包 | 用途 |
+|----|------|
+| `fastapi` | Web 框架、路由、依赖注入 |
+| `pydantic` | 数据模型、验证 |
+| `python-jose` | JWT 认证 |
+| `psutil` | 系统指标采集 |
+| `numpy` | CSI 数据处理 |
+| `torch` | 姿态估计模型推理 |
 
 ---
 
@@ -519,140 +423,99 @@ src.config.domains:DomainConfig
 
 ### 6.1 已知风险
 
-#### 6.1.1 认证实现不完整
-
-**风险描述**: 
-`src/api/dependencies.py:82-109` 中 `get_current_user` 函数在开发模式下直接拒绝所有 JWT 令牌:
-
-```python
-if settings.is_development:
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="JWT authentication is not configured..."
-    )
-```
-
-**影响**: 开发环境下无法测试认证流程，生产环境需要完整实现 JWT 验证。
-
-**缓解措施**: 
-- 开发环境可设置 `enable_authentication=False` 绕过认证
-- 生产环境必须配置 `JWT_SECRET` 和 `JWT_ALGORITHM`
-
-#### 6.1.2 WebSocket 认证绕过风险
-
-**风险描述**:
-`stream.py:84-93` 中 WebSocket 认证检查在 `settings.enable_authentication=True` 且 `token=None` 时直接关闭连接，但未验证 token 有效性。
-
-```python
-if settings.enable_authentication and not token:
-    await websocket.send_json({"type": "error", "message": "Authentication token required"})
-    await websocket.close(code=1008)
-    return
-```
-
-**影响**: 即使提供了 token，也仅在 `get_websocket_user` 中检查，而该函数同样未实现完整验证。
-
-#### 6.1.3 内存泄漏风险
-
-**风险描述**:
-`connection_manager.py` 使用内存存储连接状态，无持久化:
-
-```python
-self.connections: Dict[str, WebSocketConnection] = {}
-self.connections_by_type: Dict[str, Set[str]] = defaultdict(set)
-self.connections_by_zone: Dict[str, Set[str]] = defaultdict(set)
-```
-
-**影响**: 大量并发连接可能导致内存耗尽。
-
-**缓解措施**: 
-- 已实现 `_cleanup_task` 定期清理不活跃连接 (每 60 秒)
-- 连接 5 分钟无 ping 响应会被断开
-
-#### 6.1.4 限流仅内存实现
-
-**风险描述**:
-`rate_limit.py:28-29` 使用内存字典存储限流状态:
-
-```python
-self.request_counts = defaultdict(lambda: deque())
-self.blocked_clients = {}
-```
-
-**影响**: 多实例部署时，限流状态无法在实例间共享。
-
-**缓解措施**: 生产环境应使用 Redis 实现分布式限流。
+| 风险 | 严重程度 | 位置 | 说明 |
+|------|----------|------|------|
+| **JWT 未配置回退** | 高 | `dependencies.py:82-109` | 开发环境未配置 JWT 时直接拒绝请求，无 mock 用户机制 |
+| **内存存储限制** | 中 | `middleware/rate_limit.py` | 限流数据存储在内存，多实例部署时不共享 |
+| **WebSocket 无心跳** | 中 | `stream.py:124-144` | 长连接无自动心跳检测，依赖客户端 ping |
+| **历史查询无分页** | 中 | `pose.py:239-289` | 历史数据查询返回全部数据，大数据量时可能 OOM |
+| **校准无取消机制** | 低 | `pose.py:320-361` | 校准启动后无法中途取消 |
 
 ### 6.2 边界条件
 
-#### 6.2.1 请求大小限制
+**请求限制边界**:
+- `max_persons`: 1-50（超出返回 422）
+- `confidence_threshold`: 0.0-1.0（超出返回 422）
+- 历史查询时间范围: 最多 7 天（超出返回 400）
+- WebSocket FPS: 1-60（URL 参数验证）
 
-- Pydantic 模型自动验证，但大请求体可能导致内存问题
-- 历史数据查询限制最大 7 天，防止返回数据过大
+**资源边界**:
+- 内存检查: `< 90%` 视为就绪 (`health.py:403-410`)
+- 磁盘检查: `> 1GB` 视为就绪 (`health.py:413-420`)
+- WebSocket 连接数: 受 `domain_config.streaming.max_connections` 限制
 
-#### 6.2.2 并发连接限制
-
-- WebSocket 最大连接数: `StreamingConfig.max_connections = 100`
-- 数据库连接池: `db_pool_size = 10`, `db_max_overflow = 20`
-
-#### 6.2.3 硬件依赖边界
-
-- `mock_hardware=True` 时，CSI 数据为模拟数据
-- `mock_pose_data=True` 时，姿态数据为随机生成
-- 生产环境必须关闭 mock 模式并连接真实硬件
+**并发边界**:
+- 校准过程: 单实例，并发请求返回 409 Conflict
+- 流服务启动/停止: 无锁保护，并发操作可能产生竞态
 
 ### 6.3 改进建议
 
 #### 6.3.1 高优先级
 
-1. **完善 JWT 认证实现**
-   - 实现完整的 JWT 验证逻辑
-   - 支持密钥轮换
-   - 添加 token 黑名单持久化
+1. **JWT 开发模式优化**
+   ```python
+   # 建议: 开发环境提供明确的 mock 用户开关
+   if settings.enable_authentication:
+       if settings.is_development and settings.allow_mock_auth:
+           return {"id": "dev-user", "is_admin": True}
+   ```
 
-2. **WebSocket 安全加固**
-   - 实现完整的 WebSocket token 验证
-   - 添加连接数限制和 IP 白名单
-   - 实现心跳超时自动断开
+2. **限流持久化**
+   - 使用 Redis 替代内存存储，支持多实例共享
+   - 添加限流数据定期持久化机制
 
-3. **分布式限流**
-   - 使用 Redis 实现跨实例限流
-   - 添加限流事件监控和告警
+3. **WebSocket 心跳优化**
+   ```python
+   # 建议: 服务器端主动心跳检测
+   async def _heartbeat_loop(self):
+       while self.is_active:
+           await asyncio.sleep(30)
+           await self.ping_clients()
+   ```
 
 #### 6.3.2 中优先级
 
-4. **API 版本管理**
-   - 当前仅 `/api/v1` 前缀，需规划 v2 迁移策略
-   - 添加版本弃用警告头
+4. **历史查询分页**
+   ```python
+   # 建议: 添加分页参数
+   class HistoricalDataRequest(BaseModel):
+       page: int = Field(default=1, ge=1)
+       page_size: int = Field(default=100, ge=1, le=1000)
+   ```
 
-5. **请求/响应缓存**
-   - 对 `/pose/current` 等高频接口添加缓存
-   - 使用 Redis 缓存热点数据
+5. **校准取消机制**
+   ```python
+   @router.post("/calibrate/cancel")
+   async def cancel_calibration(...):
+       await pose_service.cancel_calibration()
+   ```
 
-6. **OpenAPI 文档完善**
-   - 补充更多示例和描述
-   - 添加错误响应模型
+6. **API 版本控制增强**
+   - 当前仅支持 `/api/v1`，建议添加版本协商机制
+   - 考虑 Header 版本声明: `Accept: application/vnd.api.v1+json`
 
 #### 6.3.3 低优先级
 
-7. **GraphQL 支持**
-   - 考虑添加 GraphQL 端点减少过度获取
+7. **OpenAPI 文档优化**
+   - 添加更多示例值
+   - 完善错误响应 schema
 
-8. **gRPC 接口**
-   - 内部服务间通信使用 gRPC 提升性能
+8. **性能监控增强**
+   - 添加端点级延迟 histogram
+   - 集成 Prometheus metrics 端点
 
-9. **API 网关集成**
-   - 支持 Kong/AWS API Gateway 等
-   - 实现统一认证和限流
+9. **测试覆盖**
+   - 当前测试为 TDD 风格（`test_*_should_fail_initially`），需补充完整测试用例
+   - 添加 WebSocket 集成测试
 
-### 6.4 测试覆盖建议
+### 6.4 技术债务
 
-当前测试文件 `v1/tests/integration/test_api_endpoints.py` 包含基础集成测试，建议补充:
-
-1. **单元测试**: 各端点的独立测试
-2. **负载测试**: WebSocket 并发连接测试
-3. **安全测试**: 认证绕过、SQL 注入、XSS
-4. **混沌测试**: 服务故障时的降级行为
+| 位置 | 问题 | 建议 |
+|------|------|------|
+| `stream.py:280` | uptime 硬编码为 3600s | 从服务启动时间计算 |
+| `health.py:226` | readiness 始终返回 ready=True | 实现真正的依赖检查 |
+| `dependencies.py:420-438` | WebSocket token 验证未实现 | 完成 JWT 验证逻辑 |
+| `middleware/auth.py:223-224` | 认证事件日志 TODO | 实现安全审计日志 |
 
 ---
 
@@ -660,42 +523,45 @@ self.blocked_clients = {}
 
 ### 7.1 端点汇总表
 
-| 路径 | 方法 | 认证 | 所属路由 | 功能 |
-|------|------|------|----------|------|
-| `/health` | GET | 可选 | health | 健康检查 |
-| `/ready` | GET | 可选 | health | 就绪检查 |
-| `/live` | GET | 否 | health | 存活检查 |
-| `/metrics` | GET | 可选 | health | 系统指标 |
-| `/version` | GET | 否 | health | 版本信息 |
-| `/api/v1/pose/current` | GET | 可选 | pose | 当前姿态 |
-| `/api/v1/pose/analyze` | POST | 必需 | pose | 分析姿态 |
-| `/api/v1/pose/zones/{id}/occupancy` | GET | 可选 | pose | 区域 occupancy |
-| `/api/v1/pose/zones/summary` | GET | 可选 | pose | 区域汇总 |
-| `/api/v1/pose/historical` | POST | 必需 | pose | 历史数据 |
-| `/api/v1/pose/activities` | GET | 可选 | pose | 活动列表 |
-| `/api/v1/pose/calibrate` | POST | 必需 | pose | 启动校准 |
-| `/api/v1/pose/calibration/status` | GET | 必需 | pose | 校准状态 |
-| `/api/v1/pose/stats` | GET | 可选 | pose | 统计信息 |
-| `/api/v1/stream/pose` | WS | 可选 | stream | 姿态流 |
-| `/api/v1/stream/events` | WS | 可选 | stream | 事件流 |
-| `/api/v1/stream/status` | GET | 否 | stream | 流状态 |
-| `/api/v1/stream/start` | POST | 必需 | stream | 启动流 |
-| `/api/v1/stream/stop` | POST | 必需 | stream | 停止流 |
-| `/api/v1/stream/clients` | GET | 必需 | stream | 客户端列表 |
-| `/api/v1/stream/clients/{id}` | DELETE | 必需 | stream | 断开客户端 |
-| `/api/v1/stream/broadcast` | POST | 必需 | stream | 广播消息 |
-| `/api/v1/stream/metrics` | GET | 否 | stream | 流指标 |
+| 路由 | 端点 | 方法 | 认证 | 限流 |
+|------|------|------|------|------|
+| health | `/health` | GET | 可选 | 豁免 |
+| health | `/ready` | GET | 可选 | 豁免 |
+| health | `/live` | GET | 公开 | 豁免 |
+| health | `/metrics` | GET | 可选 | 豁免 |
+| health | `/version` | GET | 公开 | 豁免 |
+| pose | `/current` | GET | 可选 | 60/min |
+| pose | `/analyze` | POST | 必需 | 10/min |
+| pose | `/zones/{id}/occupancy` | GET | 可选 | 默认 |
+| pose | `/zones/summary` | GET | 可选 | 默认 |
+| pose | `/historical` | POST | 必需 | 默认 |
+| pose | `/activities` | GET | 可选 | 默认 |
+| pose | `/calibrate` | POST | 必需 | 1/5min |
+| pose | `/calibration/status` | GET | 必需 | 默认 |
+| pose | `/stats` | GET | 可选 | 默认 |
+| stream | `/pose` | WS | Token | N/A |
+| stream | `/events` | WS | Token | N/A |
+| stream | `/status` | GET | 可选 | 默认 |
+| stream | `/start` | POST | 必需 | 5/min |
+| stream | `/stop` | POST | 必需 | 5/min |
+| stream | `/clients` | GET | 必需 | 默认 |
+| stream | `/clients/{id}` | DELETE | 必需 | 默认 |
+| stream | `/broadcast` | POST | 必需 | 默认 |
+| stream | `/metrics` | GET | 可选 | 默认 |
 
-### 7.2 相关文档索引
+### 7.2 状态码定义
 
-- `v1/src/api/main.py`: FastAPI 应用主入口
-- `v1/src/app.py`: 应用工厂和配置
-- `v1/src/api/dependencies.py`: 依赖注入容器
-- `v1/src/api/middleware/`: 中间件实现
-- `v1/src/api/websocket/`: WebSocket 处理
-- `v1/src/services/`: 业务服务层
-- `v1/src/config/`: 配置管理
-- `v1/tests/integration/test_api_endpoints.py`: 集成测试
+| 状态码 | 使用场景 |
+|--------|----------|
+| 200 | 成功响应 |
+| 401 | 认证失败/缺失 |
+| 403 | 权限不足 |
+| 404 | 资源不存在（Zone/Router/Client） |
+| 409 | 冲突（校准进行中） |
+| 422 | 请求验证失败 |
+| 429 | 限流触发 |
+| 500 | 内部服务器错误 |
+| 503 | 服务不可用 |
 
 ---
 

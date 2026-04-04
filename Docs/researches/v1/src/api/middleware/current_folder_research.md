@@ -1,94 +1,624 @@
 # v1/src/api/middleware 深度研究文档
 
-## 目录
-
-1. [场景与职责](#场景与职责)
-2. [功能点目的](#功能点目的)
-3. [具体技术实现](#具体技术实现)
-4. [关键代码路径与文件引用](#关键代码路径与文件引用)
-5. [依赖与外部交互](#依赖与外部交互)
-6. [风险、边界与改进建议](#风险边界与改进建议)
+**研究范围**: `v1/src/api/middleware/` 目录及其上下文依赖  
+**研究执行器**: kimi (k2p5)  
+**生成时间**: 2026-04-05
 
 ---
 
-## 场景与职责
+## 1. 场景与职责
 
 ### 1.1 模块定位
 
-`v1/src/api/middleware` 是 WiFi-DensePose API 的核心中间件层，负责处理所有进入 API 的 HTTP/WebSocket 请求的横切关注点（Cross-Cutting Concerns）。该模块位于 FastAPI 应用的核心处理链中，在请求到达业务路由之前执行关键的安全和流量控制逻辑。
+`v1/src/api/middleware/` 是 WiFi-DensePose API 的核心安全与流量控制层，位于 FastAPI 应用的处理链前端，负责：
 
-### 1.2 核心职责
+- **身份认证**: JWT Token 验证与用户身份识别
+- **访问控制**: 保护敏感 API 端点，区分公开/受保护路径
+- **流量限制**: 基于滑动窗口算法的速率限制，防止滥用
+- **安全加固**: 响应头注入、客户端封锁机制
 
-| 职责领域 | 具体功能 | 业务价值 |
-|---------|---------|---------|
-| **身份认证** | JWT Token 验证、用户身份识别、权限上下文注入 | 保护敏感端点，确保只有授权用户可访问 |
-| **流量控制** | 基于滑动窗口的速率限制、客户端识别、临时封禁 | 防止 API 滥用，保障服务可用性 |
-| **安全加固** | 安全响应头注入、Token 黑名单、API Key 支持 | 防御常见 Web 攻击，支持服务间通信 |
+### 1.2 业务场景
 
-### 1.3 部署场景
+| 场景 | 职责描述 |
+|------|----------|
+| 公开 API 访问 | `/health`, `/docs` 等端点无需认证直接访问 |
+| 受保护资源访问 | `/api/v1/pose/analyze`, `/api/v1/stream/start` 等需要有效 JWT |
+| 匿名用户限流 | 基于 IP + User-Agent 的匿名用户限速 (默认 100 req/hour) |
+| 认证用户限流 | 基于用户 ID 的认证用户限速 (默认 1000 req/hour) |
+| 管理员特权 | 管理员用户享受更高限流配额 (10000 req/hour) |
+| 路径特定限流 | 敏感操作如校准 (`/calibrate`) 限制更严格 (1 req/5min) |
+
+### 1.3 架构位置
 
 ```
-请求流向：
-Client → Nginx/Load Balancer → FastAPI App → Middleware Chain → Router → Handler
-                                    ↓
-                              [RateLimitMiddleware]
-                                    ↓
-                              [AuthMiddleware]
-                                    ↓
-                              [CORSMiddleware]
-                                    ↓
-                              [TrustedHostMiddleware]
+HTTP Request
+    ↓
+[RateLimitMiddleware]  ← 第一道防线：流量控制
+    ↓
+[AuthMiddleware]       ← 第二道防线：身份验证
+    ↓
+[CORSMiddleware]       ← 跨域处理
+    ↓
+[TrustedHostMiddleware] ← 生产环境主机验证
+    ↓
+[Request Logging]      ← 请求日志记录
+    ↓
+API Router Handler
 ```
-
-中间件执行顺序（由 FastAPI 的添加顺序决定）：
-1. `RateLimitMiddleware` - 最先执行，防止资源耗尽
-2. `AuthMiddleware` - 其次执行，建立用户上下文
-3. `CORSMiddleware` - 处理跨域
-4. `TrustedHostMiddleware` - 生产环境主机验证
 
 ---
 
-## 功能点目的
+## 2. 功能点目的
 
-### 2.1 AuthMiddleware - 身份认证中间件
+### 2.1 AuthMiddleware 功能点
 
-**文件**: `v1/src/api/middleware/auth.py` (303 行)
+| 功能点 | 目的 | 优先级 |
+|--------|------|--------|
+| 公开路径白名单 | 允许健康检查、文档等端点免认证访问 | 高 |
+| 受保护路径识别 | 强制要求敏感操作必须携带有效 Token | 高 |
+| 多源 Token 提取 | 支持 Header、Query Param、Cookie 三种传递方式 | 中 |
+| JWT 验证与解析 | 使用 python-jose 库验证 Token 签名与过期时间 | 高 |
+| 用户状态注入 | 将解析后的用户信息写入 `request.state` 供下游使用 | 高 |
+| 响应头标识 | 返回 `X-User-ID`, `X-Authenticated` 等响应头 | 低 |
 
-#### 2.1.1 功能目标
+### 2.2 RateLimitMiddleware 功能点
 
-实现基于 JWT（JSON Web Token）的无状态身份认证机制，支持多种 Token 传递方式，为下游路由提供统一的用户身份上下文。
+| 功能点 | 目的 | 优先级 |
+|--------|------|--------|
+| 豁免路径处理 | 健康检查端点不受限流影响 | 高 |
+| 客户端识别 | 优先使用用户 ID，其次使用 IP + User-Agent Hash | 高 |
+| 用户类型分级 | 区分 anonymous/authenticated/admin 三级配额 | 高 |
+| 滑动窗口限流 | 精确控制时间窗口内的请求数量 | 高 |
+| 路径特定限流 | 对敏感操作设置更严格的独立限制 | 中 |
+| 客户端封锁 | 违规超过阈值后临时封锁客户端 (5分钟) | 中 |
+| 限流响应头 | 返回 `X-RateLimit-*` 系列头部供客户端感知 | 中 |
+| 违规日志记录 | 记录限流违规事件用于安全审计 | 低 |
 
-#### 2.1.2 核心功能点
+### 2.3 辅助类功能点
 
-| 功能点 | 目的 | 实现细节 |
-|-------|------|---------|
-| **路径白名单** | 允许公开访问的端点无需认证 | 预定义 `/health`, `/docs`, `/metrics` 等 8 个公开路径 |
-| **路径黑名单** | 强制要求认证的敏感端点 | 预定义 `/api/v1/pose/analyze`, `/api/v1/stream/start` 等 7 个受保护路径 |
-| **Token 提取** | 支持多种 Token 传递方式 | Authorization Header、Query Param、Cookie |
-| **JWT 验证** | 验证 Token 有效性和完整性 | 使用 `python-jose` 库，支持 HS256 算法 |
-| **用户上下文注入** | 将用户信息附加到请求状态 | 通过 `request.state.user` 和 `request.state.authenticated` |
-| **响应头增强** | 向客户端返回认证状态 | `X-User-ID`, `X-Authenticated` 响应头 |
+| 类名 | 目的 |
+|------|------|
+| `TokenBlacklist` | 内存级 Token 黑名单，支持登出功能 (预留) |
+| `SecurityHeaders` | 静态方法类，添加安全响应头 (CSP, X-Frame-Options 等) |
+| `APIKeyAuth` | 服务间通信的 API Key 认证机制 (预留) |
 
-#### 2.1.3 路径分类逻辑
+---
+
+## 3. 具体技术实现
+
+### 3.1 关键流程
+
+#### 3.1.1 认证中间件处理流程
 
 ```python
-# 公开路径（无需认证）
+# v1/src/api/middleware/auth.py:50-116
+async def dispatch(self, request: Request, call_next):
+    # 1. 检查公开路径白名单
+    if self._is_public_path(request.url.path):
+        return await call_next(request)
+    
+    # 2. 提取 Token (Header → Query → Cookie)
+    token = self._extract_token(request)
+    
+    if token:
+        try:
+            # 3. 验证 JWT Token
+            user_data = await self._verify_token(token)
+            request.state.user = user_data
+            request.state.authenticated = True
+        except Exception as e:
+            # 4. 验证失败处理
+            if self._is_protected_path(request.url.path):
+                return JSONResponse(status_code=401, ...)
+            request.state.authenticated = False
+    else:
+        # 5. 无 Token 且访问受保护路径
+        if self._is_protected_path(request.url.path):
+            return JSONResponse(status_code=401, ..., headers={"WWW-Authenticate": "Bearer"})
+    
+    # 6. 继续处理请求
+    response = await call_next(request)
+    
+    # 7. 注入认证响应头
+    if hasattr(request.state, 'user') and request.state.user:
+        response.headers["X-User-ID"] = request.state.user.get("id", "")
+        response.headers["X-Authenticated"] = "true"
+    
+    return response
+```
+
+#### 3.1.2 限流中间件处理流程
+
+```python
+# v1/src/api/middleware/rate_limit.py:68-116
+async def dispatch(self, request: Request, call_next):
+    # 1. 检查豁免路径
+    if self._is_exempt_path(request.url.path):
+        return await call_next(request)
+    
+    # 2. 获取客户端标识
+    client_id = self._get_client_id(request)
+    
+    # 3. 检查是否被临时封锁
+    if self._is_client_blocked(client_id):
+        return self._create_rate_limit_response("Client temporarily blocked...")
+    
+    # 4. 确定用户类型 (anonymous/authenticated/admin)
+    user_type = self._get_user_type(request)
+    
+    # 5. 检查限流配额
+    rate_limit_result = self._check_rate_limits(client_id, request.url.path, user_type)
+    
+    if not rate_limit_result["allowed"]:
+        # 6. 违规处理
+        self._log_rate_limit_violation(request, client_id, rate_limit_result)
+        if rate_limit_result.get("violations", 0) > 5:
+            self._block_client(client_id, duration=300)  # 封锁5分钟
+        return self._create_rate_limit_response(...)
+    
+    # 7. 记录请求
+    self._record_request(client_id, request.url.path)
+    
+    # 8. 处理请求并注入限流响应头
+    response = await call_next(request)
+    self._add_rate_limit_headers(response, client_id, user_type)
+    
+    return response
+```
+
+### 3.2 数据结构
+
+#### 3.2.1 限流存储结构
+
+```python
+# v1/src/api/middleware/rate_limit.py:28-66
+class RateLimitMiddleware:
+    def __init__(self, app):
+        # 请求计数存储: Dict[client_id:limit_type, deque[timestamp]]
+        self.request_counts = defaultdict(lambda: deque())
+        
+        # 被封锁客户端: Dict[client_id, block_until_timestamp]
+        self.blocked_clients = {}
+        
+        # 限流配置
+        self.rate_limits = {
+            "anonymous": {
+                "requests": settings.rate_limit_requests,      # 默认 100
+                "window": settings.rate_limit_window,          # 默认 3600s
+                "burst": 10
+            },
+            "authenticated": {
+                "requests": settings.rate_limit_authenticated_requests,  # 默认 1000
+                "window": settings.rate_limit_window,
+                "burst": 50
+            },
+            "admin": {
+                "requests": 10000,
+                "window": settings.rate_limit_window,
+                "burst": 100
+            }
+        }
+        
+        # 路径特定限流
+        self.path_limits = {
+            "/api/v1/pose/current": {"requests": 60, "window": 60},    # 1 req/s
+            "/api/v1/pose/analyze": {"requests": 10, "window": 60},   # 10 req/min
+            "/api/v1/pose/calibrate": {"requests": 1, "window": 300}, # 1 req/5min
+            "/api/v1/stream/start": {"requests": 5, "window": 60},    # 5 req/min
+            "/api/v1/stream/stop": {"requests": 5, "window": 60},     # 5 req/min
+        }
+```
+
+#### 3.2.2 JWT Token 数据结构
+
+```python
+# v1/src/api/middleware/auth.py:183-221
+async def _verify_token(self, token: str) -> Dict[str, Any]:
+    payload = jwt.decode(token, self.settings.secret_key, algorithms=[self.settings.jwt_algorithm])
+    
+    return {
+        "id": payload.get("sub"),                    # 用户唯一标识
+        "username": payload.get("username"),         # 用户名
+        "email": payload.get("email"),               # 邮箱
+        "is_admin": payload.get("is_admin", False),  # 管理员标志
+        "permissions": payload.get("permissions", []),           # 权限列表
+        "accessible_zones": payload.get("accessible_zones", []), # 可访问区域
+        "token_issued_at": payload.get("iat"),       # 签发时间
+        "token_expires_at": payload.get("exp"),      # 过期时间
+        "session_id": payload.get("session_id")      # 会话ID
+    }
+```
+
+### 3.3 算法实现
+
+#### 3.3.1 滑动窗口限流算法
+
+```python
+# v1/src/api/middleware/rate_limit.py:180-210
+def _check_limit(self, client_id: str, limit_type: str, max_requests: int, window: int, now: float) -> Dict:
+    key = f"{client_id}:{limit_type}"
+    requests = self.request_counts[key]
+    
+    # 1. 清理窗口外的旧请求
+    cutoff = now - window
+    while requests and requests[0] <= cutoff:
+        requests.popleft()
+    
+    # 2. 检查是否超过限制
+    if len(requests) >= max_requests:
+        oldest_request = requests[0] if requests else now
+        retry_after = int(oldest_request + window - now) + 1
+        
+        return {
+            "allowed": False,
+            "message": f"Rate limit exceeded: {max_requests} requests per {window} seconds",
+            "retry_after": retry_after,
+            "current_count": len(requests),
+            "limit": max_requests,
+            "window": window
+        }
+    
+    return {"allowed": True, ...}
+```
+
+**算法特点**:
+- 使用 `collections.deque` 存储时间戳，实现 O(1) 的队首删除
+- 窗口滑动时自动清理过期记录，控制内存占用
+- 精确计算 `Retry-After` 时间，提升客户端体验
+
+#### 3.3.2 客户端识别算法
+
+```python
+# v1/src/api/middleware/rate_limit.py:122-135
+def _get_client_id(self, request: Request) -> str:
+    # 优先级1: 已认证用户 ID
+    if hasattr(request.state, 'user') and request.state.user:
+        return f"user:{request.state.user['id']}"
+    
+    # 优先级2: IP + User-Agent Hash
+    client_ip = request.client.host if request.client else "unknown"
+    user_agent = request.headers.get("user-agent", "")
+    user_agent_hash = str(hash(user_agent))[:8]
+    
+    return f"ip:{client_ip}:{user_agent_hash}"
+```
+
+### 3.4 配置协议
+
+#### 3.4.1 中间件启用配置
+
+```python
+# v1/src/api/main.py:151-170
+# 从 settings 动态启用中间件
+if settings.enable_rate_limiting:
+    app.add_middleware(RateLimitMiddleware)
+
+if settings.enable_authentication:
+    app.add_middleware(AuthMiddleware)
+
+# CORS 中间件始终启用
+cors_config = settings.get_cors_config()
+app.add_middleware(CORSMiddleware, **cors_config)
+
+# 生产环境启用主机验证
+if settings.is_production:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+```
+
+#### 3.4.2 相关配置项 (settings.py)
+
+```python
+# v1/src/config/settings.py:35-38, 137-138
+class Settings(BaseSettings):
+    # 限流配置
+    rate_limit_requests: int = 100                    # 匿名用户每小时请求数
+    rate_limit_authenticated_requests: int = 1000     # 认证用户每小时请求数
+    rate_limit_window: int = 3600                     # 限流窗口秒数
+    
+    # 功能开关
+    enable_authentication: bool = True
+    enable_rate_limiting: bool = True
+    
+    # 安全相关
+    secret_key: str = Field(..., description="Secret key for JWT tokens")
+    jwt_algorithm: str = Field(default="HS256")
+    jwt_expire_hours: int = Field(default=24)
+```
+
+---
+
+## 4. 关键代码路径与文件引用
+
+### 4.1 核心文件
+
+| 文件路径 | 行数 | 核心职责 |
+|----------|------|----------|
+| `v1/src/api/middleware/__init__.py` | 8 | 模块导出，暴露 `AuthMiddleware`, `RateLimitMiddleware` |
+| `v1/src/api/middleware/auth.py` | 303 | JWT 认证中间件实现 |
+| `v1/src/api/middleware/rate_limit.py` | 325 | 滑动窗口限流中间件实现 |
+
+### 4.2 关键代码位置索引
+
+#### AuthMiddleware
+
+| 功能 | 文件位置 | 行号范围 |
+|------|----------|----------|
+| 公开路径判断 | `auth.py` | 118-139 (`_is_public_path`) |
+| 受保护路径判断 | `auth.py` | 141-162 (`_is_protected_path`) |
+| Token 提取 | `auth.py` | 164-181 (`_extract_token`) |
+| Token 验证 | `auth.py` | 183-221 (`_verify_token`) |
+| 主分发逻辑 | `auth.py` | 50-116 (`dispatch`) |
+| TokenBlacklist 类 | `auth.py` | 227-252 |
+| SecurityHeaders 类 | `auth.py` | 259-277 |
+| APIKeyAuth 类 | `auth.py` | 280-303 |
+
+#### RateLimitMiddleware
+
+| 功能 | 文件位置 | 行号范围 |
+|------|----------|----------|
+| 主分发逻辑 | `rate_limit.py` | 68-116 (`dispatch`) |
+| 客户端识别 | `rate_limit.py` | 122-135 (`_get_client_id`) |
+| 用户类型判断 | `rate_limit.py` | 137-143 (`_get_user_type`) |
+| 限流检查 | `rate_limit.py` | 145-178 (`_check_rate_limits`) |
+| 滑动窗口检查 | `rate_limit.py` | 180-210 (`_check_limit`) |
+| 请求记录 | `rate_limit.py` | 212-223 (`_record_request`) |
+| 客户端封锁 | `rate_limit.py` | 225-238 (`_is_client_blocked`, `_block_client`) |
+| 响应生成 | `rate_limit.py` | 241-257 (`_create_rate_limit_response`) |
+| 响应头注入 | `rate_limit.py` | 259-279 (`_add_rate_limit_headers`) |
+| 数据清理 | `rate_limit.py` | 301-323 (`cleanup_old_data`) |
+
+### 4.3 调用方引用
+
+#### 4.3.1 主应用注册
+
+```python
+# v1/src/api/main.py:21-22, 151-156
+from src.api.middleware.auth import AuthMiddleware
+from src.api.middleware.rate_limit import RateLimitMiddleware
+
+# 条件注册中间件
+if settings.enable_rate_limiting:
+    app.add_middleware(RateLimitMiddleware)
+
+if settings.enable_authentication:
+    app.add_middleware(AuthMiddleware)
+```
+
+#### 4.3.2 依赖注入使用
+
+```python
+# v1/src/api/dependencies.py:62-109
+async def get_current_user(request: Request, credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)):
+    """从 request.state 读取 middleware 注入的用户信息"""
+    if hasattr(request.state, 'user') and request.state.user:
+        return request.state.user
+    # ...
+```
+
+### 4.4 测试文件引用
+
+| 测试文件 | 测试范围 | 关键测试点 |
+|----------|----------|------------|
+| `v1/test_auth_rate_limit.py` | 集成测试 | 公开端点、受保护端点、Token 格式、限流触发、CORS、安全头 |
+| `v1/tests/integration/test_authentication.py` | 认证集成 | JWT 创建/验证/过期、用户认证、权限检查、区域访问控制 |
+| `v1/tests/integration/test_rate_limiting.py` | 限流集成 | 基础限流、中间件行为、滑动窗口/令牌桶算法、并发性能 |
+
+---
+
+## 5. 依赖与外部交互
+
+### 5.1 外部依赖
+
+| 依赖包 | 用途 | 版本要求 |
+|--------|------|----------|
+| `fastapi` | 基础框架，提供 `Request`, `Response`, `HTTPException` | >=0.100.0 |
+| `starlette` | ASGI 工具包，`BaseHTTPMiddleware` 基类 | 随 FastAPI |
+| `python-jose` | JWT Token 编码/解码 | - |
+| `pydantic-settings` | 配置管理 | - |
+
+### 5.2 内部依赖
+
+| 被依赖模块 | 用途 | 关键导入 |
+|------------|------|----------|
+| `src.config.settings` | 读取限流阈值、功能开关、JWT 密钥 | `get_settings()` |
+| `src.api.dependencies` | 下游依赖读取 `request.state.user` | - |
+| `src.api.routers.*` | 受保护端点使用 `require_auth` 依赖 | - |
+
+### 5.3 数据流交互
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                         外部请求                                 │
+└───────────────────────────┬─────────────────────────────────────┘
+                            ↓
+┌─────────────────────────────────────────────────────────────────┐
+│  RateLimitMiddleware                                            │
+│  ├── 读取 settings.enable_rate_limiting                         │
+│  ├── 读取 settings.rate_limit_requests                          │
+│  ├── 读取 settings.rate_limit_authenticated_requests            │
+│  └── 写入 blocked_clients, request_counts (内存)                │
+└───────────────────────────┬─────────────────────────────────────┘
+                            ↓
+┌─────────────────────────────────────────────────────────────────┐
+│  AuthMiddleware                                                 │
+│  ├── 读取 settings.enable_authentication                        │
+│  ├── 读取 settings.secret_key                                   │
+│  ├── 读取 settings.jwt_algorithm                                │
+│  └── 写入 request.state.user, request.state.authenticated       │
+└───────────────────────────┬─────────────────────────────────────┘
+                            ↓
+┌─────────────────────────────────────────────────────────────────┐
+│  API Router / Dependencies                                      │
+│  ├── 读取 request.state.user (via get_current_user)             │
+│  └── 返回 401/403 或继续处理                                    │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### 5.4 配置交互
+
+```python
+# v1/src/config/settings.py 中的关键配置项
+class Settings:
+    # 功能开关
+    enable_authentication: bool = True
+    enable_rate_limiting: bool = True
+    
+    # 限流配置
+    rate_limit_requests: int = 100
+    rate_limit_authenticated_requests: int = 1000
+    rate_limit_window: int = 3600
+    
+    # JWT 配置
+    secret_key: str = Field(...)
+    jwt_algorithm: str = "HS256"
+    jwt_expire_hours: int = 24
+```
+
+---
+
+## 6. 风险、边界与改进建议
+
+### 6.1 已知风险
+
+| 风险类别 | 具体描述 | 严重程度 |
+|----------|----------|----------|
+| **内存泄漏** | `RateLimitMiddleware.request_counts` 使用内存存储，长期运行可能累积大量数据 | 中 |
+| **单点故障** | 限流和认证数据存储在进程内存，多实例部署时无法共享状态 | 高 |
+| **Token 黑名单未使用** | `TokenBlacklist` 类已实现但未在 `AuthMiddleware` 中集成 | 中 |
+| **缺乏审计日志** | `auth.py:223-224` TODO 注释表明认证事件未记录 | 低 |
+| **硬编码配置** | 路径白名单、限流阈值部分硬编码，缺乏动态配置能力 | 低 |
+
+### 6.2 边界情况
+
+| 边界场景 | 当前行为 | 潜在问题 |
+|----------|----------|----------|
+| 并发请求突发 | 依赖 `deque` 的线程安全性 | FastAPI 异步环境下需确认 asyncio 安全性 |
+| Token 即将过期 | 仅检查是否已过期，无刷新提示 | 用户体验差，可能突然断连 |
+| 客户端 IP 伪造 | 使用 `request.client.host` | 在反向代理后可能获取到代理 IP |
+| 时钟回拨 | JWT 过期检查依赖系统时间 | 时钟回拨可能导致 Token 验证异常 |
+| 内存不足 | 无上限的请求历史存储 | 极端情况下可能耗尽内存 |
+
+### 6.3 改进建议
+
+#### 6.3.1 短期改进 (高优先级)
+
+1. **集成 Redis 后端**
+   ```python
+   # 建议实现
+   class RedisRateLimitBackend:
+       def __init__(self, redis_client):
+           self.redis = redis_client
+       
+       def check_limit(self, key: str, window: int, max_requests: int) -> Dict:
+           # 使用 Redis INCR + EXPIRE 实现分布式限流
+           pipe = self.redis.pipeline()
+           now = time.time()
+           pipe.zremrangebyscore(key, 0, now - window)
+           pipe.zcard(key)
+           pipe.zadd(key, {str(now): now})
+           pipe.expire(key, window)
+           results = pipe.execute()
+           current_count = results[1]
+           return {"allowed": current_count <= max_requests, ...}
+   ```
+
+2. **Token 黑名单集成**
+   ```python
+   # 在 AuthMiddleware._verify_token 中添加
+   if token_blacklist.is_blacklisted(token):
+       raise ValueError("Token has been revoked")
+   ```
+
+3. **代理 IP 处理**
+   ```python
+   def _get_client_ip(self, request: Request) -> str:
+       # 优先读取 X-Forwarded-For
+       forwarded = request.headers.get("X-Forwarded-For")
+       if forwarded:
+           return forwarded.split(",")[0].strip()
+       return request.client.host
+   ```
+
+#### 6.3.2 中期改进 (中优先级)
+
+4. **动态配置支持**
+   - 将路径白名单、限流阈值迁移到数据库或配置中心
+   - 支持运行时热更新限流策略
+
+5. **增强审计日志**
+   ```python
+   # 实现 auth.py:223-224 的 TODO
+   async def _log_auth_event(self, event_type: str, request: Request, details: Dict = None):
+       log_entry = {
+           "timestamp": datetime.utcnow().isoformat(),
+           "event_type": event_type,
+           "client_ip": request.client.host,
+           "user_agent": request.headers.get("user-agent"),
+           "path": request.url.path,
+           "details": details
+       }
+       logger.warning(f"Auth event: {log_entry}")
+   ```
+
+6. **Token 刷新机制**
+   - 在 Token 即将过期时 (如剩余 10%) 返回刷新提示
+   - 或实现自动刷新机制
+
+#### 6.3.3 长期改进 (低优先级)
+
+7. **多级限流策略**
+   - 实现令牌桶算法应对突发流量
+   - 支持用户自定义限流规则
+
+8. **监控指标暴露**
+   ```python
+   # 暴露 Prometheus 指标
+   RATE_LIMIT_HITS = Counter('rate_limit_hits_total', 'Rate limit hits', ['path', 'client_type'])
+   AUTH_FAILURES = Counter('auth_failures_total', 'Authentication failures', ['reason'])
+   ```
+
+9. **单元测试完善**
+   - 当前测试文件多为集成测试，需补充单元测试
+   - 测试边界条件：时钟回拨、并发请求、内存清理
+
+### 6.4 代码健康度评估
+
+| 维度 | 评分 | 说明 |
+|------|------|------|
+| 可读性 | ★★★★☆ | 代码结构清晰，注释充分 |
+| 可维护性 | ★★★☆☆ | 硬编码配置较多，缺乏抽象层 |
+| 可测试性 | ★★★☆☆ | 依赖全局 settings，Mock 较复杂 |
+| 性能 | ★★★★☆ | 滑动窗口算法高效，但内存存储有隐患 |
+| 安全性 | ★★★☆☆ | 基础 JWT 验证完备，但缺少高级安全特性 |
+
+---
+
+## 7. 附录
+
+### 7.1 公开路径白名单
+
+```python
+# v1/src/api/middleware/auth.py:27-37
 public_paths = {
     "/", "/docs", "/redoc", "/openapi.json",
     "/health", "/ready", "/live", "/version", "/metrics"
 }
 
-# 额外公开路径模式（前缀匹配）
+# 额外模式匹配 (v1/src/api/middleware/auth.py:125-133)
 public_patterns = [
     "/health", "/metrics",
-    "/api/v1/pose/current",      # 当前姿态数据
-    "/api/v1/pose/zones/",       # 区域数据
-    "/api/v1/pose/activities",   # 活动数据
-    "/api/v1/pose/stats",        # 统计数据
-    "/api/v1/stream/status"      # 流状态
+    "/api/v1/pose/current",      # 允许匿名访问当前姿态数据
+    "/api/v1/pose/zones/",       # 允许匿名访问区域数据
+    "/api/v1/pose/activities",   # 允许匿名访问活动数据
+    "/api/v1/pose/stats",        # 允许匿名访问统计
+    "/api/v1/stream/status"      # 允许匿名访问流状态
 ]
+```
 
-# 受保护路径（必须认证）
+### 7.2 受保护路径列表
+
+```python
+# v1/src/api/middleware/auth.py:40-48, 148-156
 protected_paths = {
     "/api/v1/pose/analyze",
     "/api/v1/pose/calibrate",
@@ -100,561 +630,15 @@ protected_paths = {
 }
 ```
 
-### 2.2 RateLimitMiddleware - 速率限制中间件
-
-**文件**: `v1/src/api/middleware/rate_limit.py` (325 行)
-
-#### 2.2.1 功能目标
-
-实现基于滑动窗口算法的速率限制，防止 API 被恶意或意外滥用，保障服务稳定性和公平性。
-
-#### 2.2.2 核心功能点
-
-| 功能点 | 目的 | 实现细节 |
-|-------|------|---------|
-| **分层限流** | 根据用户类型应用不同限制 | 匿名用户(100/h)、认证用户(1000/h)、管理员(10000/h) |
-| **路径特定限流** | 对昂贵操作设置更严格限制 | `/pose/analyze`(10/min), `/pose/calibrate`(1/5min) |
-| **滑动窗口算法** | 精确控制请求速率 | 使用 `collections.deque` 存储时间戳，自动清理过期记录 |
-| **客户端识别** | 准确识别请求来源 | 优先使用用户ID，其次使用 IP+UserAgent 哈希 |
-| **临时封禁** | 对违规客户端实施惩罚 | 超过 5 次违规封禁 5 分钟 |
-| **响应头信息** | 向客户端反馈限流状态 | `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` |
-
-#### 2.2.3 限流配置
+### 7.3 限流豁免路径
 
 ```python
-# 用户类型限流配置
-rate_limits = {
-    "anonymous": {
-        "requests": 100,      # 每小时请求数
-        "window": 3600,       # 时间窗口（秒）
-        "burst": 10           # 突发请求容忍
-    },
-    "authenticated": {
-        "requests": 1000,
-        "window": 3600,
-        "burst": 50
-    },
-    "admin": {
-        "requests": 10000,
-        "window": 3600,
-        "burst": 100
-    }
-}
-
-# 路径特定限流（覆盖通用配置）
-path_limits = {
-    "/api/v1/pose/current": {"requests": 60, "window": 60},    # 1/秒
-    "/api/v1/pose/analyze": {"requests": 10, "window": 60},   # 10/分钟
-    "/api/v1/pose/calibrate": {"requests": 1, "window": 300}, # 1/5分钟
-    "/api/v1/stream/start": {"requests": 5, "window": 60},    # 5/分钟
-    "/api/v1/stream/stop": {"requests": 5, "window": 60},     # 5/分钟
+# v1/src/api/middleware/rate_limit.py:60-66
+exempt_paths = {
+    "/health", "/ready", "/live", "/version", "/metrics"
 }
 ```
 
-### 2.3 辅助类功能
-
-#### 2.3.1 TokenBlacklist - Token 黑名单
-
-```python
-class TokenBlacklist:
-    """内存级 Token 黑名单，支持登出功能"""
-    
-    # 特性：
-    # - 基于 set 的 O(1) 查找
-    # - 每小时自动清理过期 Token
-    # - 当前为单进程内存实现，多实例部署时不共享
-```
-
-#### 2.3.2 SecurityHeaders - 安全响应头
-
-```python
-class SecurityHeaders:
-    """OWASP 推荐的安全响应头"""
-    
-    # 添加的响应头：
-    # - X-Content-Type-Options: nosniff
-    # - X-Frame-Options: DENY
-    # - X-XSS-Protection: 1; mode=block
-    # - Referrer-Policy: strict-origin-when-cross-origin
-    # - Content-Security-Policy: 限制资源加载来源
-```
-
-#### 2.3.3 APIKeyAuth - API Key 认证
-
-```python
-class APIKeyAuth:
-    """服务间通信的 API Key 认证机制"""
-    
-    # 用途：
-    # - 微服务间内部通信
-    # - 第三方系统集成
-    # - 自动化脚本/CI/CD 访问
-```
-
 ---
 
-## 具体技术实现
-
-### 3.1 关键流程
-
-#### 3.1.1 AuthMiddleware 处理流程
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  dispatch(request, call_next)                                    │
-├─────────────────────────────────────────────────────────────────┤
-│  1. 检查公开路径 → _is_public_path(path)                         │
-│     ├─ 是 → 直接执行 call_next                                  │
-│     └─ 否 → 继续                                                │
-│                                                                  │
-│  2. 提取 Token → _extract_token(request)                         │
-│     ├─ Authorization Header: "Bearer <token>"                   │
-│     ├─ Query Param: "?token=<token>" (WebSocket 支持)           │
-│     └─ Cookie: "access_token"                                   │
-│                                                                  │
-│  3. 验证 Token → _verify_token(token)                            │
-│     ├─ 使用 python-jose 解码 JWT                                │
-│     ├─ 验证签名 (HS256)                                         │
-│     ├─ 检查过期时间 (exp)                                       │
-│     └─ 构建用户数据对象                                         │
-│                                                                  │
-│  4. 注入用户上下文                                               │
-│     ├─ request.state.user = user_data                           │
-│     └─ request.state.authenticated = True/False                 │
-│                                                                  │
-│  5. 检查受保护路径 → _is_protected_path(path)                    │
-│     ├─ 未认证 + 受保护路径 → 返回 401                           │
-│     └─ 其他情况 → 继续                                          │
-│                                                                  │
-│  6. 执行请求 → call_next(request)                                │
-│                                                                  │
-│  7. 添加响应头                                                   │
-│     ├─ X-User-ID: user_id                                       │
-│     └─ X-Authenticated: true/false                              │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-#### 3.1.2 RateLimitMiddleware 处理流程
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  dispatch(request, call_next)                                    │
-├─────────────────────────────────────────────────────────────────┤
-│  1. 检查豁免路径 → _is_exempt_path(path)                         │
-│     ├─ /health, /ready, /live, /version, /metrics               │
-│     └─ 是 → 直接执行 call_next                                  │
-│                                                                  │
-│  2. 获取客户端标识 → _get_client_id(request)                     │
-│     ├─ 优先: request.state.user['id'] → "user:{id}"             │
-│     └─ 回退: "ip:{ip}:{user_agent_hash}"                        │
-│                                                                  │
-│  3. 检查封禁状态 → _is_client_blocked(client_id)                 │
-│     └─ 是 → 返回 429 (Client temporarily blocked)               │
-│                                                                  │
-│  4. 确定用户类型 → _get_user_type(request)                       │
-│     ├─ admin: request.state.user.is_admin == True               │
-│     ├─ authenticated: request.state.user 存在                   │
-│     └─ anonymous: 默认                                          │
-│                                                                  │
-│  5. 检查限流 → _check_rate_limits(client_id, path, user_type)    │
-│     ├─ 通用限流检查                                             │
-│     └─ 路径特定限流检查                                         │
-│                                                                  │
-│  6. 滑动窗口检查 → _check_limit(key, max, window)                │
-│     ├─ 清理过期时间戳 (deque.popleft)                           │
-│     ├─ 检查请求数是否超过限制                                   │
-│     └─ 计算 retry_after 时间                                    │
-│                                                                  │
-│  7. 限流决策                                                     │
-│     ├─ 允许 → 记录请求 + 添加响应头                             │
-│     └─ 拒绝 → 记录违规 + 可能封禁 + 返回 429                    │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### 3.2 数据结构
-
-#### 3.2.1 速率限制存储结构
-
-```python
-# 请求计数存储（内存中）
-request_counts: Dict[str, deque] = {
-    "user:123:general": deque([1712304000.0, 1712304001.5, ...]),  # 时间戳队列
-    "user:123:path:/api/v1/pose/analyze": deque([...]),
-    "ip:192.168.1.1:abc123:general": deque([...]),
-}
-
-# 封禁客户端存储
-blocked_clients: Dict[str, float] = {
-    "user:123": 1712307600.0,  # 解封时间戳
-    "ip:10.0.0.1:def456": 1712305800.0,
-}
-```
-
-#### 3.2.2 JWT Payload 结构
-
-```python
-# Token 解码后的用户数据结构
-user_data = {
-    "id": "user-001",                    # sub claim
-    "username": "testuser",
-    "email": "test@example.com",
-    "is_admin": False,
-    "permissions": ["read", "write"],
-    "accessible_zones": ["zone1", "zone2"],
-    "token_issued_at": 1712300400,       # iat claim
-    "token_expires_at": 1712386800,      # exp claim
-    "session_id": "sess-abc123"
-}
-```
-
-### 3.3 协议与算法
-
-#### 3.3.1 JWT 验证协议
-
-```python
-# 使用 python-jose 库
-from jose import JWTError, jwt
-
-payload = jwt.decode(
-    token,
-    settings.secret_key,           # 从配置获取
-    algorithms=[settings.jwt_algorithm]  # 默认 HS256
-)
-
-# 验证字段：
-# - sub: 用户ID（必需）
-# - exp: 过期时间（必需，UTC 时间戳）
-# - iat: 签发时间（可选）
-```
-
-#### 3.3.2 滑动窗口算法
-
-```python
-def _check_limit(self, client_id: str, limit_type: str, 
-                 max_requests: int, window: int, now: float) -> Dict:
-    key = f"{client_id}:{limit_type}"
-    requests = self.request_counts[key]
-    
-    # 1. 清理窗口外的旧请求
-    cutoff = now - window
-    while requests and requests[0] <= cutoff:
-        requests.popleft()
-    
-    # 2. 检查是否超过限制
-    if len(requests) >= max_requests:
-        oldest_request = requests[0]
-        retry_after = int(oldest_request + window - now) + 1
-        return {"allowed": False, "retry_after": retry_after, ...}
-    
-    return {"allowed": True, ...}
-```
-
-**算法复杂度**：
-- 时间复杂度：O(n)，n 为窗口内请求数（deque popleft 均摊 O(1)）
-- 空间复杂度：O(m × n)，m 为客户端数，n 为窗口内请求数
-
----
-
-## 关键代码路径与文件引用
-
-### 4.1 核心文件
-
-| 文件路径 | 行数 | 核心类/函数 | 职责 |
-|---------|------|-----------|------|
-| `v1/src/api/middleware/__init__.py` | 8 | `AuthMiddleware`, `RateLimitMiddleware` 导出 | 模块接口定义 |
-| `v1/src/api/middleware/auth.py` | 303 | `AuthMiddleware`, `TokenBlacklist`, `SecurityHeaders`, `APIKeyAuth` | 认证相关实现 |
-| `v1/src/api/middleware/rate_limit.py` | 325 | `RateLimitMiddleware` | 限流相关实现 |
-
-### 4.2 调用方（上游依赖）
-
-| 调用方 | 引用方式 | 用途 |
-|-------|---------|------|
-| `v1/src/api/main.py:21-22` | `from src.api.middleware.auth import AuthMiddleware` | 导入中间件类 |
-| `v1/src/api/main.py:152-156` | `app.add_middleware(RateLimitMiddleware)` | 注册限流中间件 |
-| `v1/src/api/main.py:155` | `app.add_middleware(AuthMiddleware)` | 注册认证中间件 |
-
-### 4.3 被调用方（下游使用）
-
-| 被调用方 | 使用方式 | 用途 |
-|---------|---------|------|
-| `v1/src/api/dependencies.py:74-75` | `request.state.user` | 依赖注入获取当前用户 |
-| `v1/src/api/routers/pose.py:119` | `current_user: Optional[Dict] = Depends(get_current_user)` | 姿态端点用户识别 |
-| `v1/src/api/routers/stream.py:304` | `current_user: Dict = Depends(require_auth)` | 流控制端点强制认证 |
-| `v1/src/api/routers/stream.py:74` | `token: Optional[str] = Query(None)` | WebSocket Token 传递 |
-
-### 4.4 配置依赖
-
-| 配置项 | 配置来源 | 用途 |
-|-------|---------|------|
-| `secret_key` | `v1/src/config/settings.py:29` | JWT 签名密钥 |
-| `jwt_algorithm` | `v1/src/config/settings.py:30` | JWT 算法（默认 HS256） |
-| `enable_authentication` | `v1/src/config/settings.py:137` | 认证功能开关 |
-| `enable_rate_limiting` | `v1/src/config/settings.py:138` | 限流功能开关 |
-| `rate_limit_requests` | `v1/src/config/settings.py:36` | 匿名用户限流阈值 |
-| `rate_limit_authenticated_requests` | `v1/src/config/settings.py:37` | 认证用户限流阈值 |
-| `rate_limit_window` | `v1/src/config/settings.py:38` | 限流时间窗口 |
-
-### 4.5 测试覆盖
-
-| 测试文件 | 测试范围 | 测试类型 |
-|---------|---------|---------|
-| `v1/tests/integration/test_authentication.py` | JWT 认证、用户权限、区域访问控制 | 集成测试 |
-| `v1/tests/integration/test_rate_limiting.py` | 限流算法、中间件行为、并发性能 | 集成测试 |
-| `v1/test_auth_rate_limit.py` | 端到端认证和限流测试 | 功能测试脚本 |
-
----
-
-## 依赖与外部交互
-
-### 5.1 第三方库依赖
-
-| 库名 | 版本要求 | 用途 |
-|-----|---------|------|
-| `fastapi` | ^0.104 | Web 框架，提供 `Request`, `Response`, `BaseHTTPMiddleware` |
-| `python-jose` | ^3.3 | JWT Token 编码/解码 |
-| `starlette` | (随 FastAPI) | ASGI 工具集，`BaseHTTPMiddleware` 基类 |
-| `pydantic-settings` | ^2.0 | 配置管理 |
-
-### 5.2 内部模块依赖
-
-```
-v1/src/api/middleware/
-├── auth.py
-│   └── from src.config.settings import get_settings
-│
-└── rate_limit.py
-    └── from src.config.settings import get_settings
-```
-
-### 5.3 运行时依赖
-
-| 依赖项 | 类型 | 说明 |
-|-------|------|------|
-| 配置系统 | 必需 | `get_settings()` 必须在中间件初始化时可用 |
-| 时钟同步 | 建议 | JWT 过期验证依赖系统时间，NTP 同步很重要 |
-| 内存 | 运行时 | 限流数据存储在内存，需要足够 RAM |
-
-### 5.4 外部系统交互
-
-当前中间件层**不直接**与以下系统交互：
-- 数据库（通过配置系统间接读取）
-- Redis（注释表明生产环境建议使用）
-- 外部认证服务（OAuth/OIDC 等）
-
----
-
-## 风险、边界与改进建议
-
-### 6.1 已知风险
-
-#### 6.1.1 高风险
-
-| 风险 | 影响 | 当前状态 |
-|-----|------|---------|
-| **内存限流数据不共享** | 多实例部署时限流失效 | `request_counts` 和 `blocked_clients` 是进程内内存存储，多 worker 或多实例部署时每个实例独立计数，攻击者可绕过限流 |
-| **Token 黑名单不共享** | 登出功能在多实例下失效 | `TokenBlacklist` 是全局单例但仅存在于单个进程，用户在一个实例登出后，其他实例仍认可该 Token |
-| **无 JWT 刷新机制** | 用户体验差，长期操作可能中断 | 仅验证 Token 是否过期，无自动刷新或续期机制 |
-
-#### 6.1.2 中风险
-
-| 风险 | 影响 | 当前状态 |
-|-----|------|---------|
-| **硬编码路径配置** | 新增端点需修改中间件代码 | `public_paths`, `protected_paths`, `path_limits` 均为硬编码集合，违反开闭原则 |
-| **限流数据无持久化** | 服务重启后限流状态丢失 | 历史违规记录无法追溯 |
-| **缺少审计日志** | 安全事件无法追溯 | 代码注释 `TODO: Wire up authentication event logging` 表明此功能未完成 |
-
-#### 6.1.3 低风险
-
-| 风险 | 影响 | 当前状态 |
-|-----|------|---------|
-| **SecurityHeaders 未使用** | 安全响应头未实际添加 | `SecurityHeaders` 类已定义但未被中间件调用 |
-| **APIKeyAuth 未使用** | API Key 认证功能未启用 | 类已定义但无中间件集成 |
-
-### 6.2 边界条件
-
-#### 6.2.1 认证边界
-
-```python
-# 1. Token 提取优先级
-# Authorization Header > Query Param > Cookie
-# 如果多个位置都有 Token，仅使用第一个找到的
-
-# 2. 路径匹配逻辑
-# 精确匹配 > 前缀匹配
-# 公开路径检查先于受保护路径检查
-
-# 3. 认证失败处理差异
-# - 受保护路径 + 无/无效 Token → 401
-# - 非受保护路径 + 无效 Token → 继续处理（匿名访问）
-```
-
-#### 6.2.2 限流边界
-
-```python
-# 1. 客户端识别边界
-# - 认证用户：使用 user_id
-# - 匿名用户：使用 IP + UserAgent 前8位哈希
-# - 同一 IP 不同 UserAgent 被视为不同客户端
-
-# 2. 限流检查顺序
-# 1. 豁免路径检查
-# 2. 封禁状态检查
-# 3. 通用限流检查
-# 4. 路径特定限流检查
-
-# 3. 时间窗口边界
-# - 滑动窗口基于请求时间戳
-# - 窗口边界上的请求可能产生计数偏差
-```
-
-### 6.3 改进建议
-
-#### 6.3.1 高优先级
-
-1. **引入 Redis 作为分布式存储**
-   ```python
-   # 建议实现
-   class RedisRateLimiter:
-       def __init__(self, redis_client):
-           self.redis = redis_client
-       
-       def check_limit(self, client_id: str, window: int, max_requests: int):
-           key = f"rate_limit:{client_id}"
-           now = time.time()
-           # 使用 Redis Sorted Set 实现滑动窗口
-           pipe = self.redis.pipeline()
-           pipe.zremrangebyscore(key, 0, now - window)
-           pipe.zcard(key)
-           pipe.zadd(key, {str(now): now})
-           pipe.expire(key, window)
-           _, current_count, _, _ = pipe.execute()
-           return current_count < max_requests
-   ```
-
-2. **实现 Token 刷新机制**
-   ```python
-   # 在 AuthMiddleware 中添加
-   async def _refresh_token_if_needed(self, request: Request, token: str):
-       payload = jwt.decode(token, verify=False)
-       exp = payload.get("exp")
-       if exp and datetime.utcnow() > datetime.fromtimestamp(exp - 300):  # 5分钟前
-           # 触发刷新逻辑
-           new_token = await self._refresh_token(token)
-           request.state.new_token = new_token
-   ```
-
-3. **添加配置化路径管理**
-   ```python
-   # 在 settings.py 中添加
-   class Settings:
-       public_paths: List[str] = Field(default=[...])
-       protected_paths: List[str] = Field(default=[...])
-       rate_limit_overrides: Dict[str, Dict] = Field(default={...})
-   ```
-
-#### 6.3.2 中优先级
-
-4. **完善审计日志**
-   ```python
-   # 在 AuthMiddleware.dispatch 中添加
-   logger.info({
-       "event": "authentication_attempt",
-       "client_ip": request.client.host,
-       "path": request.url.path,
-       "success": request.state.authenticated,
-       "user_id": request.state.user.get("id") if request.state.user else None,
-       "timestamp": datetime.utcnow().isoformat()
-   })
-   ```
-
-5. **启用 SecurityHeaders**
-   ```python
-   # 在 AuthMiddleware 响应处理中添加
-   response = await call_next(request)
-   SecurityHeaders.add_security_headers(response)
-   ```
-
-6. **实现 API Key 中间件**
-   ```python
-   class APIKeyMiddleware(BaseHTTPMiddleware):
-       async def dispatch(self, request: Request, call_next):
-           api_key = request.headers.get("X-API-Key")
-           if api_key and api_key_auth.verify_api_key(api_key):
-               request.state.api_key_auth = True
-           return await call_next(request)
-   ```
-
-#### 6.3.3 低优先级
-
-7. **限流数据持久化**
-   - 定期将限流数据写入数据库
-   - 服务启动时恢复历史数据
-
-8. **限流策略插件化**
-   - 支持配置选择限流算法（滑动窗口、令牌桶、漏桶）
-   - 支持自定义限流规则
-
-9. **性能优化**
-   - 使用 LRU Cache 缓存频繁访问的限流数据
-   - 异步批量写入限流日志
-
-### 6.4 监控指标建议
-
-| 指标名 | 类型 | 说明 |
-|-------|------|------|
-| `auth_requests_total` | Counter | 认证请求总数，按结果标签（success/failure） |
-| `auth_latency_seconds` | Histogram | 认证处理耗时 |
-| `rate_limit_hits_total` | Counter | 限流触发次数，按路径标签 |
-| `rate_limit_active_clients` | Gauge | 当前活跃客户端数 |
-| `rate_limit_blocked_clients` | Gauge | 当前被封禁客户端数 |
-
----
-
-## 附录：代码引用索引
-
-### A.1 关键类定义位置
-
-```
-v1/src/api/middleware/auth.py
-├── Line 19: class AuthMiddleware(BaseHTTPMiddleware)
-├── Line 50: async def dispatch(self, request: Request, call_next)
-├── Line 118: def _is_public_path(self, path: str) -> bool
-├── Line 141: def _is_protected_path(self, path: str) -> bool
-├── Line 164: def _extract_token(self, request: Request) -> Optional[str]
-├── Line 183: async def _verify_token(self, token: str) -> Dict[str, Any]
-├── Line 227: class TokenBlacklist
-├── Line 259: class SecurityHeaders
-└── Line 280: class APIKeyAuth
-
-v1/src/api/middleware/rate_limit.py
-├── Line 20: class RateLimitMiddleware(BaseHTTPMiddleware)
-├── Line 68: async def dispatch(self, request: Request, call_next)
-├── Line 118: def _is_exempt_path(self, path: str) -> bool
-├── Line 122: def _get_client_id(self, request: Request) -> str
-├── Line 137: def _get_user_type(self, request: Request) -> str
-├── Line 145: def _check_rate_limits(self, client_id: str, path: str, user_type: str) -> Dict
-├── Line 180: def _check_limit(self, client_id: str, limit_type: str, max_requests: int, window: int, now: float) -> Dict
-├── Line 212: def _record_request(self, client_id: str, path: str)
-├── Line 225: def _is_client_blocked(self, client_id: str) -> bool
-├── Line 236: def _block_client(self, client_id: str, duration: int)
-└── Line 301: def cleanup_old_data(self)
-```
-
-### A.2 配置引用位置
-
-```
-v1/src/config/settings.py
-├── Line 29: secret_key: str = Field(..., description="Secret key for JWT tokens")
-├── Line 30: jwt_algorithm: str = Field(default="HS256", description="JWT algorithm")
-├── Line 36: rate_limit_requests: int = Field(default=100, description="Rate limit requests per window")
-├── Line 37: rate_limit_authenticated_requests: int = Field(default=1000, description="Rate limit for authenticated users")
-├── Line 38: rate_limit_window: int = Field(default=3600, description="Rate limit window in seconds")
-├── Line 137: enable_authentication: bool = Field(default=True, description="Enable authentication")
-└── Line 138: enable_rate_limiting: bool = Field(default=True, description="Enable rate limiting")
-```
-
----
-
-*文档生成时间: 2026-04-05*  
-*研究范围: v1/src/api/middleware 及其直接依赖*  
-*执行器: kimi | 模型: k2p5*
+*文档结束*

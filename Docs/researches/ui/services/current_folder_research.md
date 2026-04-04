@@ -1,203 +1,200 @@
-# ui/services 目录深度研究文档
+# UI Services 深度研究文档
 
-> 研究范围：`/home/sansha/Github/RuView/ui/services` 及其相关依赖
-> 研究日期：2026-04-05
-> 执行器：kimi (k2p5)
+**研究范围**: `ui/services/` 目录及其依赖上下文  
+**执行器**: kimi (k2p5)  
+**生成时间**: 2026-04-05
 
 ---
 
 ## 1. 场景与职责
 
-### 1.1 整体定位
+### 1.1 架构定位
 
-`ui/services` 是 WiFi-DensePose 项目前端的核心服务层，负责与后端 API 和 WebSocket 服务进行通信，管理数据流和状态，为 UI 组件提供统一的数据接口。
+`ui/services/` 是 WiFi DensePose 前端应用的核心服务层，负责：
+- **后端通信**: HTTP REST API 调用与 WebSocket 实时数据流
+- **状态管理**: 连接状态、健康监控、数据订阅/发布模式
+- **数据转换**: 原始 CSI/RSSI 数据到可视化格式的转换
+- **降级策略**: 后端不可用时自动切换到模拟数据模式
 
-### 1.2 架构分层
+### 1.2 业务场景
+
+| 场景 | 描述 | 涉及服务 |
+|------|------|----------|
+| 实时姿态检测 | 从 WebSocket 接收人体关键点数据并渲染 | `pose.service.js`, `websocket.service.js` |
+| WiFi 信号感知 | ESP32 硬件 CSI 数据采集与可视化 | `sensing.service.js` |
+| 系统健康监控 | 后端服务健康检查与状态展示 | `health.service.js` |
+| 模型管理 | AI 模型加载/卸载、LoRA 配置 | `model.service.js` |
+| 训练流程 | 训练任务生命周期管理与进度流 | `training.service.js` |
+| 流控制 | 广播、客户端管理、流指标 | `stream.service.js` |
+
+### 1.3 目录结构
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                     UI Components                            │
-│  (DashboardTab, SensingTab, LiveDemoTab, TrainingPanel...)   │
-└──────────────────────────┬──────────────────────────────────┘
-                           │ uses
-┌──────────────────────────▼──────────────────────────────────┐
-│                      Services Layer                          │
-│  ┌──────────────┐ ┌──────────────┐ ┌──────────────────────┐ │
-│  │ api.service  │ │ws.service    │ │sensing.service       │ │
-│  │ (HTTP REST)  │ │(WebSocket)   │ │(Sensing WS)          │ │
-│  └──────────────┘ └──────────────┘ └──────────────────────┘ │
-│  ┌──────────────┐ ┌──────────────┐ ┌──────────────────────┐ │
-│  │pose.service  │ │health.service│ │stream/training/model │ │
-│  │(Pose Stream) │ │(Health Check)│ │(Domain Specific)     │ │
-│  └──────────────┘ └──────────────┘ └──────────────────────┘ │
-└──────────────────────────┬──────────────────────────────────┘
-                           │ communicates
-┌──────────────────────────▼──────────────────────────────────┐
-│                      Backend Layer                           │
-│         (Rust/Python Sensing Server :8000/:3000)             │
-│              ESP32 Hardware / Simulated Data                 │
-└─────────────────────────────────────────────────────────────┘
+ui/services/
+├── api.service.js           # HTTP API 基础服务 (150 lines)
+├── websocket.service.js     # WebSocket 连接管理 (610 lines)
+├── websocket-client.js      # Three.js 可视化专用 WS 客户端 (258 lines)
+├── pose.service.js          # 姿态检测业务服务 (750 lines)
+├── sensing.service.js       # WiFi 感知数据服务 (394 lines)
+├── health.service.js        # 系统健康监控 (139 lines)
+├── model.service.js         # AI 模型生命周期管理 (152 lines)
+├── training.service.js      # 训练流程管理 (211 lines)
+├── stream.service.js        # 流控制服务 (59 lines)
+└── data-processor.js        # 数据转换与演示模式 (380 lines)
 ```
-
-### 1.3 核心职责
-
-| 服务 | 主要职责 | 通信协议 |
-|------|----------|----------|
-| `api.service` | HTTP REST API 请求封装、认证、拦截器 | HTTP/JSON |
-| `websocket.service` | WebSocket 连接管理、心跳、重连 | WebSocket |
-| `websocket-client` | 可视化专用的 WebSocket 客户端 | WebSocket |
-| `sensing.service` | WiFi 感知数据流管理、数据源检测 | WebSocket |
-| `pose.service` | 姿态估计数据流、性能监控 | WebSocket + HTTP |
-| `health.service` | 系统健康检查、状态监控 | HTTP |
-| `stream.service` | 流控制管理（启动/停止/广播） | HTTP |
-| `training.service` | 训练生命周期、进度流、录制管理 | HTTP + WebSocket |
-| `model.service` | 模型加载、LoRA 配置管理 | HTTP |
-| `data-processor` | 数据转换、演示模式、3D 渲染准备 | 纯客户端处理 |
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 api.service.js - HTTP 通信基础
+### 2.1 api.service.js - HTTP API 基础层
 
-**目的**：提供统一的 HTTP API 调用接口，处理认证、拦截器和错误处理。
+**核心功能**:
+- 统一 HTTP 请求封装 (GET/POST/PUT/DELETE)
+- 请求/响应拦截器机制
+- JWT Token 认证管理
+- 后端可用性自动检测与 URL 切换
 
-**关键功能**：
-- 请求/响应拦截器机制（类似 Axios 的 interceptor 模式）
-- 自动后端检测（real backend vs mock server）
-- Bearer Token 认证支持
-- RESTful 方法封装（GET/POST/PUT/DELETE）
-
-**代码路径**：
+**关键设计**:
 ```javascript
-// ui/services/api.service.js:68-108
+// 后端检测与自动切换
 async request(url, options = {}) {
-  // Process request through interceptors
-  const processed = await this.processRequest(url, options);
-  // Determine the correct base URL (real backend vs mock)
   let finalUrl = processed.url;
   if (processed.url.startsWith(API_CONFIG.BASE_URL)) {
     const baseUrl = await backendDetector.getBaseUrl();
     finalUrl = processed.url.replace(API_CONFIG.BASE_URL, baseUrl);
   }
-  // Make the request...
+  // ...
 }
 ```
 
 ### 2.2 websocket.service.js - WebSocket 连接管理
 
-**目的**：提供可靠的 WebSocket 连接管理，支持自动重连、心跳检测和多连接管理。
+**核心功能**:
+- 多连接管理 (Map 存储)
+- 指数退避重连策略 (1s, 2s, 4s, 8s, 16s, 30s)
+- 心跳保活机制 (30s 间隔)
+- 连接状态订阅/通知
 
-**关键功能**：
-- 多连接管理（Map 存储，URL 为 key）
-- 指数退避重连策略（delays: 1s, 2s, 4s, 8s, 16s, 30s）
-- 心跳机制（30s 间隔 ping/pong）
-- 连接状态监控和统计
-
-**重连策略**：
+**重连策略配置**:
 ```javascript
-// ui/services/websocket.service.js:18-19
-reconnectDelays: [1000, 2000, 4000, 8000, 16000, 30000], // Exponential backoff
-maxReconnectAttempts: 10,
-```
-
-### 2.3 sensing.service.js - WiFi 感知数据流
-
-**目的**：管理 ESP32 硬件或模拟数据的实时感知数据流，提供数据源状态检测。
-
-**关键功能**：
-- 多数据源支持：`live` (ESP32硬件) / `server-simulated` / `simulated` (客户端回退)
-- 智能重连：5 次失败后切换到模拟模式
-- RSSI 历史记录（Ring Buffer，最大 60 条）
-- 每节点 RSSI 追踪
-
-**数据源状态机**：
-```
-disconnected → connecting → connected → (live/server-simulated)
-                    ↓
-              reconnecting (max 20 attempts)
-                    ↓
-              simulated (fallback after 5 failed attempts)
-```
-
-**关键代码**：
-```javascript
-// ui/services/sensing.service.js:17-21
-const SIM_FALLBACK_AFTER_ATTEMPTS = 5;  // 短暂中断不立即切换到模拟模式
-const MAX_RECONNECT_ATTEMPTS = 20;
-const RECONNECT_DELAYS = [1000, 2000, 4000, 8000, 16000];
-```
-
-### 2.4 pose.service.js - 姿态估计服务
-
-**目的**：管理姿态估计数据流，支持模型推理模式，提供性能监控和验证。
-
-**关键功能**：
-- 双模式置信度阈值：
-  - 普通模式：`confidenceThreshold: 0.3`
-  - 模型推理模式：`confidenceThresholdModelInference: 0.15`
-- 消息验证（结构、人员数量、置信度范围）
-- 性能指标追踪（消息数、错误数、延迟、丢帧）
-- Zone 数据格式转换（WebSocket → REST API 格式）
-
-**消息类型处理**：
-```javascript
-// ui/services/pose.service.js:297-367
-switch (type) {
-  case 'connection_established': ...
-  case 'pose_data': ...           // 主要数据类型
-  case 'historical_data': ...
-  case 'zone_statistics': ...
-  case 'system_event': ...
-  case 'pong': ...                // 心跳响应
+config = {
+  heartbeatInterval: 30000,      // 30秒心跳
+  connectionTimeout: 10000,      // 10秒连接超时
+  maxReconnectAttempts: 10,      // 最大重连10次
+  reconnectDelays: [1000, 2000, 4000, 8000, 16000, 30000]
 }
 ```
 
-### 2.5 data-processor.js - 数据转换与演示
+### 2.3 pose.service.js - 姿态检测核心业务
 
-**目的**：将 API 数据转换为 Three.js 可视化格式，提供演示模式。
+**核心功能**:
+- 姿态数据 REST API 调用
+- WebSocket 实时流管理
+- 数据验证与性能指标追踪
+- 模型推理模式切换 (动态置信度阈值)
 
-**关键功能**：
-- COCO 17 关键点格式归一化
-- 演示姿势插值（smoothstep 算法）
-- 置信度热图生成
-- 6 种预定义演示姿势（站立、行走、举手、坐下、挥手）
-
-**演示姿势循环**：
+**双模式置信度阈值**:
 ```javascript
-// ui/services/data-processor.js:340
-return [standing, walkLeft, standing, walkRight, armsUp, standing, sitting, standing, waving, standing];
+config = {
+  confidenceThreshold: 0.3,              // 默认模式
+  confidenceThresholdModelInference: 0.15  // 模型推理模式 (更低阈值)
+}
 ```
 
-### 2.6 health.service.js - 系统健康监控
+**消息类型处理**:
+- `pose_data`: 姿态数据更新
+- `historical_data`: 历史数据
+- `zone_statistics`: 区域统计
+- `system_event`: 系统事件
+- `pong`: 心跳响应
 
-**目的**：监控系统健康状态，提供订阅机制通知 UI 更新。
+### 2.4 sensing.service.js - WiFi 感知数据服务
 
-**关键功能**：
-- 健康检查端点：system, ready, live, metrics, version
-- 周期性健康监控（默认 30s）
-- 发布-订阅模式的健康状态通知
-- 组件级状态查询
+**核心功能**:
+- ESP32 硬件数据 WebSocket 连接
+- 智能降级策略 (5次重连失败后切换模拟)
+- 数据源状态追踪 (live/server-simulated/reconnecting/simulated)
+- RSSI 历史数据环形缓冲区
 
-### 2.7 training.service.js - 训练生命周期
+**数据源状态机**:
+```
+disconnected → connecting → connected (live/server-simulated)
+                    ↓
+            reconnecting (重连中，不发射数据)
+                    ↓
+            simulated (最大重连次数耗尽，客户端模拟)
+```
 
-**目的**：管理模型训练全流程，包括预训练、LoRA 训练和 CSI 录制。
+**模拟数据生成**:
+- 信号场网格 (20x20)
+- 人体位置高斯分布模拟
+- 呼吸/运动频带功率计算
+- 分类结果 (absent/present_still/active)
 
-**关键功能**：
-- 训练控制：start/stop/pretrain/lora
-- 录制管理：list/start/stop/delete recordings
-- 进度流 WebSocket 连接 (`/ws/train/progress`)
-- 事件驱动架构（training-started, progress, etc.）
+### 2.5 health.service.js - 系统健康监控
 
-### 2.8 model.service.js - 模型管理
+**核心功能**:
+- 健康检查端点轮询 (/health/health, /health/ready, /health/live)
+- 订阅模式健康状态推送
+- 组件级健康状态查询
+- 感知模式自动降级 (DensePose API 不可用时)
 
-**目的**：管理 AI 模型加载、LoRA 配置和生命周期。
+### 2.6 model.service.js - AI 模型管理
 
-**关键功能**：
-- 模型 CRUD：list/get/load/unload/delete
-- LoRA 配置：activate/get profiles
-- 活动模型追踪
-- 带时间戳的日志记录
+**核心功能**:
+- 模型列表/详情查询
+- 模型加载/卸载
+- LoRA 配置文件激活
+- 事件发射器模式 (model-loaded, model-unloaded, lora-activated)
+
+**API 端点**:
+- `GET /api/v1/models` - 列表
+- `POST /api/v1/models/load` - 加载
+- `POST /api/v1/models/unload` - 卸载
+- `POST /api/v1/models/lora/activate` - LoRA 激活
+
+### 2.7 training.service.js - 训练流程管理
+
+**核心功能**:
+- 训练任务启停控制
+- 预训练与 LoRA 微调
+- CSI 录制管理 (开始/停止/列表/删除)
+- 训练进度 WebSocket 流
+
+**进度流端点**: `ws://host/ws/train/progress`
+
+### 2.8 stream.service.js - 流控制服务
+
+**核心功能**:
+- 流状态查询
+- 客户端管理 (列表/断开)
+- 广播消息发送
+- 流指标获取
+
+### 2.9 data-processor.js - 数据转换与演示
+
+**核心功能**:
+- WebSocket 消息到可视化格式的转换
+- COCO 17 关键点格式归一化
+- 演示模式 (10种预设姿态循环插值)
+- 置信度热力图生成
+
+**演示姿态序列**:
+```javascript
+[standing, walkLeft, standing, walkRight, armsUp, 
+ standing, sitting, standing, waving, standing]
+```
+
+### 2.10 websocket-client.js - Three.js 专用客户端
+
+**定位**: 可视化场景专用的轻量级 WebSocket 客户端
+
+**特性**:
+- 独立连接状态管理
+- 实时数据/模拟数据自动检测
+- 延迟计算与指标追踪
+- 15次重连限制
 
 ---
 
@@ -205,58 +202,82 @@ return [standing, walkLeft, standing, walkRight, armsUp, standing, sitting, stan
 
 ### 3.1 关键流程
 
-#### 3.1.1 WebSocket 连接建立流程
+#### 3.1.1 服务初始化流程 (app.js)
 
 ```
-1. connect(endpoint, params, handlers)
-   ↓
-2. backendDetector.shouldUseMockServer()  [检测后端可用性]
-   ↓
-3. buildWsUrl(endpoint, params)           [构建 WebSocket URL]
-   ↓
-4. createWebSocketWithTimeout(url)        [带超时的连接创建]
-   ↓
-5. setupEventHandlers(url, ws, handlers)  [设置事件处理器]
-   ↓
-6. startHeartbeat(url)                    [启动心跳]
+1. 创建 ApiService 实例 (单例)
+2. 检测后端可用性 (backendDetector)
+   ├─ 可用: 连接真实后端
+   └─ 不可用: 启动 Mock Server
+3. 启动 HealthService 监控
+4. 启动 SensingService WebSocket
+5. 初始化各 Tab 组件
 ```
 
-#### 3.1.2 感知数据流处理流程
+#### 3.1.2 WebSocket 连接建立流程
+
+```javascript
+// websocket.service.js
+async connect(endpoint, params, handlers) {
+  // 1. 检查是否使用 Mock Server
+  const useMock = await backendDetector.shouldUseMockServer();
+  
+  // 2. 构建 URL
+  const url = buildWsUrl(endpoint, params);
+  
+  // 3. 检查现有连接
+  if (this.connections.has(url)) return existingId;
+  
+  // 4. 创建连接数据结构
+  const connectionId = this.generateId();
+  const connectionData = { id, ws: null, url, handlers, status: 'connecting', ... };
+  
+  // 5. 创建 WebSocket (带超时)
+  const ws = await this.createWebSocketWithTimeout(url);
+  
+  // 6. 设置事件处理器
+  this.setupEventHandlers(url, ws, handlers);
+  
+  // 7. 启动心跳
+  this.startHeartbeat(url);
+  
+  return connectionId;
+}
+```
+
+#### 3.1.3 感知数据流处理流程
 
 ```
-ESP32 Hardware / Server
-        ↓
-   WebSocket (:8765 or /ws/sensing)
-        ↓
- sensing.service._handleData(data)
-        ↓
-  ├─> 更新 _rssiHistory (Ring Buffer)
-  ├─> 更新 _perNodeRssiHistory
-  ├─> 检测 data.source 变化
-  ↓
- 通知所有 _listeners (回调数组)
-        ↓
- SensingTab._onSensingData(data)
-        ↓
-  ├─> splatRenderer.update(data)    [3D 渲染]
-  └─> _updateHUD(data)              [UI 更新]
+SensingService._handleData(data)
+    │
+    ├─ 1. 缓存最后消息: this._lastMessage = data
+    ├─ 2. 检测数据源变化: _applyServerSource(data.source)
+    ├─ 3. 更新 RSSI 历史: _rssiHistory.push(data.features.mean_rssi)
+    ├─ 4. 更新节点 RSSI: _perNodeRssiHistory[node_id].push(...)
+    └─ 5. 通知所有监听器: _listeners.forEach(cb => cb(data))
 ```
 
-#### 3.1.3 姿态数据验证流程
+#### 3.1.4 姿态数据格式转换流程
 
-```
-pose.service.handlePoseMessage(data)
-        ↓
-validatePoseMessage(data)           [基础结构验证]
-        ↓
-validatePoseData(actualData)        [业务逻辑验证]
-  ├─> persons 是否为数组
-  ├─> persons 数量是否超过 maxPersons (10)
-  └─> confidence 是否在 [0,1] 范围
-        ↓
-convertZoneDataToRestFormat()       [格式转换]
-        ↓
-notifyPoseSubscribers()             [通知订阅者]
+```javascript
+// pose.service.js: convertZoneDataToRestFormat
+zoneData (WebSocket格式) → REST API格式
+
+输入: {
+  pose: { persons: [...] },
+  metadata: { frame_id, processing_time_ms },
+  confidence, activity
+}
+
+输出: {
+  timestamp,
+  frame_id,
+  persons: [过滤后的人员列表],
+  zone_summary: { zoneId: count },
+  processing_time_ms,
+  pose_source,
+  metadata: { mock_data, source, zone_id, ... }
+}
 ```
 
 ### 3.2 数据结构
@@ -264,126 +285,107 @@ notifyPoseSubscribers()             [通知订阅者]
 #### 3.2.1 COCO 17 关键点格式
 
 ```javascript
-// ui/services/data-processor.js:99-113
-_normalizeKeypoints(keypoints) {
-  return keypoints.map(kp => {
-    if (Array.isArray(kp)) {
-      return { x: kp[0], y: kp[1], confidence: kp[2] || 0.5 };
-    }
-    return {
-      x: kp.x !== undefined ? kp.x : 0,
-      y: kp.y !== undefined ? kp.y : 0,
-      confidence: kp.confidence !== undefined ? kp.confidence : (kp.score || 0.5)
-    };
-  });
+// data-processor.js
+keypoint = {
+  x: number,        // 归一化 [0, 1]
+  y: number,        // 归一化 [0, 1]
+  confidence: number // [0, 1]
 }
 
-// 关键点索引定义（COCO 格式）
-const COCO_KEYPOINTS = [
-  0: 'nose',           1: 'left_eye',      2: 'right_eye',
-  3: 'left_ear',       4: 'right_ear',     5: 'left_shoulder',
-  6: 'right_shoulder', 7: 'left_elbow',    8: 'right_elbow',
-  9: 'left_wrist',    10: 'right_wrist',  11: 'left_hip',
-  12: 'right_hip',    13: 'left_knee',    14: 'right_knee',
-  15: 'left_ankle',   16: 'right_ankle'
-];
+// 关键点索引
+0: nose
+1-2: left_eye, right_eye
+3-4: left_ear, right_ear
+5-6: left_shoulder, right_shoulder
+7-8: left_elbow, right_elbow
+9-10: left_wrist, right_wrist
+11-12: left_hip, right_hip
+13-14: left_knee, right_knee
+15-16: left_ankle, right_ankle
 ```
 
-#### 3.2.2 SensingFrame 数据结构
+#### 3.2.2 感知数据帧格式
 
-```typescript
-// ui/mobile/src/types/sensing.ts:59-75
-interface SensingFrame {
-  type?: string;
-  timestamp?: number;
-  source?: string;           // 'esp32' | 'simulated' | 'live'
-  tick?: number;
-  nodes: SensingNode[];      // ESP32 节点数据
-  features: FeatureSet;      // CSI 特征
-  classification: Classification;  // 分类结果
-  signal_field: SignalField; // 3D 信号场
-  vital_signs?: VitalsData;  // 生命体征
-  estimated_persons?: number;
-}
-
-interface FeatureSet {
-  mean_rssi: number;
-  variance: number;
-  motion_band_power: number;
-  breathing_band_power: number;
-  spectral_entropy: number;
-  dominant_freq_hz?: number;
-  change_points?: number;
+```javascript
+// sensing.service.js
+SensingFrame = {
+  type: 'sensing_update',
+  timestamp: number,
+  source: 'esp32' | 'simulated' | 'simulate',
+  _simulated: boolean,  // 客户端模拟标记
+  nodes: [{
+    node_id: number,
+    rssi_dbm: number,
+    position: [x, y, z],
+    amplitude: number[],
+    subcarrier_count: number
+  }],
+  features: {
+    mean_rssi: number,
+    variance: number,
+    std: number,
+    motion_band_power: number,
+    breathing_band_power: number,
+    dominant_freq_hz: number,
+    change_points: number,
+    spectral_power: number,
+    range: number,
+    iqr: number,
+    skewness: number,
+    kurtosis: number
+  },
+  classification: {
+    motion_level: 'absent' | 'present_still' | 'active',
+    presence: boolean,
+    confidence: number
+  },
+  signal_field: {
+    grid_size: [number, number, number],
+    values: number[]  // 归一化 [0, 1]
+  }
 }
 ```
 
 #### 3.2.3 连接状态枚举
 
 ```javascript
-// WebSocket 连接状态
-const WS_STATES = {
-  disconnected: 'disconnected',
-  connecting: 'connecting',
-  connected: 'connected',
-  error: 'error',
-  closed: 'closed',
-  reconnecting: 'reconnecting',
-  simulated: 'simulated'     // 客户端模拟模式
-};
+// 连接状态
+connectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'error' | 'failed' | 'closed'
 
-// 数据源状态（sensing.service）
-const DATA_SOURCES = {
-  live: 'live',                    // ESP32 硬件
-  serverSimulated: 'server-simulated',  // 服务器模拟
-  reconnecting: 'reconnecting',    // 重连中
-  simulated: 'simulated'           // 客户端回退模拟
-};
+// 数据源标签 (sensing.service.js)
+dataSource = 'live'              // 真实 ESP32 硬件
+           | 'server-simulated'  // 服务器模拟 (无硬件)
+           | 'reconnecting'      // 重连中
+           | 'simulated'         // 客户端模拟 (服务器不可达)
 ```
 
 ### 3.3 协议与命令
 
 #### 3.3.1 WebSocket 消息协议
 
-**客户端 → 服务器**：
+**客户端 → 服务器**:
 ```javascript
-// 心跳
-{ type: 'ping', timestamp: 1234567890, connectionId: 'ws_xxx' }
-
-// 获取状态
-{ type: 'get_status', timestamp: 1234567890 }
-
-// 更新配置
-{ type: 'update_config', payload: { ... }, timestamp: 'ISO8601' }
+{ type: 'ping', timestamp: number, connectionId: string }
+{ type: 'get_status', timestamp: number }
+{ type: 'update_config', payload: object }
 ```
 
-**服务器 → 客户端**：
+**服务器 → 客户端**:
 ```javascript
-// 连接确认
-{ type: 'connection_established', payload: { client_id: '...', ... } }
-
-// 姿态数据
-{ 
-  type: 'pose_data',
-  zone_id: 'zone_1',
-  timestamp: '2026-01-01T00:00:00Z',
-  data: {
-    pose: { persons: [...] },
-    metadata: { frame_id: '...', processing_time_ms: 8 }
-  }
-}
-
-// 心跳响应
-{ type: 'pong', timestamp: 1234567890 }
-
-// 错误
-{ type: 'error', payload: { message: '...' } }
+{ type: 'pong', timestamp: number }
+{ type: 'connection_established', payload: object }
+{ type: 'pose_data', data: object, zone_id: string, timestamp: string }
+{ type: 'error', payload: object }
+{ type: 'historical_data', data: object }
+{ type: 'zone_statistics', data: object }
+{ type: 'system_event', data: object }
 ```
 
 #### 3.3.2 REST API 端点
 
 ```javascript
-// ui/config/api.config.js:22-69
-ENDPOINTS: {
+// API_CONFIG.ENDPOINTS
+{
   HEALTH: {
     SYSTEM: '/health/health',
     READY: '/health/ready',
@@ -403,6 +405,13 @@ ENDPOINTS: {
     STATS: '/api/v1/pose/stats'
   },
   STREAM: {
+    STATUS: '/api/v1/stream/status',
+    START: '/api/v1/stream/start',
+    STOP: '/api/v1/stream/stop',
+    CLIENTS: '/api/v1/stream/clients',
+    DISCONNECT_CLIENT: '/api/v1/stream/clients/{client_id}',
+    BROADCAST: '/api/v1/stream/broadcast',
+    METRICS: '/api/v1/stream/metrics',
     WS_POSE: '/api/v1/stream/pose',
     WS_EVENTS: '/api/v1/stream/events'
   }
@@ -413,120 +422,116 @@ ENDPOINTS: {
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 核心服务文件
-
-| 文件 | 行数 | 导出 | 单例实例 |
-|------|------|------|----------|
-| `ui/services/api.service.js` | 150 | `ApiService` class | `apiService` |
-| `ui/services/websocket.service.js` | 610 | `WebSocketService` class | `wsService` |
-| `ui/services/websocket-client.js` | 258 | `WebSocketClient` class | 无（实例化使用） |
-| `ui/services/sensing.service.js` | 394 | `SensingService` class | `sensingService` |
-| `ui/services/pose.service.js` | 750 | `PoseService` class | `poseService` |
-| `ui/services/health.service.js` | 139 | `HealthService` class | `healthService` |
-| `ui/services/stream.service.js` | 59 | `StreamService` class | `streamService` |
-| `ui/services/training.service.js` | 211 | `TrainingService` class | `trainingService` |
-| `ui/services/model.service.js` | 152 | `ModelService` class | `modelService` |
-| `ui/services/data-processor.js` | 380 | `DataProcessor` class | 无（实例化使用） |
-
-### 4.2 Mobile 端服务文件
-
-| 文件 | 行数 | 技术栈 | 说明 |
-|------|------|--------|------|
-| `ui/mobile/src/services/api.service.ts` | 92 | TypeScript, Axios | 带重试的 HTTP 客户端 |
-| `ui/mobile/src/services/ws.service.ts` | 165 | TypeScript | WebSocket + 模拟数据 |
-| `ui/mobile/src/services/simulation.service.ts` | 108 | TypeScript | 模拟数据生成器 |
-| `ui/mobile/src/services/rssi.service.ts` | 33 | TypeScript | 平台抽象（Android/iOS/Web） |
-
-### 4.3 配置文件
-
-| 文件 | 内容 |
-|------|------|
-| `ui/config/api.config.js` | API 端点、URL 构建函数、WS 配置 |
-| `ui/utils/backend-detector.js` | 后端可用性检测、Mock 模式切换 |
-| `ui/mobile/src/constants/api.ts` | Mobile API 路径常量 |
-| `ui/mobile/src/constants/websocket.ts` | WebSocket 配置常量 |
-| `ui/mobile/src/constants/simulation.ts` | 模拟数据参数 |
-
-### 4.4 调用方组件
+### 4.1 服务层调用关系
 
 ```
-ui/app.js                          → apiService, wsService, healthService, sensingService
-ui/components/DashboardTab.js      → healthService, poseService, sensingService
-ui/components/SensingTab.js        → sensingService
-ui/components/LiveDemoTab.js       → poseService, streamService, wsService, sensingService
-ui/components/SettingsPanel.js     → poseService, wsService
-ui/components/PoseDetectionCanvas.js → poseService
-ui/components/ModelPanel.js        → modelService
-ui/components/TrainingPanel.js     → trainingService
-ui/tests/test-runner.js            → apiService, wsService, poseService, healthService
-ui/viz.html                        → WebSocketClient, DataProcessor
+┌─────────────────────────────────────────────────────────────────┐
+│                         UI Components                            │
+│  ┌─────────────┐ ┌─────────────┐ ┌─────────────┐ ┌───────────┐  │
+│  │ DashboardTab│ │ LiveDemoTab │ │  SensingTab │ │ModelPanel │  │
+│  └──────┬──────┘ └──────┬──────┘ └──────┬──────┘ └─────┬─────┘  │
+└─────────┼───────────────┼───────────────┼──────────────┼────────┘
+          │               │               │              │
+          ▼               ▼               ▼              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                         Services Layer                           │
+│  ┌─────────────┐ ┌─────────────┐ ┌─────────────┐ ┌───────────┐  │
+│  │pose.service │ │health.service│ │sensing.svc │ │model.svc  │  │
+│  └──────┬──────┘ └──────┬──────┘ └──────┬──────┘ └─────┬─────┘  │
+│         │               │               │              │        │
+│         └───────────────┴───────┬───────┴──────────────┘        │
+│                                 ▼                                │
+│                    ┌─────────────────────┐                       │
+│                    │   api.service.js    │                       │
+│                    │  (HTTP 请求基础层)   │                       │
+│                    └──────────┬──────────┘                       │
+│                               │                                  │
+│                    ┌──────────┴──────────┐                       │
+│                    ▼                     ▼                       │
+│         ┌─────────────────┐  ┌─────────────────────┐             │
+│         │websocket.service│  │ websocket-client.js │             │
+│         │   (连接管理)     │  │  (Three.js 专用)    │             │
+│         └─────────────────┘  └─────────────────────┘             │
+└─────────────────────────────────────────────────────────────────┘
 ```
+
+### 4.2 关键文件引用矩阵
+
+| 调用方 | 被调用服务 | 用途 |
+|--------|-----------|------|
+| `app.js` | api.service, ws.service, health.service, sensing.service | 应用初始化与服务启动 |
+| `DashboardTab.js` | health.service, pose.service, sensing.service | 仪表板状态监控 |
+| `SensingTab.js` | sensing.service | 3D 感知可视化 |
+| `LiveDemoTab.js` | pose.service, stream.service, ws.service, sensing.service | 实时演示 |
+| `ModelPanel.js` | model.service | 模型管理 UI |
+| `TrainingPanel.js` | training.service | 训练控制面板 |
+| `PoseDetectionCanvas.js` | pose.service | 姿态检测画布 |
+| `SettingsPanel.js` | pose.service, ws.service | 设置面板 |
+| `viz.html` | WebSocketClient, DataProcessor | Three.js 可视化场景 |
+
+### 4.3 核心配置依赖
+
+```
+ui/services/*.js
+    ├── import from '../config/api.config.js'
+    │       ├── API_CONFIG (端点、头部、限流、WS配置)
+    │       ├── buildApiUrl() (URL 构建)
+    │       └── buildWsUrl() (WebSocket URL 构建)
+    │
+    └── import from '../utils/backend-detector.js'
+            ├── BackendDetector.checkBackendAvailability()
+            ├── shouldUseMockServer()
+            └── getBaseUrl()
+```
+
+### 4.4 测试覆盖
+
+**测试文件**: `ui/tests/test-runner.js`
+
+**测试类别**:
+- `apiConfig`: API 配置测试 (4 项)
+- `apiService`: API 服务测试 (4 项)
+- `websocketService`: WebSocket 服务测试 (3 项)
+- `poseService`: 姿态服务测试 (3 项)
+- `healthService`: 健康服务测试 (3 项)
+- `uiComponent`: UI 组件测试 (5 项)
+- `integration`: 集成测试 (3 项)
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 内部依赖关系
+### 5.1 外部依赖
 
-```
-api.service
-  └─> backend-detector.js
-  └─> api.config.js
+| 依赖类型 | 名称 | 用途 |
+|----------|------|------|
+| Browser API | WebSocket | 实时双向通信 |
+| Browser API | fetch | HTTP 请求 |
+| Browser API | performance.now() | 高精度计时 |
+| Browser API | ResizeObserver | 响应式布局 |
+| CDN | three.js (r128) | 3D 可视化 (SensingTab) |
+| Mobile | axios | React Native HTTP 客户端 |
 
-websocket.service
-  └─> api.config.js (buildWsUrl)
-  └─> backend-detector.js
+### 5.2 后端服务依赖
 
-sensing.service
-  └─> 无直接依赖（原生 WebSocket）
-  └─> 通过 fetch('/api/v1/status') 检测服务器源
+| 服务 | 协议 | 端点 | 用途 |
+|------|------|------|------|
+| DensePose API | HTTP | :8000 | 姿态检测、模型管理 |
+| DensePose API | WebSocket | :8000/ws/pose | 实时姿态流 |
+| Sensing Server | WebSocket | :3000/ws/sensing | ESP32 CSI 数据 |
+| Training API | HTTP | :8000/api/v1/train | 训练任务管理 |
+| Training API | WebSocket | :8000/ws/train/progress | 训练进度 |
 
-pose.service
-  └─> api.service
-  └─> websocket.service
-  └─> api.config.js
+### 5.3 移动端服务层
 
-health.service
-  └─> api.service
-  └─> api.config.js
+`ui/mobile/src/services/` 提供 React Native 兼容实现:
 
-stream.service
-  └─> api.service
-  └─> api.config.js
-
-training.service
-  └─> api.service
-  └─> api.config.js (buildWsUrl)
-
-model.service
-  └─> api.service
-
-data-processor
-  └─> 纯客户端处理，无外部依赖
-```
-
-### 5.2 外部后端依赖
-
-| 服务 | 后端地址 | 协议 | 用途 |
-|------|----------|------|------|
-| Rust Sensing Server | `:8000` / `:3000` | HTTP + WebSocket | CSI 数据处理、姿态估计 |
-| DensePose API | `:8000` | HTTP REST | 健康检查、统计信息 |
-| ESP32 Hardware | 通过服务器转发 | WebSocket | 原始 CSI 数据 |
-| Training Server | `:8000` | HTTP + WS | 模型训练、进度流 |
-
-### 5.3 Mobile 特有依赖
-
-```
-ws.service (mobile)
-  └─> simulation.service (generateSimulatedData)
-  └─> poseStore (Zustand 状态管理)
-  └─> constants/websocket, constants/simulation
-
-api.service (mobile)
-  └─> axios
-  └─> constants/api
-  └─> types/api, types/sensing
-```
+| 文件 | 对应桌面版 | 差异 |
+|------|-----------|------|
+| `api.service.ts` | `api.service.js` | 使用 axios 替代 fetch |
+| `ws.service.ts` | `websocket.service.js` | 集成 Zustand 状态管理 |
+| `simulation.service.ts` | `sensing.service.js` 模拟部分 | 提取为独立服务 |
+| `rssi.service.ts` | - | 移动端 WiFi 扫描原生能力 |
 
 ---
 
@@ -536,173 +541,132 @@ api.service (mobile)
 
 #### 6.1.1 连接状态竞争条件
 
-**风险**：`websocket.service.js:91-102` 中存在连接状态竞争条件。
+**风险**: `websocket.service.js` 中 `createWebSocketWithTimeout` 使用 Promise 包装 WebSocket，但 `setupEventHandlers` 会替换原始 `onopen` 处理器，导致竞态条件。
 
-```javascript
-// 问题代码
-if (ws.readyState === WebSocket.OPEN) {
-  connectionData.status = 'connected';
-  // ... 手动触发 onOpen
-  if (handlers.onOpen) {
-    try { handlers.onOpen(new Event('open')); } catch (e) { ... }
-  }
-}
-```
+**代码位置**: `websocket.service.js:81-114`
 
-**影响**：在快速重连场景下可能导致状态不一致。
+**缓解措施**: 手动检查 `ws.readyState === WebSocket.OPEN` 并触发 onOpen 回调。
 
 #### 6.1.2 内存泄漏风险
 
-**风险**：`pose.service.js` 中的订阅者数组在组件卸载时可能未正确清理。
+**风险点**:
+1. `pose.service.js` 中 `poseSubscribers` 和 `eventSubscribers` 数组在组件卸载时可能未正确清理
+2. `sensing.service.js` 中 `_listeners` Set 可能累积无效回调
 
-```javascript
-// 需要确保 unsubscribe 被调用
-const unsubscribe = poseService.subscribeToPoseUpdates(callback);
-// 如果组件异常卸载，unsubscribe 可能未被调用
-```
+**建议**: 所有订阅方法返回的 unsubscribe 函数必须被调用。
 
-#### 6.1.3 模拟数据与真实数据混淆
+#### 6.1.3 模拟数据状态混淆
 
-**风险**：`sensing.service.js` 在重连失败后切换到模拟模式，但 UI 可能未及时感知数据源变化。
-
-**缓解**：通过 `dataSource` getter 和状态回调通知 UI。
+**风险**: `sensing.service.js` 中 `_dataSource` 有 4 种状态，但 `_simulated` 标记仅在客户端模拟时设置，服务器模拟时依赖 `source` 字段，容易混淆。
 
 ### 6.2 边界情况
 
-| 场景 | 处理方式 | 代码位置 |
-|------|----------|----------|
-| 后端完全不可用 | 切换到 Mock 模式或模拟数据 | `backend-detector.js:48-59` |
-| WebSocket 连接超时 | 10s 超时后触发重连 | `websocket.service.js:117-135` |
-| 消息解析失败 | 记录错误，继续处理 | `websocket.service.js:175-187` |
-| 验证错误过多 | 只保留最近 10 条 | `pose.service.js:455-468` |
-| 人员数量超过限制 | 拒绝处理，记录错误 | `pose.service.js:412-414` |
-| 浏览器隐身模式 | localStorage 不可用，降级处理 | 需检查 |
+#### 6.2.1 后端检测超时
+
+**场景**: `backend-detector.js` 中健康检查使用 3 秒超时，在网络波动时可能误判。
+
+**边界**: `checkInterval = 30000` 意味着误判后 30 秒内不会重新检测。
+
+#### 6.2.2 WebSocket 重连风暴
+
+**场景**: 网络中断时，多个服务同时重连可能导致服务器压力。
+
+**当前限制**: 
+- `websocket.service.js`: maxReconnectAttempts = 10
+- `sensing.service.js`: MAX_RECONNECT_ATTEMPTS = 20
+- `websocket-client.js`: maxReconnectAttempts = 15
+
+#### 6.2.3 姿态数据格式兼容
+
+**场景**: `pose.service.js` 同时处理两种数据格式:
+- 旧格式: `message.payload`
+- 新格式: `message.data`
+
+**代码**: `const actualData = payload || messageData;`
 
 ### 6.3 改进建议
 
-#### 6.3.1 架构层面
+#### 6.3.1 统一连接管理
 
-1. **统一服务接口**
-   - 建议所有服务实现统一的 `Service` 接口：
-   ```typescript
-   interface Service {
-     start(): void;
-     stop(): void;
-     dispose(): void;
-     getStatus(): ConnectionStatus;
-   }
-   ```
+**现状**: 存在两个 WebSocket 服务 (`websocket.service.js` 和 `websocket-client.js`) 功能重叠。
 
-2. **状态管理集中化**
-   - 当前状态分散在各服务中，建议引入集中式状态管理（如 Zustand、Redux Toolkit）
-   - Mobile 端已使用 Zustand，Web 端可考虑统一
+**建议**: 合并为统一服务，通过配置区分通用连接和 Three.js 专用连接。
 
-3. **错误处理标准化**
-   - 建议统一错误类型和错误码：
-   ```typescript
-   class ServiceError extends Error {
-     code: 'CONNECTION_FAILED' | 'TIMEOUT' | 'VALIDATION_ERROR' | ...;
-     service: string;
-     retryable: boolean;
-   }
-   ```
+#### 6.3.2 状态管理迁移
 
-#### 6.3.2 性能优化
+**现状**: 各服务维护独立状态，跨组件同步困难。
 
-1. **消息批处理**
-   - 高频率姿态数据可考虑批处理或节流（throttle）
-   - 当前 `pose.service` 每条消息都触发订阅者回调
+**建议**: 考虑引入 Zustand (已在 mobile 中使用) 或 Redux 统一状态管理。
 
-2. **WebWorker 卸载**
-   - `data-processor.js` 的数据转换可考虑移至 WebWorker
-   - 特别是 `generateConfidenceHeatmap` 计算密集型操作
+#### 6.3.3 类型安全
 
-3. **连接池优化**
-   - `websocket.service` 当前每个 URL 只维护一个连接
-   - 考虑支持连接池以支持多 zone 并发
+**现状**: JavaScript 实现缺乏类型检查，mobile 版本使用 TypeScript 但类型定义分散。
 
-#### 6.3.3 可观测性
+**建议**: 
+1. 为核心数据结构 (SensingFrame, PoseData) 创建共享类型定义
+2. 逐步迁移到 TypeScript
 
-1. **指标收集**
-   - 当前只有基础的 messageCount/errorCount
-   - 建议增加：
-     - 端到端延迟直方图
-     - 重连频率统计
-     - 数据新鲜度指标
+#### 6.3.4 错误处理增强
 
-2. **结构化日志**
-   - 当前使用 `console.debug/info/warn/error`
-   - 建议引入结构化日志库（如 `loglevel` 或 `pino`）
+**现状**: 部分错误仅通过 `console.error` 输出，用户无感知。
 
-#### 6.3.4 代码质量
+**建议**: 建立统一的错误通知机制，区分技术错误和用户可操作的错误。
 
-1. **类型安全**
-   - Web 端服务使用原生 JS，建议迁移到 TypeScript
-   - 与 Mobile 端统一类型定义
+#### 6.3.5 性能优化
 
-2. **单元测试覆盖**
-   - 当前只有 `test-runner.js` 的基础测试
-   - 建议为每个服务添加独立测试套件
+**建议**:
+1. `data-processor.js` 中 `generateConfidenceHeatmap` 使用双重循环，可考虑 Web Worker  offload
+2. `sensing.service.js` 中 RSSI 历史使用数组 `shift()`，可改为环形缓冲区
+3. 姿态数据验证 (`validatePoseData`) 每次消息都执行，可添加采样率控制
 
-3. **文档完善**
-   - 为每个公共方法添加 JSDoc
-   - 记录事件类型和 payload 结构
+#### 6.3.6 测试覆盖
 
-### 6.4 技术债务
+**现状**: 测试主要集中在配置和方法存在性验证，缺乏端到端测试。
 
-| 位置 | 问题 | 优先级 |
-|------|------|--------|
-| `pose.service.js:492` | `console.log` 调试代码未清理 | 低 |
-| `websocket.service.js:91-102` | 手动触发 onOpen 的 hack | 中 |
-| `sensing.service.js:278-291` | `_detectServerSource` 使用裸 fetch | 中 |
-| `data-processor.js:211-341` | 演示姿势硬编码 | 低 |
-| `api.service.js:102-106` | 错误处理中静默忽略 'Failed to fetch' | 中 |
+**建议**:
+1. 添加 WebSocket  Mock 测试
+2. 添加服务集成测试
+3. 添加降级策略测试
 
 ---
 
 ## 7. 附录
 
-### 7.1 文件清单
+### 7.1 文件大小统计
 
-```
-ui/services/
-├── api.service.js           # HTTP API 服务
-├── data-processor.js        # 数据转换处理器
-├── health.service.js        # 健康检查服务
-├── model.service.js         # 模型管理服务
-├── pose.service.js          # 姿态估计服务
-├── sensing.service.js       # WiFi 感知服务
-├── stream.service.js        # 流控制服务
-├── training.service.js      # 训练生命周期服务
-├── websocket-client.js      # 可视化 WebSocket 客户端
-└── websocket.service.js     # WebSocket 连接管理
+| 文件 | 行数 | 功能复杂度 |
+|------|------|-----------|
+| pose.service.js | 750 | 高 |
+| websocket.service.js | 610 | 高 |
+| data-processor.js | 380 | 中 |
+| sensing.service.js | 394 | 高 |
+| websocket-client.js | 258 | 中 |
+| training.service.js | 211 | 中 |
+| model.service.js | 152 | 中 |
+| health.service.js | 139 | 低 |
+| api.service.js | 150 | 中 |
+| stream.service.js | 59 | 低 |
 
-ui/mobile/src/services/
-├── api.service.ts           # Mobile HTTP 服务 (Axios)
-├── rssi.service.ts          # RSSI 扫描服务抽象
-├── rssi.service.android.ts  # Android 实现
-├── rssi.service.ios.ts      # iOS 实现
-├── rssi.service.web.ts      # Web 实现
-├── simulation.service.ts    # 模拟数据生成
-└── ws.service.ts            # Mobile WebSocket 服务
-```
+### 7.2 关键常量汇总
 
-### 7.2 相关配置与工具
+```javascript
+// 重连策略
+MAX_RECONNECT_ATTEMPTS = 10 / 15 / 20  // 依服务而异
+RECONNECT_DELAYS = [1000, 2000, 4000, 8000, 16000, 30000]
+SIM_FALLBACK_AFTER_ATTEMPTS = 5
 
-```
-ui/config/api.config.js      # API 配置
-ui/utils/backend-detector.js # 后端检测
-ui/utils/mock-server.js      # Mock 服务器
-ui/tests/test-runner.js      # 测试运行器
+// 心跳配置
+heartbeatInterval = 30000  // 30s
+heartbeatFrequency = 25000 // 25s
 
-ui/mobile/src/constants/
-├── api.ts                   # API 路径常量
-├── simulation.ts            # 模拟参数常量
-└── websocket.ts             # WebSocket 常量
+// 数据阈值
+confidenceThreshold = 0.3
+confidenceThresholdModelInference = 0.15
+maxPersons = 10
 
-ui/mobile/src/types/
-├── api.ts                   # API 类型定义
-└── sensing.ts               # 感知数据类型
+// 模拟配置
+SIMULATION_INTERVAL = 500  // ms
+demoPoseCycleTime = 4      // seconds
 ```
 
 ---
