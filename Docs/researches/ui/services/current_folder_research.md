@@ -1,674 +1,606 @@
-# ui/services 目录深度研究文档
+# UI Services Layer Research Document
 
-> 研究范围：`ui/services/` 及其相关依赖（配置、类型、测试、调用方）
-> 研究日期：2026-04-05
-> 执行器：kimi (k2p5)
+## Executive Summary
 
----
+This document provides a comprehensive analysis of the `ui/services` directory within the WiFi-DensePose project. The services layer implements the client-side API communication infrastructure, managing HTTP REST calls, WebSocket connections, data processing, and real-time streaming for both desktop web UI and mobile React Native applications.
 
-## 1. 场景与职责
-
-### 1.1 目录定位
-
-`ui/services/` 是 WiFi-DensePose 项目的前端服务层，负责与后端 API 和 WebSocket 服务进行通信。该目录包含两个层级的服务实现：
-
-1. **Web UI 服务层** (`ui/services/*.js`)：用于 Three.js 可视化 Web 界面
-2. **移动端服务层** (`ui/mobile/src/services/*.ts`)：用于 React Native 移动应用
-
-### 1.2 核心职责
-
-| 职责领域 | 说明 |
-|---------|------|
-| **API 通信** | HTTP REST API 调用封装，统一错误处理、重试机制、拦截器支持 |
-| **WebSocket 管理** | 实时数据流连接管理，包括自动重连、心跳检测、连接状态监控 |
-| **数据转换** | 将后端原始数据转换为前端可视化所需格式（COCO 关键点格式、信号场数据等） |
-| **模拟数据生成** | 当后端不可用时，生成合成数据以保证 UI 可用性 |
-| **健康监控** | 系统健康状态轮询和订阅机制 |
-| **模型生命周期** | 模型加载、卸载、LoRA 配置管理 |
-| **训练管理** | 训练任务启停、进度流监听、CSI 录音管理 |
-
-### 1.3 使用场景
-
-- **实时监控场景**：通过 WebSocket 接收 WiFi CSI 信号并渲染人体姿态
-- **离线演示场景**：后端不可用时使用模拟数据展示功能
-- **移动设备场景**：React Native 应用通过 RSSI 扫描和 WebSocket 连接感知服务器
-- **模型训练场景**：管理训练任务生命周期，监听训练进度
+**Research Scope**: `ui/services/` and related dependencies (`ui/config/`, `ui/utils/`, `ui/mobile/src/services/`)
 
 ---
 
-## 2. 功能点目的
+## 1. 场景与职责 (Scenarios & Responsibilities)
 
-### 2.1 Web UI 服务层 (ui/services/)
+### 1.1 Core Scenarios
 
-#### api.service.js
-- **目的**：提供统一的 HTTP 客户端封装
-- **核心功能**：
-  - 请求/响应拦截器链
-  - JWT Token 认证支持
-  - 自动后端检测与 URL 切换（真实后端 vs Mock）
-  - 统一的错误处理（静默处理连接拒绝）
+The services layer operates in three primary scenarios:
 
-#### websocket.service.js
-- **目的**：管理多个 WebSocket 连接的生命周期
-- **核心功能**：
-  - 连接池管理（Map 存储）
-  - 指数退避重连策略（1s, 2s, 4s, 8s, 16s, 30s）
-  - 心跳检测（30s 间隔 ping/pong）
-  - 连接状态通知机制
+1. **Real-time Pose Estimation Streaming**: WebSocket-based live pose data streaming from the DensePose backend to visualization components
+2. **WiFi Sensing Data Acquisition**: CSI (Channel State Information) data collection from ESP32 hardware via WebSocket
+3. **Model Training & Management**: Training lifecycle management, CSI recording, and LoRA profile operations
 
-#### websocket-client.js
-- **目的**：专门用于 Three.js 可视化的 WebSocket 客户端
-- **核心功能**：
-  - 实时姿态数据接收
-  - 真实数据 vs 模拟数据检测
-  - 延迟计算和性能指标统计
+### 1.2 Service Responsibilities
 
-#### pose.service.js
-- **目的**：姿态估计服务的高阶封装
-- **核心功能**：
-  - REST API 调用（当前姿态、区域占用、历史数据等）
-  - WebSocket 流管理（姿态流、事件流）
-  - 消息验证和性能指标跟踪
-  - 模型推理模式切换（动态调整置信度阈值）
-
-#### sensing.service.js
-- **目的**：Python 感知 WebSocket 服务器连接管理（ws://localhost:8765）
-- **核心功能**：
-  - 多级数据源状态：`live` | `server-simulated` | `reconnecting` | `simulated`
-  - 20 次最大重连尝试，5 次失败后进入模拟模式
-  - RSSI 历史环形缓冲区（60 个样本）
-  - 服务器数据源检测（通过 `/api/v1/status`）
-
-#### data-processor.js
-- **目的**：将 API 数据转换为 Three.js 几何更新
-- **核心功能**：
-  - COCO 17 关键点格式归一化
-  - 演示模式：10 个预录姿态循环插值（站立、行走、举手、坐下、挥手）
-  - 置信度热图生成
-  - 区域占用统计
-
-#### health.service.js
-- **目的**：系统健康状态监控
-- **核心功能**：
-  - 健康端点轮询（/health/health, /health/ready, /health/live）
-  - 订阅者模式状态推送
-  - 组件级健康状态查询
-
-#### model.service.js
-- **目的**：AI 模型生命周期管理
-- **核心功能**：
-  - 模型列表、加载、卸载
-  - LoRA 配置文件激活
-  - 事件发射器模式（model-loaded, model-unloaded, lora-activated）
-
-#### training.service.js
-- **目的**：训练任务和 CSI 录音管理
-- **核心功能**：
-  - 训练启停（普通训练、预训练、LoRA 训练）
-  - WebSocket 进度流监听（/ws/train/progress）
-  - CSI 录音管理（列表、开始、停止、删除）
-
-#### stream.service.js
-- **目的**：流服务管理
-- **核心功能**：
-  - 流状态查询、启停
-  - 客户端管理（列表、断开连接）
-  - 广播消息发送
-
-### 2.2 移动端服务层 (ui/mobile/src/services/)
-
-#### api.service.ts
-- **目的**：基于 Axios 的 TypeScript API 客户端
-- **核心功能**：
-  - 基础 URL 动态配置
-  - 自动重试（最多 2 次）
-  - Axios 错误标准化
-
-#### ws.service.ts
-- **目的**：React Native WebSocket 服务
-- **核心功能**：
-  - 与 Web UI 类似的连接管理
-  - Zustand store 集成（poseStore）
-  - 模拟数据回退
-
-#### rssi.service.ts / .android.ts / .ios.ts / .web.ts
-- **目的**：跨平台 RSSI 扫描服务
-- **核心功能**：
-  - Android：使用 `@react-native-wifi-reborn` 进行真实 WiFi 扫描
-  - iOS：预留接口
-  - Web：返回合成网络数据
-
-#### simulation.service.ts
-- **目的**：生成模拟感知数据帧
-- **核心功能**：
-  - 基于高斯分布的信号场生成
-  - 呼吸/心率代理数据
-  - 运动级别分类（absent/present_still/active）
+| Service | Primary Responsibility | Runtime Context |
+|---------|----------------------|-----------------|
+| `api.service.js` | HTTP REST API communication with interceptors, auth token management | Web UI |
+| `websocket.service.js` | Centralized WebSocket connection management with reconnection logic | Web UI |
+| `websocket-client.js` | Standalone WebSocket client for Three.js visualization | Web UI |
+| `pose.service.js` | Pose stream lifecycle, message validation, performance metrics | Web UI |
+| `sensing.service.js` | WiFi sensing WebSocket connection, simulation fallback, data source detection | Web UI |
+| `data-processor.js` | Transform API data into Three.js geometry, demo pose generation | Web UI |
+| `health.service.js` | System health monitoring, periodic health checks | Web UI |
+| `model.service.js` | Model loading, LoRA profile management | Web UI |
+| `stream.service.js` | Streaming control (start/stop/broadcast) | Web UI |
+| `training.service.js` | Training lifecycle, progress streaming, CSI recordings | Web UI |
+| `api.service.ts` (mobile) | TypeScript Axios-based API client with retry logic | Mobile |
+| `ws.service.ts` (mobile) | React Native WebSocket with simulation fallback | Mobile |
+| `rssi.service.ts` (mobile) | Platform-specific WiFi RSSI scanning (Android/iOS/Web) | Mobile |
+| `simulation.service.ts` | Deterministic sensing data generation for offline testing | Mobile |
 
 ---
 
-## 3. 具体技术实现
+## 2. 功能点目的 (Feature Purposes)
 
-### 3.1 关键流程
+### 2.1 Web UI Services (`ui/services/`)
 
-#### 3.1.1 WebSocket 连接建立流程
+#### 2.1.1 API Service (`api.service.js`)
+**Purpose**: Provide a unified HTTP client with interceptor support for the WiFi-DensePose REST API.
 
+**Key Features**:
+- Request/response interceptors for cross-cutting concerns (logging, auth, error handling)
+- Automatic backend detection (real vs mock server)
+- Bearer token authentication
+- RESTful HTTP methods (GET, POST, PUT, DELETE)
+- Silent error handling for expected connection failures
+
+#### 2.1.2 WebSocket Service (`websocket.service.js`)
+**Purpose**: Centralized WebSocket connection manager with enterprise-grade reliability features.
+
+**Key Features**:
+- Connection pooling with multiple concurrent WebSockets
+- Exponential backoff reconnection (delays: 1s, 2s, 4s, 8s, 16s, 30s)
+- Heartbeat mechanism (30-second ping/pong)
+- Connection state callbacks
+- Connection timeout handling (10 seconds)
+- Debug logging toggle
+
+#### 2.1.3 Pose Service (`pose.service.js`)
+**Purpose**: High-level pose estimation stream management with data validation and performance tracking.
+
+**Key Features**:
+- Dual stream support: pose data + system events
+- Message type handling: `pose_data`, `historical_data`, `zone_statistics`, `system_event`, `pong`
+- Configurable validation with error tracking (max 10 errors)
+- Performance metrics: message count, latency (SMA), error count, dropped frames
+- Model inference mode with adjusted confidence thresholds (0.15 vs 0.3)
+- Zone-based data format conversion
+
+#### 2.1.4 Sensing Service (`sensing.service.js`)
+**Purpose**: WiFi sensing data acquisition with intelligent fallback to simulation.
+
+**Key Features**:
+- Data source detection: `live` (ESP32), `server-simulated`, `reconnecting`, `simulated`
+- Reconnection strategy: 20 max attempts with delays up to 16s
+- Simulation fallback after 5 failed attempts
+- RSSI history ring buffer (60 samples)
+- Per-node RSSI tracking
+- Server source detection via `/api/v1/status`
+
+#### 2.1.5 Data Processor (`data-processor.js`)
+**Purpose**: Transform backend data into visualization-ready formats.
+
+**Key Features**:
+- COCO 17-keypoint format normalization
+- Pre-recorded demo poses (10 poses: standing, walk left/right, arms up, sitting, waving)
+- Smooth pose interpolation using smoothstep function
+- Confidence heatmap generation for zone occupancy
+- Signal data extraction (amplitude, phase, doppler)
+
+#### 2.1.6 Training Service (`training.service.js`)
+**Purpose**: End-to-end training lifecycle management.
+
+**Key Features**:
+- Training types: standard, pretraining, LoRA
+- CSI recording management (start/stop/list/delete)
+- Progress streaming via WebSocket (`/ws/train/progress`)
+- Event emitter pattern for training state changes
+
+### 2.2 Mobile Services (`ui/mobile/src/services/`)
+
+#### 2.2.1 API Service (`api.service.ts`)
+**Purpose**: TypeScript Axios client with automatic retry.
+
+**Key Features**:
+- 2 automatic retries on failure
+- Base URL configuration
+- Axios error normalization
+- Generic type support for responses
+
+#### 2.2.2 WebSocket Service (`ws.service.ts`)
+**Purpose**: React Native compatible WebSocket with simulation fallback.
+
+**Key Features**:
+- Same-port WebSocket derivation (no hardcoded ports)
+- Connection status: `disconnected` | `connecting` | `connected` | `simulated`
+- Integration with Zustand pose store
+- 10 max reconnection attempts
+
+#### 2.2.3 RSSI Service (`rssi.service.ts`)
+**Purpose**: Platform-agnostic WiFi scanning with native implementations.
+
+**Key Features**:
+- Platform-specific implementations via Metro bundler
+- Android: Native module integration
+- iOS: CoreLocation WiFi scanning
+- Web: Mock implementation for browser testing
+
+---
+
+## 3. 具体技术实现 (Technical Implementation)
+
+### 3.1 Key Data Structures
+
+#### 3.1.1 COCO 17-Keypoint Format
+```javascript
+// Keypoint indices (COCO standard)
+const COCO_KEYPOINTS = [
+  0: 'nose',
+  1: 'left_eye', 2: 'right_eye',
+  3: 'left_ear', 4: 'right_ear',
+  5: 'left_shoulder', 6: 'right_shoulder',
+  7: 'left_elbow', 8: 'right_elbow',
+  9: 'left_wrist', 10: 'right_wrist',
+  11: 'left_hip', 12: 'right_hip',
+  13: 'left_knee', 14: 'right_knee',
+  15: 'left_ankle', 16: 'right_ankle'
+];
+
+// Normalized keypoint structure
+{
+  x: number,        // [0, 1] normalized
+  y: number,        // [0, 1] normalized
+  confidence: number // [0, 1]
+}
 ```
-调用方 (usePoseStream/usePoseStream.ts)
-    ↓
-wsService.connect(url) (ws.service.ts / websocket.service.js)
-    ↓
-1. 构建 WebSocket URL (buildWsUrl)
-   - 协议匹配：http → ws, https → wss
-   - 使用页面 host，支持任意端口
-    ↓
-2. 创建 WebSocket 实例
-    ↓
-3. 设置事件处理器
-   - onopen: 重置重连计数，启动心跳
-   - onmessage: 解析 JSON，分发到订阅者
-   - onerror: 记录错误，触发重连
-   - onclose: 清理资源，调度重连
-    ↓
-4. 启动心跳定时器 (30s 间隔)
-   - 发送 ping，等待 pong
-   - 计算延迟
-```
 
-#### 3.1.2 模拟数据回退流程
-
-```
-连接失败
-    ↓
-scheduleReconnect()
-    ↓
-重连尝试计数 >= MAX_RECONNECT_ATTEMPTS (10 次移动端 / 20 次 Web)
-    ↓
-进入 simulated 状态
-    ↓
-启动模拟定时器 (500ms 间隔)
-    ↓
-generateSimulatedData() / _generateSimulatedData()
-    ↓
-生成 SensingFrame 数据
-    ↓
-分发给所有订阅者
-```
-
-#### 3.1.3 姿态数据处理流程
-
-```
-WebSocket 收到 pose_data 消息
-    ↓
-poseService.handlePoseMessage()
-    ↓
-1. 消息结构验证
-2. 性能指标更新
-    ↓
-convertZoneDataToRestFormat()
-   - 提取人员数据
-   - 应用置信度阈值（模型模式 0.15 / 普通 0.3）
-   - 生成区域汇总
-    ↓
-dataProcessor.processMessage()
-   - 归一化关键点坐标
-   - 提取信号数据（幅度、相位、多普勒）
-    ↓
-通知订阅者 (notifyPoseSubscribers)
-    ↓
-Three.js 渲染更新
-```
-
-### 3.2 数据结构
-
-#### 3.2.1 SensingFrame（感知数据帧）
-
+#### 3.1.2 Sensing Frame Structure
 ```typescript
 interface SensingFrame {
   type: 'sensing_update';
   timestamp: number;
-  source: 'esp32' | 'simulated' | 'wifi';
-  tick?: number;
+  source: 'esp32' | 'simulated' | 'simulate';
   nodes: SensingNode[];
-  features: FeatureSet;
-  classification: Classification;
-  signal_field: SignalField;
-  vital_signs?: VitalsData;
-  pose_keypoints?: [number, number, number, number][];
-  persons?: PersonDetection[];
-  estimated_persons?: number;
-}
-
-interface FeatureSet {
-  mean_rssi: number;           // 平均 RSSI (dBm)
-  variance: number;            // 信号方差
-  motion_band_power: number;   // 运动频段能量
-  breathing_band_power: number;// 呼吸频段能量
-  spectral_entropy: number;    // 谱熵
-  std?: number;
-  dominant_freq_hz?: number;
-  change_points?: number;
-  spectral_power?: number;
-}
-
-interface Classification {
-  motion_level: 'absent' | 'present_still' | 'active';
-  presence: boolean;
-  confidence: number;
-}
-
-interface SignalField {
-  grid_size: [number, number, number]; // [x, y, z] 网格尺寸
-  values: number[];                    // 归一化信号强度值 [0,1]
+  features: {
+    mean_rssi: number;
+    variance: number;
+    motion_band_power: number;
+    breathing_band_power: number;
+    spectral_entropy: number;
+    dominant_freq_hz: number;
+  };
+  classification: {
+    motion_level: 'absent' | 'present_still' | 'active';
+    presence: boolean;
+    confidence: number;
+  };
+  signal_field: {
+    grid_size: [number, number, number];
+    values: number[]; // Flattened 3D grid
+  };
 }
 ```
 
-#### 3.2.2 COCO 17 关键点格式
-
+#### 3.1.3 WebSocket Message Types
 ```javascript
-// 人体姿态关键点索引定义
-const COCO_KEYPOINTS = [
-  0: 'nose',
-  1: 'left_eye',
-  2: 'right_eye',
-  3: 'left_ear',
-  4: 'right_ear',
-  5: 'left_shoulder',
-  6: 'right_shoulder',
-  7: 'left_elbow',
-  8: 'right_elbow',
-  9: 'left_wrist',
-  10: 'right_wrist',
-  11: 'left_hip',
-  12: 'right_hip',
-  13: 'left_knee',
-  14: 'right_knee',
-  15: 'left_ankle',
-  16: 'right_ankle'
-];
-
-// 归一化格式
+// Pose data message
 {
-  x: number,        // [0, 1] 归一化坐标
-  y: number,        // [0, 1] 归一化坐标
-  confidence: number // [0, 1] 检测置信度
+  type: 'pose_data',
+  timestamp: '2026-01-07T12:00:00Z',
+  zone_id: 'zone_1',
+  data: {
+    pose: {
+      persons: [{
+        id: 'person_0',
+        confidence: 0.85,
+        keypoints: [...], // 17 keypoints
+        bbox: { x, y, width, height }
+      }]
+    },
+    confidence: 0.9,
+    activity: 'standing'
+  },
+  metadata: {
+    frame_id: 'frame_123',
+    processing_time_ms: 15,
+    mock_data: false,
+    source: 'csi'
+  }
 }
 ```
 
-#### 3.2.3 WebSocket 连接状态机
+### 3.2 Critical Implementation Flows
 
+#### 3.2.1 WebSocket Connection Lifecycle
 ```
-disconnected → connecting → connected → [reconnecting] → [simulated]
-                  ↓              ↓
-               error          closed
-                  ↓              ↓
-              [reconnecting]  disconnected
+connect() -> createWebSocketWithTimeout() -> setupEventHandlers()
+    -> startHeartbeat() -> [connected state]
+    
+On disconnect/error:
+    -> scheduleReconnect() -> exponential backoff -> connect()
+    
+On max attempts exceeded:
+    -> cleanupConnection() -> notify failure
 ```
 
-状态说明：
-- `disconnected`: 初始状态或主动断开
-- `connecting`: 正在建立连接
-- `connected`: 连接成功，正常接收数据
-- `reconnecting`: 连接断开，正在重连
-- `simulated`: 重连失败，使用模拟数据
-- `error`: 连接错误
+#### 3.2.2 Sensing Service State Machine
+```
+disconnected -> connecting -> connected
+                    |
+                    v
+              reconnecting (up to 20 attempts)
+                    |
+        +-----------+-----------+
+        |                       |
+    [success]              [after 5 attempts]
+        |                       |
+        v                       v
+    connected              simulated (fallback)
+```
 
-### 3.3 协议与命令
+#### 3.2.3 Data Source Detection Flow
+```
+WebSocket onopen -> _detectServerSource()
+    -> fetch('/api/v1/status')
+    -> _applyServerSource(rawSource)
+    -> Map to UI label:
+        'esp32'/'wifi'/'live' -> 'live'
+        'simulated'/'simulate' -> 'server-simulated'
+        unknown -> 'server-simulated'
+```
 
-#### 3.3.1 HTTP API 端点
+### 3.3 Protocols & Commands
 
-| 端点 | 方法 | 服务 | 说明 |
-|-----|------|------|------|
-| `/api/v1/pose/current` | GET | pose | 获取当前姿态 |
-| `/api/v1/pose/zones/summary` | GET | pose | 区域汇总 |
-| `/api/v1/pose/stats` | GET | pose | 统计数据 |
-| `/api/v1/stream/start` | POST | stream | 启动流 |
-| `/api/v1/stream/stop` | POST | stream | 停止流 |
-| `/api/v1/models` | GET | model | 模型列表 |
-| `/api/v1/models/load` | POST | model | 加载模型 |
-| `/api/v1/train/start` | POST | training | 开始训练 |
-| `/api/v1/recording/list` | GET | training | 录音列表 |
-| `/health/live` | GET | health | 存活检查 |
-| `/health/ready` | GET | health | 就绪检查 |
-
-#### 3.3.2 WebSocket 消息类型
-
-**客户端 → 服务器：**
+#### 3.3.1 Heartbeat Protocol
 ```javascript
-{ type: 'ping', timestamp: number }
-{ type: 'get_status', timestamp: number }
-{ type: 'update_config', payload: object }
+// Client -> Server
+{ type: 'ping', timestamp: 1704624000000, connectionId: 'ws_xxx' }
+
+// Server -> Client
+{ type: 'pong', timestamp: 1704624000000 }
 ```
 
-**服务器 → 客户端：**
+#### 3.3.2 Stream Configuration Commands
 ```javascript
-// 连接确认
-{ type: 'connection_established', payload: {...} }
+// Update stream config
+poseService.updateStreamConfig(connectionId, {
+  zone_ids: ['zone_1', 'zone_2'],
+  min_confidence: 0.5,
+  max_fps: 30
+});
 
-// 姿态数据
-{ type: 'pose_data', data: {...}, zone_id: string, timestamp: string }
-
-// 心跳响应
-{ type: 'pong', timestamp: number }
-
-// 历史数据
-{ type: 'historical_data', data: {...} }
-
-// 区域统计
-{ type: 'zone_statistics', data: {...} }
-
-// 系统事件
-{ type: 'system_event', data: {...} }
-
-// 错误
-{ type: 'error', payload: {...} }
+// Request status
+poseService.requestStreamStatus(connectionId);
+// Sends: { type: 'get_status', timestamp: '...' }
 ```
 
-### 3.4 关键算法
+#### 3.3.3 API Endpoints (REST)
+| Endpoint | Method | Auth | Description |
+|----------|--------|------|-------------|
+| `/health/health` | GET | No | System health check |
+| `/health/ready` | GET | No | Readiness probe |
+| `/api/v1/pose/current` | GET | No | Current pose estimation |
+| `/api/v1/pose/zones/summary` | GET | No | Zone occupancy summary |
+| `/api/v1/pose/calibrate` | POST | Yes | Trigger calibration |
+| `/api/v1/stream/start` | POST | Yes | Start streaming |
+| `/api/v1/stream/stop` | POST | Yes | Stop streaming |
+| `/api/v1/models` | GET | No | List available models |
+| `/api/v1/models/load` | POST | Yes | Load model |
+| `/api/v1/train/start` | POST | Yes | Start training |
+| `/api/v1/recording/start` | POST | Yes | Start CSI recording |
 
-#### 3.4.1 指数退避重连
+---
 
-```javascript
-const RECONNECT_DELAYS = [1000, 2000, 4000, 8000, 16000, 30000];
-const delay = RECONNECT_DELAYS[Math.min(attempts, RECONNECT_DELAYS.length - 1)];
+## 4. 关键代码路径与文件引用 (Key Code Paths)
+
+### 4.1 Service Initialization Chain
+
+```
+ui/services/websocket.service.js (wsService singleton)
+    -> ui/config/api.config.js (API_CONFIG, buildWsUrl)
+        -> ui/utils/backend-detector.js (backend availability check)
+
+ui/services/pose.service.js (poseService singleton)
+    -> ui/services/websocket.service.js
+    -> ui/services/api.service.js
+    
+ui/services/sensing.service.js (sensingService singleton)
+    -> Self-contained, uses native WebSocket
+    
+ui/mobile/src/services/ws.service.ts
+    -> ui/mobile/src/stores/poseStore.ts (Zustand)
+    -> ui/mobile/src/services/simulation.service.ts
 ```
 
-#### 3.4.2 平滑插值（演示模式）
+### 4.2 Component Usage References
 
-```javascript
-// smoothstep 插值
-const smoothT = t * t * (3 - 2 * t);
-const interpolated = current + (next - current) * smoothT;
+```
+ui/components/PoseDetectionCanvas.js
+    -> ui/services/pose.service.js
+    -> ui/utils/pose-renderer.js
+
+ui/components/SensingTab.js
+    -> ui/services/sensing.service.js
+    -> ui/components/gaussian-splats.js
+
+ui/components/TrainingPanel.js
+    -> ui/services/training.service.js
 ```
 
-#### 3.4.3 高斯信号场生成
+### 4.3 Critical File References
 
-```javascript
-function gaussian(x, y, cx, cy, sigma) {
-  const dx = x - cx;
-  const dy = y - cy;
-  return Math.exp(-(dx * dx + dy * dy) / (2 * sigma * sigma));
+| File | Lines | Purpose |
+|------|-------|---------|
+| `ui/services/api.service.js` | 150 | HTTP client with interceptors |
+| `ui/services/websocket.service.js` | 610 | WebSocket connection manager |
+| `ui/services/pose.service.js` | 750 | Pose stream management |
+| `ui/services/sensing.service.js` | 394 | WiFi sensing data acquisition |
+| `ui/services/data-processor.js` | 380 | Data transformation & demo generation |
+| `ui/services/training.service.js` | 211 | Training lifecycle management |
+| `ui/config/api.config.js` | 135 | API configuration & URL builders |
+| `ui/utils/backend-detector.js` | 102 | Backend availability detection |
+| `ui/utils/mock-server.js` | 427 | Mock server for testing |
+| `ui/mobile/src/services/api.service.ts` | 92 | Mobile Axios client |
+| `ui/mobile/src/services/ws.service.ts` | 165 | Mobile WebSocket |
+| `ui/mobile/src/services/simulation.service.ts` | 108 | Simulation data generator |
+
+---
+
+## 5. 依赖与外部交互 (Dependencies & External Interactions)
+
+### 5.1 External Dependencies
+
+#### 5.1.1 Browser APIs
+- `WebSocket` - Native WebSocket API
+- `fetch` - HTTP requests
+- `ResizeObserver` - Canvas auto-resize
+- `performance.now()` - High-res timing
+- `localStorage` - Potential auth token storage
+
+#### 5.1.2 Mobile Dependencies
+```json
+{
+  "axios": "^1.6.0",
+  "zustand": "^4.4.0",
+  "react-native-wifi-reborn": "^4.8.0"
 }
 ```
 
-#### 3.4.4 置信度热图
+### 5.2 Backend Interactions
 
+#### 5.2.1 DensePose API (Python Backend)
+- **Port**: 8000 (default)
+- **Protocol**: HTTP/REST + WebSocket
+- **WebSocket Endpoint**: `/api/v1/stream/pose`
+- **Health Endpoint**: `/health/live`
+
+#### 5.2.2 Sensing Server (Rust Backend)
+- **Port**: 8765 (dedicated) or same as HTTP (3000)
+- **Protocol**: WebSocket only
+- **Endpoint**: `/ws/sensing`
+- **Data Format**: Custom JSON with CSI features
+
+### 5.3 Service Dependencies Graph
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                        UI Layer                             │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐      │
+│  │ PoseCanvas   │  │ SensingTab   │  │ TrainingPanel│      │
+│  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘      │
+└─────────┼─────────────────┼─────────────────┼──────────────┘
+          │                 │                 │
+          ▼                 ▼                 ▼
+┌─────────────────────────────────────────────────────────────┐
+│                      Services Layer                         │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐      │
+│  │pose.service  │  │sensing.service│  │training.svc │      │
+│  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘      │
+│         │                 │                  │              │
+│         ▼                 ▼                  ▼              │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐      │
+│  │ws.service    │  │(native WS)   │  │api.service   │      │
+│  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘      │
+└─────────┼─────────────────┼─────────────────┼──────────────┘
+          │                 │                 │
+          ▼                 ▼                 ▼
+┌─────────────────────────────────────────────────────────────┐
+│                      Backend Layer                          │
+│         ┌──────────────┐        ┌──────────────┐           │
+│         │ DensePose API│        │Sensing Server│           │
+│         │   :8000      │        │   :8765      │           │
+│         └──────────────┘        └──────────────┘           │
+└─────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 6. 风险、边界与改进建议 (Risks, Boundaries & Improvements)
+
+### 6.1 Identified Risks
+
+#### 6.1.1 High Severity
+
+**R1: No Request Deduplication**
+- **Location**: `api.service.js:68-108`
+- **Risk**: Concurrent identical requests may overwhelm backend
+- **Mitigation**: Implement request deduplication using promise cache
+
+**R2: Memory Leak in Event Listeners**
+- **Location**: `websocket.service.js:291-312`
+- **Risk**: Message handlers not cleaned up on disconnect
+- **Evidence**: `messageHandlers` Map grows unbounded
+- **Mitigation**: Auto-cleanup handlers on connection close
+
+**R3: No Circuit Breaker Pattern**
+- **Location**: `sensing.service.js:157-181`
+- **Risk**: Continuous reconnection attempts during backend outage
+- **Mitigation**: Implement circuit breaker with half-open state
+
+#### 6.1.2 Medium Severity
+
+**R4: Console Logging in Production**
+- **Location**: Multiple services use `console.debug/info/warn/error`
+- **Risk**: Performance impact and potential data leakage
+- **Mitigation**: Replace with configurable logger, strip in production
+
+**R5: No Request Timeout on POST/PUT**
+- **Location**: `api.service.js:119-146`
+- **Risk**: Hanging requests on slow networks
+- **Mitigation**: Add AbortController with timeout
+
+### 6.2 Boundary Conditions
+
+#### 6.2.1 WebSocket Limits
 ```javascript
-// 基于高斯衰减的置信度分布
-const conf = Math.exp(-dist * dist * 0.5) * personConfidence;
+// Maximum reconnection attempts
+MAX_RECONNECT_ATTEMPTS = 20;  // sensing.service.js:18
+MAX_RECONNECT_ATTEMPTS = 10;  // websocket.service.js:18
+
+// Maximum validation errors stored
+maxValidationErrors = 10;     // pose.service.js:32
+
+// Maximum persons per frame
+maxPersons = 10;              // pose.service.js:35
 ```
+
+#### 6.2.2 Buffer Sizes
+```javascript
+// RSSI history ring buffer
+_maxHistory = 60;             // sensing.service.js:47
+
+// Demo pose cycle time
+demoPoseCycleTime = 4; // seconds  // data-processor.js:10
+```
+
+#### 6.2.3 Threshold Values
+```javascript
+// Confidence thresholds
+confidenceThreshold = 0.3;                    // Standard mode
+confidenceThresholdModelInference = 0.15;     // Model active mode
+
+// Simulation fallback trigger
+SIM_FALLBACK_AFTER_ATTEMPTS = 5;              // sensing.service.js:21
+```
+
+### 6.3 Improvement Recommendations
+
+#### 6.3.1 Architecture Improvements
+
+**I1: Unify WebSocket Implementations**
+- **Current**: Two separate WebSocket services (`websocket.service.js` for pose, `sensing.service.js` for CSI)
+- **Recommended**: Create a generic `WebSocketManager` class used by both
+- **Benefits**: Reduced code duplication, consistent reconnection logic
+
+**I2: Implement Proper State Management**
+- **Current**: Services maintain their own state
+- **Recommended**: Integrate with a centralized store (Zustand/Redux)
+- **Benefits**: Predictable state flow, better debugging
+
+**I3: Add Request/Response Interceptor Registry**
+- **Current**: Fixed interceptor arrays in ApiService
+- **Recommended**: Plugin-based interceptor system
+- **Benefits**: Extensibility without modifying core service
+
+#### 6.3.2 Performance Improvements
+
+**I4: Implement Message Batching**
+- **Current**: Each WebSocket message triggers individual renders
+- **Recommended**: Batch rapid messages using requestAnimationFrame
+- **Expected Gain**: 30-50% reduction in render cycles
+
+**I5: Add WebWorker for Data Processing**
+- **Current**: Data processing blocks main thread
+- **Recommended**: Offload `data-processor.js` to WebWorker
+- **Expected Gain**: Smoother UI at high message rates
+
+#### 6.3.3 Reliability Improvements
+
+**I6: Add End-to-End Health Checks**
+- **Current**: HTTP health checks only
+- **Recommended**: WebSocket ping/pong latency tracking
+- **Implementation**: Track round-trip time, alert on degradation
+
+**I7: Implement Graceful Degradation**
+- **Current**: Binary connected/disconnected states
+- **Recommended**: Quality levels based on latency/error rate
+- **States**: `excellent` | `good` | `degraded` | `poor` | `offline`
+
+#### 6.3.4 Code Quality Improvements
+
+**I8: Add Comprehensive Test Coverage**
+- **Current**: Mobile services have tests, web services do not
+- **Recommended**: Jest tests for all service methods
+- **Priority**: `pose.service.js`, `sensing.service.js`
+
+**I9: TypeScript Migration**
+- **Current**: JavaScript services lack type safety
+- **Recommended**: Gradual migration to TypeScript
+- **Priority**: `api.service.js`, `websocket.service.js`
+
+**I10: Add Structured Logging**
+- **Current**: Ad-hoc console logging
+- **Recommended**: Structured JSON logging with correlation IDs
+- **Benefits**: Better observability in production
+
+### 6.4 Security Considerations
+
+**S1: Auth Token Storage**
+- **Current**: Token stored in memory (`api.service.js:8`)
+- **Risk**: Lost on page refresh
+- **Recommendation**: Use httpOnly cookies or secure storage
+
+**S2: WebSocket Origin Validation**
+- **Current**: No origin checking in WebSocket connections
+- **Risk**: Potential CSWSH (Cross-Site WebSocket Hijacking)
+- **Recommendation**: Validate Origin header server-side
+
+**S3: Input Validation**
+- **Current**: Basic validation in `pose.service.js:382-433`
+- **Gap**: No sanitization of string fields
+- **Recommendation**: Add DOMPurify for any HTML-bound data
 
 ---
 
-## 4. 关键代码路径与文件引用
+## 7. Appendix
 
-### 4.1 核心服务文件
+### 7.1 File Size Summary
 
-```
-ui/services/
-├── api.service.js              # HTTP 客户端封装
-├── websocket.service.js        # WebSocket 连接管理器
-├── websocket-client.js         # Three.js 专用 WS 客户端
-├── pose.service.js             # 姿态估计服务
-├── sensing.service.js          # 感知数据服务
-├── data-processor.js           # 数据转换处理器
-├── health.service.js           # 健康监控服务
-├── model.service.js            # AI 模型管理
-├── training.service.js         # 训练任务管理
-└── stream.service.js           # 流服务管理
+| Directory | Files | Total Lines |
+|-----------|-------|-------------|
+| `ui/services/` | 10 | ~3,400 |
+| `ui/config/` | 1 | 135 |
+| `ui/utils/` | 3 | ~930 |
+| `ui/mobile/src/services/` | 7 | ~520 |
+| `ui/mobile/src/constants/` | 3 | ~50 |
+| `ui/mobile/src/types/` | 2 | ~115 |
 
-ui/mobile/src/services/
-├── api.service.ts              # Axios API 客户端
-├── ws.service.ts               # React Native WebSocket
-├── rssi.service.ts             # RSSI 服务入口（平台分发）
-├── rssi.service.android.ts     # Android WiFi 扫描
-├── rssi.service.ios.ts         # iOS WiFi 扫描（预留）
-├── rssi.service.web.ts         # Web 模拟 RSSI
-└── simulation.service.ts       # 模拟数据生成
-```
+### 7.2 Test Coverage
 
-### 4.2 配置文件
+| Service | Test File | Coverage |
+|---------|-----------|----------|
+| Mobile API Service | `api.service.test.ts` | Good (185 lines) |
+| Mobile WS Service | `ws.service.test.ts` | Good (169 lines) |
+| Web Services | None | None |
 
-```
-ui/config/
-└── api.config.js               # API 端点配置、URL 构建函数
+### 7.3 Related Documentation
 
-ui/mobile/src/constants/
-├── api.ts                      # API 路径常量
-├── websocket.ts                # WebSocket 常量
-└── simulation.ts               # 模拟参数常量
-```
-
-### 4.3 类型定义
-
-```
-ui/mobile/src/types/
-├── sensing.ts                  # SensingFrame、FeatureSet 等类型
-├── api.ts                      # API 响应类型
-└── mat.ts                      # MAT（Microchip Analysis Tool）类型
-```
-
-### 4.4 状态管理
-
-```
-ui/mobile/src/stores/
-├── poseStore.ts                # 姿态数据状态（Zustand）
-├── settingsStore.ts            # 应用设置状态
-└── matStore.ts                 # MAT 数据状态
-```
-
-### 4.5 调用方（Hooks & 组件）
-
-```
-ui/mobile/src/hooks/
-├── usePoseStream.ts            # 姿态流 Hook
-├── useRssiScanner.ts           # RSSI 扫描 Hook
-├── useServerReachability.ts    # 服务器可达性检查
-└── useTheme.ts                 # 主题 Hook
-
-ui/mobile/src/screens/
-├── LiveScreen/
-│   └── useGaussianBridge.ts   # 高斯桥接
-├── MATScreen/
-│   └── useMatBridge.ts        # MAT 桥接
-└── ZonesScreen/
-    └── useOccupancyGrid.ts    # 占用网格
-```
-
-### 4.6 测试文件
-
-```
-ui/mobile/src/__tests__/services/
-├── api.service.test.ts         # API 服务测试（Axios 模拟）
-├── ws.service.test.ts          # WebSocket 服务测试
-├── rssi.service.test.ts        # RSSI 服务测试
-└── simulation.service.test.ts  # 模拟数据测试
-```
+- `CLAUDE.md` - Project architecture overview
+- `ui/mobile/src/types/sensing.ts` - TypeScript type definitions
+- `ui/mobile/src/constants/simulation.ts` - Simulation constants
+- `ui/mobile/src/constants/websocket.ts` - WebSocket constants
 
 ---
 
-## 5. 依赖与外部交互
-
-### 5.1 外部依赖
-
-| 依赖 | 用途 | 文件 |
-|------|------|------|
-| `axios` | HTTP 客户端（移动端） | api.service.ts |
-| `zustand` | 状态管理 | poseStore.ts, settingsStore.ts |
-| `@react-native-wifi-reborn` | Android WiFi 扫描 | rssi.service.android.ts |
-| `react-native` | 跨平台框架 | 所有 .ts 文件 |
-
-### 5.2 后端服务交互
-
-```
-┌─────────────────┐     HTTP      ┌─────────────────┐
-│  ui/services/   │ ◄────────────► │  DensePose API  │
-│  api.service.js │                │  (Port 8000)    │
-└─────────────────┘                └─────────────────┘
-         │
-         │ WebSocket
-         ▼
-┌─────────────────┐                ┌─────────────────┐
-│ websocket.      │ ◄────────────► │  Sensing WS     │
-│ service.js      │                │  (Port 8765)    │
-└─────────────────┘                └─────────────────┘
-```
-
-### 5.3 内部模块依赖图
-
-```
-                    ┌─────────────────┐
-                    │   api.config.js │
-                    │  (配置/URL构建)  │
-                    └────────┬────────┘
-                             │
-        ┌────────────────────┼────────────────────┐
-        │                    │                    │
-        ▼                    ▼                    ▼
-┌───────────────┐    ┌───────────────┐    ┌───────────────┐
-│ api.service.js│    │ws.service.js  │    │backend-detector
-│  (HTTP 客户端) │    │(WebSocket管理)│    │  (后端检测)    │
-└───────┬───────┘    └───────┬───────┘    └───────────────┘
-        │                    │
-        │    ┌───────────────┘
-        │    │
-        ▼    ▼
-┌───────────────────────────────────────┐
-│         pose.service.js               │
-│  (姿态API + WebSocket流 + 数据验证)     │
-└───────────────────────────────────────┘
-        │
-        ▼
-┌───────────────────────────────────────┐
-│       data-processor.js               │
-│     (数据转换/演示模式)                 │
-└───────────────────────────────────────┘
-```
-
----
-
-## 6. 风险、边界与改进建议
-
-### 6.1 已知风险
-
-#### 6.1.1 连接状态竞争条件
-
-**风险描述**：在 `websocket.service.js` 中，`createWebSocketWithTimeout` 使用 Promise 包装 WebSocket，但 `setupEventHandlers` 会替换原始事件处理器，可能导致 `onopen` 事件丢失。
-
-**代码位置**：`ui/services/websocket.service.js:81-102`
-
-**缓解措施**：代码中已手动检查 `ws.readyState === WebSocket.OPEN` 并触发连接成功路径。
-
-#### 6.1.2 内存泄漏风险
-
-**风险描述**：`sensing.service.js` 中的 `_listeners` 和 `_stateListeners` 使用 Set 存储回调，如果组件未正确取消订阅，可能导致内存泄漏。
-
-**代码位置**：`ui/services/sensing.service.js:28-29`
-
-**缓解措施**：所有订阅方法都返回取消订阅函数，但需要调用方正确使用。
-
-#### 6.1.3 模拟数据与真实数据混淆
-
-**风险描述**：当后端从 `esp32` 切换到 `simulated` 时，UI 需要正确显示数据源状态，但 `_applyServerSource` 的映射逻辑可能不够精确。
-
-**代码位置**：`ui/services/sensing.service.js:296-306`
-
-#### 6.1.4 重连风暴
-
-**风险描述**：当后端完全不可用时，多个 WebSocket 连接可能同时触发重连，造成客户端资源浪费。
-
-**缓解措施**：已实现指数退避，但缺少连接间的协调机制。
-
-### 6.2 边界条件
-
-| 边界条件 | 当前处理 | 潜在问题 |
-|---------|---------|---------|
-| 空 URL 连接 | 移动端进入模拟模式 | Web 端可能行为不一致 |
-| 最大重连次数 | 10 次（移动端）/ 20 次（Web） | 次后永久进入模拟模式，无自动恢复 |
-| 消息大小限制 | 无显式限制 | 大消息可能导致性能问题 |
-| 并发连接数 | 无限制 | 可能超出浏览器限制 |
-| 心跳超时 | 无超时检测 | 仅依赖 pong 响应，无超时处理 |
-
-### 6.3 改进建议
-
-#### 6.3.1 架构层面
-
-1. **统一服务层**：当前 Web UI 和移动端有重复实现，建议抽象共享核心逻辑
-   ```
-   建议结构：
-   ui/shared/services/     # 平台无关核心逻辑
-   ui/web/services/        # Web 特定实现
-   ui/mobile/services/     # Mobile 特定实现
-   ```
-
-2. **引入状态机**：使用 XState 等库管理复杂的 WebSocket 状态转换
-
-3. **请求去重**：实现请求去重机制，避免重复 API 调用
-
-#### 6.3.2 性能优化
-
-1. **WebWorker 处理**：将数据解析和转换移至 WebWorker，避免阻塞主线程
-
-2. **增量更新**：当前每次接收完整姿态数据，建议支持增量更新协议
-
-3. **虚拟列表**：历史数据展示使用虚拟列表，避免大量 DOM 节点
-
-#### 6.3.3 可靠性增强
-
-1. **连接池健康检查**：定期检查连接健康，主动关闭异常连接
-
-2. **自动恢复机制**：从模拟模式定期尝试恢复真实连接
-
-3. **离线队列**：网络中断时缓存操作，恢复后重放
-
-#### 6.3.4 可观测性
-
-1. **性能指标上报**：将性能指标（延迟、丢帧率）上报到监控系统
-
-2. **结构化日志**：统一日志格式，支持日志级别动态配置
-
-3. **错误边界**：在关键流程添加错误边界，防止级联故障
-
-#### 6.3.5 安全性
-
-1. **Token 刷新**：实现 JWT Token 自动刷新机制
-
-2. **请求签名**：敏感操作添加请求签名验证
-
-3. **CSP 兼容**：确保 WebSocket URL 构建符合 CSP 策略
-
-### 6.4 代码质量建议
-
-1. **类型安全**：Web 服务层（.js 文件）迁移到 TypeScript
-
-2. **单元测试覆盖**：增加 `data-processor.js` 和 `sensing.service.js` 的测试
-
-3. **文档注释**：为公共 API 添加 JSDoc/TSDoc 注释
-
-4. **错误码标准化**：统一错误码体系，便于问题定位
-
----
-
-## 7. 附录
-
-### 7.1 术语表
-
-| 术语 | 说明 |
-|------|------|
-| CSI | Channel State Information，信道状态信息 |
-| RSSI | Received Signal Strength Indicator，接收信号强度指示 |
-| COCO | Common Objects in Context，目标检测/姿态估计数据集格式 |
-| LoRA | Low-Rank Adaptation，低秩适配（模型微调技术） |
-| DensePose | 密集人体姿态估计 |
-| MAT | Microchip Analysis Tool，微芯片分析工具 |
-
-### 7.2 相关文档
-
-- `ui/config/api.config.js` - API 配置详情
-- `ui/mobile/src/types/sensing.ts` - 数据类型定义
-- `ui/mobile/src/constants/simulation.ts` - 模拟参数
-
----
-
-*文档生成时间：2026-04-05*
-*研究范围：ui/services/ 及相关代码*
+*Document generated: 2026-04-05*
+*Research scope: ui/services/ and related dependencies*
+*Executor: kimi (k2p5)*
