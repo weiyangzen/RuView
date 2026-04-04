@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:43:37 +0800
+Generated at: 2026-04-05 05:44:50 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -253,7 +253,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] .claude-flow/metrics/swarm-activity.json
 - [ ] [FILE] .claude-flow/metrics/v3-progress.json
 - [x] [FILE] .claude-flow/security/audit-status.json
-- [ ] [FILE] .claude/agents/browser/browser-agent.yaml
+- [x] [FILE] .claude/agents/browser/browser-agent.yaml
 - [ ] [FILE] .claude/helpers/adr-compliance.sh
 - [ ] [FILE] .claude/helpers/auto-commit.sh
 - [ ] [FILE] .claude/helpers/auto-memory-hook.mjs
