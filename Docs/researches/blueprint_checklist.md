@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:38:00 +0800
+Generated at: 2026-04-05 07:38:05 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -943,7 +943,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/components/TabManager.js
 - [x] [FILE] ui/components/TrainingPanel.js
 - [x] [FILE] ui/components/body-model.js
-- [ ] [FILE] ui/components/dashboard-hud.js
+- [x] [FILE] ui/components/dashboard-hud.js
 - [ ] [FILE] ui/components/environment.js
 - [ ] [FILE] ui/components/gaussian-splats.js
 - [ ] [FILE] ui/components/scene.js
@@ -963,7 +963,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/mobile/e2e/zones_screen.yaml
 - [x] [FILE] ui/mobile/eas.json
 - [x] [FILE] ui/mobile/index.ts
-- [ ] [FILE] ui/mobile/jest.config.js
+- [x] [FILE] ui/mobile/jest.config.js
 - [ ] [FILE] ui/mobile/jest.setup.pre.js
 - [ ] [FILE] ui/mobile/jest.setup.ts
 - [ ] [FILE] ui/mobile/metro.config.js

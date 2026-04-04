@@ -1,49 +1,49 @@
 # rf-scan.js 深度研究文档
 
-## 文件基本信息
-
-| 属性 | 值 |
-|------|-----|
-| **文件路径** | `scripts/rf-scan.js` |
-| **文件大小** | 20,083 bytes |
-| **语言** | Node.js (JavaScript) |
-| **依赖ADR** | ADR-018 (CSI二进制协议), ADR-073 (多频网格扫描) |
-| **相关脚本** | `rf-scan-multifreq.js`, `benchmark-rf-scan.js` |
+## 文件信息
+- **路径**: `scripts/rf-scan.js`
+- **大小**: 20,083 bytes
+- **类型**: Node.js 脚本 (UDP CSI 频谱分析器)
+- **关联 ADR**: ADR-018, ADR-039, ADR-073, ADR-077
 
 ---
 
 ## 一、场景与职责
 
 ### 1.1 核心场景
+`rf-scan.js` 是 RuView RF 房间扫描器，用于实时可视化 WiFi CSI (Channel State Information) 频谱数据。它监听来自 ESP32 节点的 UDP 数据包，构建房间的实时 RF 地图，识别：
+- **Null 区域**: 金属物体造成的频率选择性衰落
+- **静态反射体**: 墙壁、家具等固定障碍物
+- **动态子载波**: 人体运动造成的相位/幅度变化
+- **跨节点相关性**: 多节点间的信号一致性分析
 
-`rf-scan.js` 是 RuView 项目的 **RF 房间扫描器**，用于实时分析 ESP32 节点通过 UDP 发送的 CSI (Channel State Information) 数据，构建房间的实时射频地图。该脚本主要用于：
-
-1. **实时频谱分析** - 可视化 WiFi 子载波的幅度分布
-2. **环境物体检测** - 识别金属物体（null zones）、静态反射器、动态人体
-3. **跨节点关联分析** - 分析多个 ESP32 节点之间的信号相关性
-4. **生命体征监控** - 显示呼吸率、心率、运动能量等 vitals 数据
-
-### 1.2 部署场景
-
-- **实验室环境调试** - 快速验证 ESP32 节点 CSI 数据流
-- **现场部署监控** - 实时监控房间 RF 环境状态
-- **数据采集验证** - 验证多频扫描配置是否正确
-
-### 1.3 与项目整体的关系
-
+### 1.2 系统定位
 ```
-┌─────────────────┐     UDP      ┌─────────────────┐
-│  ESP32-S3 节点   │ ───────────> │   rf-scan.js    │
-│  (ADR-018帧)    │   Port 5006  │  (本脚本)        │
-└─────────────────┘              └────────┬────────┘
-                                          │
-                                          ▼
-                              ┌─────────────────────┐
-                              │  ASCII 频谱可视化    │
-                              │  物体分类统计        │
-                              │  跨节点相关性分析    │
-                              └─────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│                    RuView 感知系统架构                        │
+├─────────────────────────────────────────────────────────────┤
+│  ESP32-S3 节点 (2+)                                          │
+│  ├── CSI 采集 (100 Hz)                                       │
+│  ├── 边缘 DSP (ADR-039)                                      │
+│  └── UDP 发送 (端口 5006)                                     │
+│                          ↓                                   │
+│  ┌─────────────────────────────────────────────────────┐    │
+│  │ rf-scan.js (本脚本)                                  │    │
+│  │ ├── UDP 监听                                         │    │
+│  │ ├── 数据包解析 (ADR-018)                             │    │
+│  │ ├── 子载波分类 (null/dynamic/reflector/wall)         │    │
+│  │ ├── 跨节点相关性计算                                  │    │
+│  │ └── ASCII/JSON 可视化输出                             │    │
+│  └─────────────────────────────────────────────────────┘    │
+│                          ↓                                   │
+│  下游: rf-tomography.js, room-fingerprint.js, sleep-monitor.js│
+└─────────────────────────────────────────────────────────────┘
 ```
+
+### 1.3 运行模式
+1. **实时模式**: `node scripts/rf-scan.js` - 监听 UDP 端口 5006
+2. **定时模式**: `node scripts/rf-scan.js --duration 30` - 扫描 30 秒后自动退出
+3. **JSON 模式**: `node scripts/rf-scan.js --json` - 输出结构化 JSON 数据
 
 ---
 
@@ -51,344 +51,242 @@
 
 ### 2.1 功能清单
 
-| 功能编号 | 功能名称 | 目的 | 优先级 |
-|---------|---------|------|--------|
-| F1 | CSI 帧解析 | 解析 ESP32 发送的二进制 CSI 数据 | P0 |
-| F2 | Vitals 包解析 | 解析生命体征数据包 | P0 |
-| F3 | Feature 包解析 | 解析 8 维特征向量包 | P1 |
-| F4 | 子载波分类 | 区分 null/dynamic/reflector/wall 类型 | P0 |
-| F5 | ASCII 频谱可视化 | 实时显示子载波幅度分布 | P0 |
-| F6 | 跨节点相关性分析 | 计算节点间幅度相关性和相位相干性 | P1 |
-| F7 | JSON 输出模式 | 支持程序化数据消费 | P1 |
-| F8 | 限时扫描模式 | 支持指定时长的扫描任务 | P2 |
+| 功能 | 目的 | 实现复杂度 |
+|------|------|-----------|
+| UDP CSI 帧接收 | 从 ESP32 接收二进制 CSI 数据 | 低 |
+| 多包类型解析 | 支持 CSI/Vitals/Feature/Fused 四种包 | 中 |
+| 子载波分类 | 识别 null/dynamic/reflector/wall 类型 | 中 |
+| Welford 在线方差 | 实时计算子载波幅度方差 | 中 |
+| 跨节点相关性 | 计算节点间皮尔逊相关系数 | 中 |
+| 相位相干性检测 | 判断视距(LOS) vs 多径传播 | 中 |
+| ASCII 频谱图 | 终端实时可视化 | 低 |
+| JSON 输出 | 程序化接口 | 低 |
 
-### 2.2 核心算法目的
+### 2.2 子载波分类算法
 
-#### 2.2.1 Welford 在线方差算法
-
-用于实时计算每个子载波的幅度方差，无需存储所有历史数据：
-
+分类基于三个阈值：
 ```javascript
-// Welford's online algorithm
-this.ampCount[i]++;
-const delta = amplitudes[i] - this.ampMean[i];
-this.ampMean[i] += delta / this.ampCount[i];
-const delta2 = amplitudes[i] - this.ampMean[i];
-this.ampM2[i] += delta * delta2;
+const NULL_THRESHOLD      = 2.0;    // 幅度低于此值 = null 子载波
+const DYNAMIC_VAR_THRESH  = 0.15;   // 方差高于此值 = 动态(人体)
+const STRONG_AMP_THRESH   = 0.85;   // 归一化幅度高于此值 = 强反射体
+const COHERENCE_THRESH    = 0.7;    // 相位相干性高于此值 = 视距传播
 ```
 
-**目的**：
-- 内存效率高（只需存储 count/mean/M2）
-- 数值稳定性好（避免大数求和）
-- 支持实时更新（每帧 O(n) 复杂度）
-
-#### 2.2.2 子载波分类算法
-
-基于幅度和方差将子载波分类为四种类型：
-
-| 类型 | 符号 | 判定条件 | 物理意义 |
-|------|------|---------|---------|
-| Null | `_` | amplitude < 2.0 | 金属物体遮挡 |
-| Person | `^` | variance > 0.15 | 动态人体/运动 |
-| Reflector | `#` | normAmp > 0.85 | 强反射器 |
-| Wall | `.` | 其他 | 静态环境 |
-
-**目的**：
-- 快速识别环境中的金属物体位置
-- 检测人体存在和运动
-- 区分静态和动态反射源
-
-#### 2.2.3 Pearson 相关性计算
-
-计算两个节点之间的幅度向量相关性：
-
-```javascript
-const denom = Math.sqrt((len * sumX2 - sumX * sumX) * (len * sumY2 - sumY * sumY));
-const correlation = denom > 0 ? (len * sumXY - sumX * sumY) / denom : 0;
+分类决策树：
 ```
-
-**目的**：
-- 评估节点间观测到的 RF 环境相似度
-- 检测 Line-of-Sight (LOS) vs Multipath 条件
+幅度 < NULL_THRESHOLD? 
+  → YES: null (金属阻挡)
+  → NO: 方差 > DYNAMIC_VAR_THRESH?
+    → YES: dynamic (人体/运动)
+    → NO: 归一化幅度 > STRONG_AMP_THRESH?
+      → YES: reflector (强反射体)
+      → NO: wall (静态背景)
+```
 
 ---
 
 ## 三、具体技术实现
 
-### 3.1 数据包格式
+### 3.1 数据包格式 (ADR-018)
 
-#### 3.1.1 CSI 帧格式 (ADR-018)
-
+**CSI 帧 (magic: 0xC5110001)**
 ```
 Offset  Size  Field
-0       4     Magic: 0xC5110001 (LE)
-4       1     Node ID (0-255)
-5       1     Number of antennas
-6       2     Number of subcarriers (LE u16)
-8       4     Frequency Hz (LE u32)
-12      4     Sequence number (LE u32)
+0       4     Magic (0xC5110001 LE)
+4       1     Node ID
+5       1     天线数量
+6       2     子载波数量 (LE u16)
+8       4     频率 MHz (LE u32)
+12      4     序列号 (LE u32)
 16      1     RSSI (i8, dBm)
-17      1     Noise floor (i8, dBm)
-18      2     Reserved
-20      N*2   I/Q pairs: (i8, i8) per subcarrier
+17      1     噪声底 (i8, dBm)
+18      2     保留
+20      N*2   I/Q 对: (i8, i8) 每子载波
 ```
 
-#### 3.1.2 Vitals 包格式 (ADR-039)
-
+**Vitals 包 (magic: 0xC5110002)**
 ```
 Offset  Size  Field
-0       4     Magic: 0xC5110002 (VITALS) / 0xC5110004 (FUSED)
+0       4     Magic (0xC5110002 LE)
 4       1     Node ID
-5       1     Flags (presence/fall/motion)
-6       2     Breathing rate (BPM * 100)
-8       4     Heart rate (BPM * 10000)
+5       1     Flags (bit0=presence, bit1=fall, bit2=motion)
+6       2     呼吸率 (BPM × 100)
+8       4     心率 (BPM × 10000)
 12      1     RSSI
-13      1     Number of persons
-16      4     Motion energy (float32)
-20      4     Presence score (float32)
-24      4     Timestamp ms
+13      1     人数
+16      4     运动能量 (float LE)
+20      4     存在分数 (float LE)
+24      4     时间戳 ms
 ```
 
-#### 3.1.3 Feature 包格式 (ADR-069)
-
+**Feature 包 (magic: 0xC5110003)**
 ```
 Offset  Size  Field
-0       4     Magic: 0xC5110003
+0       4     Magic (0xC5110003 LE)
 4       1     Node ID
-5       1     Reserved
-6       2     Sequence number
-8       8     Timestamp (microseconds)
-16      32    Features[8] (8 x float32)
+6       2     序列号 (LE u16)
+12      32    8×float 特征向量
 ```
 
-### 3.2 关键类设计
-
-#### 3.2.1 NodeState 类
+### 3.2 核心类: NodeState
 
 ```javascript
 class NodeState {
   constructor(nodeId) {
     this.nodeId = nodeId;
-    this.address = null;           // IP 地址
-    this.channel = 0;              // WiFi 信道
-    this.freqMhz = 0;              // 频率 (MHz)
-    this.rssi = 0;                 // 信号强度
-    this.noiseFloor = 0;           // 噪声基底
+    this.amplitudes = new Float64Array(256);    // 当前幅度
+    this.phases = new Float64Array(256);        // 当前相位
+    this.ampHistory = [];                       // 历史快照 (循环缓冲区)
+    this.phaseHistory = [];
     
-    // 子载波状态
-    this.amplitudes = new Float64Array(256);
-    this.phases = new Float64Array(256);
-    
-    // 历史缓冲区 (循环队列)
-    this.ampHistory = [];          // 幅度历史
-    this.phaseHistory = [];        // 相位历史
-    this.historyMaxLen = 50;       // ~10 seconds at 5 fps
-    
-    // Welford 方差计算
-    this.ampMean = new Float64Array(256);
-    this.ampM2 = new Float64Array(256);
+    // Welford 在线方差计算
+    this.ampMean  = new Float64Array(256);
+    this.ampM2    = new Float64Array(256);
     this.ampCount = new Uint32Array(256);
   }
 }
 ```
 
-### 3.3 关键流程
+### 3.3 Welford 在线方差算法
 
-#### 3.3.1 主处理流程
-
-```
-┌─────────────┐
-│   main()    │
-└──────┬──────┘
-       │
-       ▼
-┌─────────────┐     ┌─────────────┐
-│  UDP Socket │────>│ handlePacket│
-│   Listener  │     │             │
-└─────────────┘     └──────┬──────┘
-                           │
-           ┌───────────────┼───────────────┐
-           ▼               ▼               ▼
-    ┌────────────┐  ┌────────────┐  ┌────────────┐
-    │CSI_MAGIC   │  │VITALS_MAGIC│  │FEATURE_MAGIC
-    │0xC5110001  │  │0xC5110002  │  │0xC5110003  │
-    └─────┬──────┘  └─────┬──────┘  └─────┬──────┘
-          │               │               │
-          ▼               ▼               ▼
-    ┌──────────┐    ┌──────────┐    ┌──────────┐
-    │parseCSI  │    │parseVitals│   │parseFeature│
-    │Frame()   │    │Packet()  │    │Packet()   │
-    └────┬─────┘    └────┬─────┘    └────┬─────┘
-         │               │               │
-         ▼               ▼               ▼
-    ┌──────────┐    ┌──────────┐    ┌──────────┐
-    │updateAmp │    │node.vitals│   │node.features│
-    │litudes() │    │= vitals  │    │= features  │
-    └──────────┘    └──────────┘    └──────────┘
-```
-
-#### 3.3.2 显示更新流程
-
-```
-┌─────────────────┐
-│ setInterval()   │ 每 INTERVAL_MS (默认 2000ms)
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│    display()    │
-└────────┬────────┘
-         │
-    ┌────┴────┐
-    ▼         ▼
-┌────────┐ ┌────────┐
-│render  │ │build   │
-│ASCII() │ │Json    │
-│        │ │Output()│
-└────────┘ └────────┘
-```
-
-### 3.4 CLI 参数
-
-| 参数 | 短选项 | 默认值 | 说明 |
-|------|--------|--------|------|
-| `--port` | `-p` | 5006 | UDP 监听端口 |
-| `--bind` | `-b` | 0.0.0.0 | 绑定地址 |
-| `--duration` | `-d` | null | 扫描持续时间（秒） |
-| `--interval` | `-i` | 2000 | 显示更新间隔（毫秒） |
-| `--json` | | false | JSON 输出模式 |
-
-### 3.5 阈值常量
-
+用于实时计算子载波幅度的方差，无需存储所有历史值：
 ```javascript
-const NULL_THRESHOLD      = 2.0;    // 幅度低于此值 = null subcarrier
-const DYNAMIC_VAR_THRESH  = 0.15;   // 方差高于此值 = 动态（人体/运动）
-const STRONG_AMP_THRESH   = 0.85;   // 归一化幅度高于此值 = 强反射器
-const COHERENCE_THRESH    = 0.7;    // 相位相干性高于此值 = 视距
+updateAmplitudes(amplitudes, phases) {
+  for (let i = 0; i < n; i++) {
+    this.ampCount[i]++;
+    const delta = amplitudes[i] - this.ampMean[i];
+    this.ampMean[i] += delta / this.ampCount[i];
+    const delta2 = amplitudes[i] - this.ampMean[i];
+    this.ampM2[i] += delta * delta2;  // M2 = sum of squares of differences
+  }
+}
+
+getVariance(i) {
+  return this.ampCount[i] > 1 ? this.ampM2[i] / (this.ampCount[i] - 1) : 0;
+}
+```
+
+### 3.4 跨节点相关性计算
+
+使用皮尔逊相关系数：
+```javascript
+function computeCrossNodeCorrelation() {
+  // Pearson correlation: r = (n*sum(xy) - sum(x)*sum(y)) / sqrt(...)
+  let sumXY = 0, sumX = 0, sumY = 0, sumX2 = 0, sumY2 = 0;
+  for (let i = 0; i < len; i++) {
+    const x = n0.amplitudes[i];
+    const y = n1.amplitudes[i];
+    sumX += x; sumY += y;
+    sumXY += x * y;
+    sumX2 += x * x;
+    sumY2 += y * y;
+  }
+  const denom = Math.sqrt((len * sumX2 - sumX * sumX) * (len * sumY2 - sumY * sumY));
+  const correlation = denom > 0 ? (len * sumXY - sumX * sumY) / denom : 0;
+  
+  // 相位相干性
+  let coherenceSum = 0;
+  for (let i = 0; i < len; i++) {
+    const phaseDiff = n0.phases[i] - n1.phases[i];
+    coherenceSum += Math.cos(phaseDiff);
+  }
+  const phaseCoherence = len > 0 ? coherenceSum / len : 0;
+}
+```
+
+### 3.5 关键代码路径
+
+```
+main()
+  └── server.bind(PORT, args.bind)
+      └── server.on('message', handlePacket)
+          ├── parseCSIFrame() → NodeState.updateAmplitudes()
+          ├── parseVitalsPacket() → node.vitals = ...
+          └── parseFeaturePacket() → node.features = ...
+      └── setInterval(display, INTERVAL_MS)
+          ├── renderASCII()
+          │   ├── node.getSpectrumBar()
+          │   ├── node.getTypeMap()
+          │   ├── node.classify()
+          │   └── computeCrossNodeCorrelation()
+          └── buildJsonOutput()
 ```
 
 ---
 
 ## 四、关键代码路径与文件引用
 
-### 4.1 核心代码路径
+### 4.1 内部文件引用
 
-| 代码路径 | 行号 | 功能 |
-|---------|------|------|
-| `NodeState.classify()` | 144-176 | 子载波分类算法 |
-| `parseCSIFrame()` | 220-254 | CSI 帧解析 |
-| `parseVitalsPacket()` | 256-281 | Vitals 包解析 |
-| `computeCrossNodeCorrelation()` | 357-401 | 跨节点相关性计算 |
-| `renderASCII()` | 412-492 | ASCII 可视化渲染 |
-| `buildJsonOutput()` | 494-540 | JSON 输出构建 |
+| 引用 | 说明 |
+|------|------|
+| `dgram` | Node.js UDP 套接字 |
+| `util.parseArgs` | CLI 参数解析 |
+| `NodeState` | 节点状态管理类 (行 69-208) |
+| `parseCSIFrame` | CSI 帧解析 (行 220-254) |
+| `parseVitalsPacket` | Vitals 包解析 (行 256-281) |
+| `parseFeaturePacket` | Feature 包解析 (行 283-297) |
+| `computeCrossNodeCorrelation` | 跨节点分析 (行 357-401) |
+| `renderASCII` | ASCII 可视化 (行 412-492) |
+| `buildJsonOutput` | JSON 输出构建 (行 494-540) |
 
-### 4.2 外部文件引用
+### 4.2 外部依赖
 
-| 引用 | 类型 | 说明 |
-|------|------|------|
-| `docs/adr/ADR-073-multifrequency-mesh-scan.md` | ADR | 多频扫描架构 |
-| `docs/adr/ADR-018-esp32-dev-implementation.md` | ADR | CSI 二进制协议 |
-| `docs/adr/ADR-039-esp32-edge-intelligence.md` | ADR | Vitals 包格式 |
-| `docs/adr/ADR-069-cognitum-seed-csi-pipeline.md` | ADR | Feature 包格式 |
+| 依赖 | 用途 |
+|------|------|
+| ESP32-S3 固件 | CSI 数据源 (ADR-018/039) |
+| UDP 端口 5006 | 默认监听端口 |
+| 终端/控制台 | ASCII 可视化输出 |
 
-### 4.3 相关脚本
+### 4.3 配置参数
 
-| 脚本 | 关系 | 说明 |
-|------|------|------|
-| `rf-scan-multifreq.js` | 扩展 | 多频扫描版本 |
-| `benchmark-rf-scan.js` | 测试 | 性能基准测试 |
-| `room-fingerprint.js` | 消费者 | 使用 feature 包进行房间指纹识别 |
-| `sleep-monitor.js` | 消费者 | 使用 vitals 包进行睡眠监测 |
+```javascript
+// 命令行参数
+--port, -p      默认: 5006      UDP 监听端口
+--bind, -b      默认: 0.0.0.0   绑定地址
+--duration, -d  可选           扫描持续时间(秒)
+--interval, -i  默认: 2000     显示更新间隔(ms)
+--json          默认: false    JSON 输出模式
+```
 
 ---
 
 ## 五、依赖与外部交互
 
-### 5.1 运行时依赖
-
-```javascript
-// Node.js 内置模块
-const dgram = require('dgram');        // UDP 通信
-const { parseArgs } = require('util'); // CLI 参数解析
-```
-
-**无外部 npm 依赖** - 纯 Node.js 内置模块实现
-
-### 5.2 输入依赖
-
-| 来源 | 协议 | 端口 | 数据格式 |
-|------|------|------|---------|
-| ESP32-S3 节点 | UDP | 5006 (可配置) | ADR-018 二进制帧 |
-
-### 5.3 输出格式
-
-#### 5.3.1 ASCII 模式输出示例
+### 5.1 上游依赖
 
 ```
-=== RUVIEW RF SCAN -- Channel 5 (2432 MHz) ===
-Node 1 (192.168.1.105) | 12.5 fps | RSSI -45 dBm | Noise -95 dBm
-Spectrum: ▁▂▃▄▅▆▇█▇▅▃▁▁▃▅▆█▇▅▃▁▁▃▅▆█▇▅▃▁▁▃▅▆█▇▅▃
-Type:     . . . . . . . ^ _ _ ^ . . . . # # . . .
-          . wall  ^ person  # reflector  _ null(metal)
-
-Objects: 2 null zones (metal) | 3 dynamic (person/motion) | 5 strong reflectors | 45 static
-Nulls:   4% of subcarriers blocked
-
-Person:  CENTERED | BR 16 BPM | HR 72 BPM | Motion LOW
-Vitals:  ████████░░ 0.85 presence | ███░░░░░░░ 0.32 motion | 1 person(s)
-
---- Cross-Node Analysis ---
-Correlation: 0.823 | Phase coherence: 0.912 | LINE-OF-SIGHT
-Nulls: 1 shared | 1 node-0-only | 0 node-1-only
-
-Elapsed: 120s | Total frames: 1500 | Nodes: 2
+ESP32-S3 固件
+├── CSI 采集 (wifi_csi_info_t)
+├── 边缘处理 (edge_processing.c, ADR-039)
+└── UDP 发送 (stream_sender.c)
+    └── 目标: 主机 IP:5006
 ```
 
-#### 5.3.2 JSON 模式输出示例
+### 5.2 下游消费者
 
-```json
-{
-  "timestamp": "2026-04-05T07:24:40.733Z",
-  "elapsedMs": 120000,
-  "totalFrames": 1500,
-  "nodes": [
-    {
-      "nodeId": 1,
-      "address": "192.168.1.105",
-      "channel": 5,
-      "freqMhz": 2432,
-      "rssi": -45,
-      "noiseFloor": -95,
-      "fps": 12.5,
-      "nSubcarriers": 64,
-      "frameCount": 1500,
-      "classification": {
-        "nullCount": 2,
-        "dynamicCount": 3,
-        "reflectorCount": 5,
-        "staticCount": 45,
-        "nullPercent": 4.0
-      },
-      "vitals": {
-        "presence": true,
-        "presenceScore": 0.85,
-        "motionEnergy": 0.32,
-        "breathingRate": 16.0,
-        "heartrate": 72.0,
-        "nPersons": 1,
-        "fall": false
-      }
-    }
-  ],
-  "crossNode": {
-    "correlation": "0.823",
-    "phaseCoherence": "0.912",
-    "los": "LINE-OF-SIGHT",
-    "sharedNulls": 1,
-    "uniqueNulls0": 1,
-    "uniqueNulls1": 0
-  }
-}
+| 消费者 | 交互方式 | 用途 |
+|--------|----------|------|
+| rf-tomography.js | 独立运行 | RF 断层成像 |
+| room-fingerprint.js | 独立运行 | 房间状态指纹 |
+| sleep-monitor.js | 独立运行 | 睡眠质量监测 |
+| 用户/操作员 | 终端输出 | 实时监控 |
+| 外部系统 | JSON 输出 | 数据集成 |
+
+### 5.3 协议交互
+
+```
+┌─────────────┐      UDP/5006      ┌─────────────┐
+│  ESP32-S3   │ ─────────────────> │  rf-scan.js │
+│  (节点 1)   │   CSI 帧 (0xC5110001) │  (主机)     │
+└─────────────┘                    └─────────────┘
+                                          │
+                                          │ 分析/可视化
+                                          ↓
+                                   ┌─────────────┐
+                                   │  终端输出    │
+                                   │  JSON 输出   │
+                                   └─────────────┘
 ```
 
 ---
@@ -397,115 +295,136 @@ Elapsed: 120s | Total frames: 1500 | Nodes: 2
 
 ### 6.1 已知风险
 
-| 风险 | 严重程度 | 说明 | 缓解措施 |
-|------|---------|------|---------|
-| R1 - 单线程处理 | 中 | UDP 包处理在主线程，高帧率时可能丢包 | 已实现 50 帧历史缓冲区 |
-| R2 - 内存增长 | 中 | NodeState 历史缓冲区无上限 | historyMaxLen = 50 限制 |
-| R3 - 时钟漂移 | 低 | 多节点时间戳可能不同步 | 使用相对时间计算 FPS |
-| R4 - 防火墙阻挡 | 中 | Windows 可能阻挡 0.0.0.0 绑定 | CLI 提供 --bind 参数 |
+| 风险 | 严重程度 | 说明 |
+|------|----------|------|
+| 单通道限制 | 中 | 仅分析单一 WiFi 通道，无法利用频率分集 |
+| 阈值敏感 | 中 | 分类阈值 (NULL_THRESHOLD 等) 是硬编码的，可能需要根据环境调整 |
+| 内存增长 | 低 | NodeState 历史缓冲区固定 50 帧，但节点数量无上限 |
+| UDP 丢包 | 低 | 无重传机制，依赖 CSI 的高频采样冗余 |
+| Windows 防火墙 | 低 | 绑定 0.0.0.0 可能被防火墙阻止 |
 
 ### 6.2 边界条件
 
-| 边界 | 限制值 | 超出行为 |
-|------|--------|---------|
-| 最大子载波数 | 256 | 数组预分配大小 |
-| 历史缓冲区长度 | 50 帧 | 循环覆盖旧数据 |
-| 最大节点数 | 无硬限制 | Map 动态增长 |
-| 最小包大小 | 4 bytes | 魔术数检查失败 |
+| 边界 | 行为 |
+|------|------|
+| 无数据 | 显示 "no data yet" 等待提示 |
+| 单节点 | 跳过跨节点相关性分析 |
+| 子载波数不匹配 | 取最小长度进行相关性计算 |
+| 幅度全零 | 防止除零，maxAmp 设为 1 |
+| 历史不足 | 方差计算返回 0 |
 
 ### 6.3 改进建议
 
-#### 6.3.1 短期改进 (Low-hanging fruit)
+#### 6.3.1 高优先级
 
-1. **添加 WebSocket 输出模式**
+1. **自适应阈值**
    ```javascript
-   // 建议添加 --websocket 参数
-   // 支持浏览器实时可视化
+   // 建议: 基于环境噪声动态调整阈值
+   NULL_THRESHOLD = noiseFloor + 3 * noiseStd;
    ```
 
-2. **支持配置文件**
-   ```javascript
-   // 建议支持 --config 参数
-   // 阈值常量可配置化
-   ```
+2. **多通道支持**
+   - 参考 `rf-scan-multifreq.js` (ADR-073) 实现频率分集
+   - 融合 6 个通道的数据进行 null 填充
 
-3. **添加数据导出功能**
-   ```javascript
-   // 建议添加 --output 参数
-   // 支持保存为 .csi.jsonl 格式
-   ```
+3. **持久化存储**
+   - 添加 `--output` 选项保存原始 CSI 数据
+   - 支持后续离线分析
 
-#### 6.3.2 中期改进
+#### 6.3.2 中优先级
 
-1. **多线程处理**
-   - 使用 Worker Threads 处理 CSI 解析
-   - 避免主线程阻塞影响 UDP 接收
+4. **Web 可视化**
+   - 将 ASCII 可视化升级为 WebSocket 实时图表
+   - 使用 D3.js 或 Chart.js 绘制频谱图
 
-2. **持久化存储**
-   - 集成 SQLite 存储历史数据
-   - 支持时间序列查询
+5. **异常检测**
+   - 添加统计异常检测 (3-sigma 规则)
+   - 识别突发的 RF 干扰
 
-3. **增强可视化**
-   - 集成 blessed-contrib 图表库
-   - 实时频谱瀑布图
+6. **配置热加载**
+   - 支持 SIGHUP 信号重新加载阈值配置
+   - 无需重启即可调整参数
 
-#### 6.3.3 长期改进
+#### 6.3.3 低优先级
 
-1. **与 rf-scan-multifreq.js 合并**
-   - 统一代码库，通过参数切换模式
-   - 减少维护负担
+7. **多播支持**
+   - 支持监听多播地址，实现多客户端同时接收
 
-2. **Web 界面**
-   - 内嵌 HTTP 服务器
-   - 浏览器访问实时仪表板
+8. **性能优化**
+   - 使用 TypedArray 批量操作替代循环
+   - 考虑 WebAssembly 加速相关性计算
 
 ### 6.4 测试建议
 
 ```bash
-# 单元测试建议
-npm test -- rf-scan.test.js
+# 单元测试场景
+1. 模拟 CSI 帧注入测试
+2. 边界条件测试 (空数据、单节点、最大子载波)
+3. 长时间运行稳定性测试 (内存泄漏)
+4. 多节点并发测试
 
-# 集成测试建议
-node scripts/rf-scan.js --duration 30 --json > test_output.json
-jq '.nodes | length' test_output.json
-
-# 性能测试建议
-node scripts/benchmark-rf-scan.js --mode throughput
+# 集成测试场景
+1. 与 ESP32 固件端到端测试
+2. 与 rf-tomography.js 数据一致性验证
+3. 与 room-fingerprint.js 特征提取对比
 ```
 
 ---
 
 ## 七、附录
 
-### 7.1 相关 ADR 摘要
+### 7.1 运行示例
 
-#### ADR-018: CSI 二进制帧格式
-- 定义了 0xC5110001 魔术数
-- 20 字节头部 + I/Q 数据
-- 小端字节序
+```bash
+# 基本用法
+$ node scripts/rf-scan.js
+RuView RF Scanner listening on 0.0.0.0:5006
+Waiting for CSI frames from ESP32 nodes...
 
-#### ADR-073: 多频网格扫描
-- 6 信道扫描 (1, 3, 5, 6, 9, 11)
-- 250ms 驻留时间
-- 频率分集消除 null zones
+# 30 秒定时扫描
+$ node scripts/rf-scan.js --duration 30 --json > scan-result.json
 
-#### ADR-039: ESP32 边缘智能
-- Vitals 包格式 (0xC5110002)
-- 呼吸率/心率/运动能量提取
-- 1Hz 发送频率
+# 指定端口和绑定地址
+$ node scripts/rf-scan.js --port 5007 --bind 192.168.1.20
+```
 
-#### ADR-069: Cognitum Seed CSI 管道
-- Feature 包格式 (0xC5110003)
-- 8 维特征向量
-- 支持 kNN 搜索
+### 7.2 输出示例
 
-### 7.2 术语表
+**ASCII 模式:**
+```
+=== RUVIEW RF SCAN -- Channel 5 (2432 MHz) ===
+Node 1 (192.168.1.105) | 12.5 fps | RSSI -45 dBm | Noise -95 dBm
+Spectrum: ▁▂▃▄▅▆▇█▇▅▃▁_▁▃▅▆█▇▅▃▁▁▃▅▆█▇▅▃▁▁▃▅▆█▇▅▃▁
+Type:     ........^^..____..^^#^^..____..^^....^^#^^..____
+          . wall  ^ person  # reflector  _ null(metal)
 
-| 术语 | 说明 |
-|------|------|
-| CSI | Channel State Information，信道状态信息 |
-| RSSI | Received Signal Strength Indicator，接收信号强度指示 |
-| I/Q | In-phase/Quadrature，同相/正交分量 |
-| OFDM | Orthogonal Frequency Division Multiplexing，正交频分复用 |
-| Null Zone | 信号衰减区域，通常由金属物体造成 |
-| LOS | Line of Sight，视距传播 |
+Objects: 5 null zones (metal) | 3 dynamic (person/motion) | 2 strong reflectors | 45 static
+```
+
+**JSON 模式:**
+```json
+{
+  "timestamp": "2026-04-05T07:35:40.585Z",
+  "elapsedMs": 15000,
+  "totalFrames": 187,
+  "nodes": [{
+    "nodeId": 1,
+    "channel": 5,
+    "freqMhz": 2432,
+    "fps": 12.47,
+    "classification": {
+      "nullCount": 5,
+      "dynamicCount": 3,
+      "reflectorCount": 2,
+      "staticCount": 45
+    }
+  }]
+}
+```
+
+### 7.3 相关文档
+
+- ADR-018: ESP32 CSI 二进制帧格式
+- ADR-039: ESP32 边缘智能管道
+- ADR-073: 多频网格扫描
+- ADR-077: 新型 RF 感知应用
