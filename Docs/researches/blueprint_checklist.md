@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:55:24 +0800
+Generated at: 2026-04-05 07:55:29 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1049,7 +1049,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/services/rssi.service.ts
 - [x] [FILE] ui/mobile/src/services/rssi.service.web.ts
 - [x] [FILE] ui/mobile/src/services/simulation.service.ts
-- [ ] [FILE] ui/mobile/src/services/ws.service.ts
+- [x] [FILE] ui/mobile/src/services/ws.service.ts
 - [x] [FILE] ui/mobile/src/stores/matStore.ts
 - [x] [FILE] ui/mobile/src/stores/poseStore.ts
 - [x] [FILE] ui/mobile/src/stores/settingsStore.ts
@@ -1071,7 +1071,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/tsconfig.json
 - [x] [FILE] ui/observatory/js/convergence-engine.js
 - [x] [FILE] ui/observatory/js/demo-data.js
-- [ ] [FILE] ui/observatory/js/figure-pool.js
+- [x] [FILE] ui/observatory/js/figure-pool.js
 - [x] [FILE] ui/observatory/js/holographic-panel.js
 - [x] [FILE] ui/observatory/js/hud-controller.js
 - [x] [FILE] ui/observatory/js/main.js
@@ -1086,13 +1086,13 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/pose-fusion/build.sh
 - [x] [FILE] ui/pose-fusion/js/canvas-renderer.js
 - [x] [FILE] ui/pose-fusion/js/cnn-embedder.js
-- [ ] [FILE] ui/pose-fusion/js/csi-simulator.js
+- [x] [FILE] ui/pose-fusion/js/csi-simulator.js
 - [ ] [FILE] ui/pose-fusion/js/fusion-engine.js
 - [ ] [FILE] ui/pose-fusion/js/main.js
 - [ ] [FILE] ui/pose-fusion/js/pose-decoder.js
 - [ ] [FILE] ui/pose-fusion/js/video-capture.js
 - [x] [FILE] ui/pose-fusion/pkg/ruvector-attention/package.json
-- [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_browser.js
+- [x] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_browser.js
 - [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm.d.ts
 - [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm.js
 - [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm_bg.wasm.d.ts
