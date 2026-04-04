@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:58:05 +0800
+Generated at: 2026-04-05 07:59:14 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1114,7 +1114,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/utils/mock-server.js
 - [ ] [FILE] ui/utils/pose-renderer.js
 - [ ] [FILE] v1/__init__.py
-- [ ] [FILE] v1/data/proof/generate_reference_signal.py
+- [x] [FILE] v1/data/proof/generate_reference_signal.py
 - [ ] [FILE] v1/data/proof/sample_csi_data.json
 - [x] [FILE] v1/data/proof/sample_csi_meta.json
 - [ ] [FILE] v1/data/proof/verify.py
