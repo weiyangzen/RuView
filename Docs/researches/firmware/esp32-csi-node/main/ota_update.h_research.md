@@ -1,187 +1,176 @@
 # ota_update.h 深度研究文档
 
-## 1. 场景与职责
+## 场景与职责
 
-`ota_update.h` 是 ESP32-S3 CSI Node OTA 更新子系统的公共接口头文件，定义了：
+`ota_update.h` 是 ESP32-S3 CSI 节点 OTA (Over-The-Air) 固件更新模块的公共接口头文件，定义了 OTA 服务初始化函数声明。该头文件作为 OTA 子系统与应用程序其他模块之间的契约，特别是支持 WASM 上传模块复用 OTA HTTP 服务器。
 
-- **初始化 API**：启动 HTTP OTA 服务器
-- **扩展初始化 API**：返回 HTTP 句柄供其他模块复用
-- **端口常量**：OTA 服务监听端口（8032）
+**核心定位**: OTA 接口契约 + HTTP 服务器句柄导出
 
-### 设计目标
-1. **简单接口**：单一函数启动完整 OTA 服务
-2. **可扩展性**：HTTP 句柄暴露供 WASM 上传等模块复用
-3. **向后兼容**：保留旧版 `ota_update_init()` 接口
+## 功能点目的
 
-## 2. 功能点目的
+### 1. 初始化接口声明
+提供两个初始化函数：
+- `ota_update_init()`: 简化初始化，不返回服务器句柄
+- `ota_update_init_ex()`: 完整初始化，返回 HTTP 服务器句柄供其他模块使用
 
-### 2.1 初始化 API
+### 2. HTTP 服务器共享
+通过 `ota_update_init_ex()` 导出 `httpd_handle_t`，使 WASM 上传模块能够在同一端口（8032）注册额外的 URI 处理器，避免启动多个 HTTP 服务器。
 
+### 3. 模块解耦
+头文件仅暴露初始化接口，隐藏内部实现细节：
+- 端口号（8032）在实现中定义
+- URI 路径（/ota, /ota/status）在实现中定义
+- 认证机制（PSK）在实现中定义
+
+## 具体技术实现
+
+### API 接口
+
+**简化初始化**:
 ```c
 esp_err_t ota_update_init(void);
 ```
-- **功能**：启动 OTA HTTP 服务器（端口 8032）
-- **返回**：ESP_OK 成功，其他错误码失败
-- **端点**：自动注册 `/ota/status` 和 `/ota`
+- 功能: 启动 OTA HTTP 服务器
+- 返回: `ESP_OK` 成功
+- 使用场景: 仅需 OTA 功能，无需与其他模块共享服务器
 
-### 2.2 扩展初始化 API
-
+**扩展初始化**:
 ```c
 esp_err_t ota_update_init_ex(void **out_server);
 ```
-- **功能**：同 `ota_update_init()`，但返回 HTTP 句柄
-- **参数**：`out_server` - 输出 HTTP 服务器句柄
-- **用途**：允许 `wasm_upload.c` 注册额外端点
+- 参数: `out_server` - 输出 HTTP 服务器句柄（可为 NULL）
+- 返回: `ESP_OK` 成功
+- 使用场景: 需要与其他模块（如 WASM）共享 HTTP 服务器
 
-**使用模式**：
+### 头文件保护
 ```c
-httpd_handle_t ota_server = NULL;
-esp_err_t ret = ota_update_init_ex(&ota_server);
-if (ret == ESP_OK && ota_server != NULL) {
-    wasm_upload_register(ota_server);  // 复用同一服务器
-}
+#ifndef OTA_UPDATE_H
+#define OTA_UPDATE_H
+
+#include "esp_err.h"
+
+// API 声明...
+
+#endif /* OTA_UPDATE_H */
 ```
 
-## 3. 具体技术实现
+### 类型依赖
+- `esp_err.h` - `esp_err_t` 错误码类型
+- `void **` - HTTP 服务器句柄的不透明指针
 
-### 3.1 端口配置
+## 关键代码路径与文件引用
 
+### 包含的头文件
 ```c
-#define OTA_PORT 8032
+#include "esp_err.h"   // ESP-IDF 错误码
 ```
 
-**选择理由**：
-- 非特权端口（>1024），无需 root 权限
-- 与常见服务不冲突（HTTP 80, HTTPS 443）
-- 易于防火墙规则配置
+### 被包含关系
 
-### 3.2 端点注册
+**直接包含此头文件的源文件**:
+- `ota_update.c` - 实现文件
+- `main.c` - 调用 `ota_update_init_ex()`
+- `wasm_upload.h` - 引用 HTTP 服务器句柄类型
 
-实现层自动注册：
-```c
-httpd_uri_t status_uri = {
-    .uri      = "/ota/status",
-    .method   = HTTP_GET,
-    .handler  = ota_status_handler,
-    .user_ctx = NULL,
-};
-httpd_register_uri_handler(server, &status_uri);
+### 使用场景
 
-httpd_uri_t upload_uri = {
-    .uri      = "/ota",
-    .method   = HTTP_POST,
-    .handler  = ota_upload_handler,
-    .user_ctx = NULL,
-};
-httpd_register_uri_handler(server, &upload_uri);
-```
-
-## 4. 关键代码路径与文件引用
-
-### 4.1 引用关系
-
-```
-ota_update.h
-    ↑
-    ├── ota_update.c       # 实现文件
-    └── main.c             # 系统初始化调用
-```
-
-### 4.2 主程序集成
-
-```c
-// main.c:200-209
-httpd_handle_t ota_server = NULL;
-#ifndef CONFIG_CSI_MOCK_SKIP_WIFI_CONNECT
-    esp_err_t ota_ret = ota_update_init_ex(&ota_server);
-    if (ota_ret != ESP_OK) {
-        ESP_LOGW(TAG, "OTA server init failed: %s", esp_err_to_name(ota_ret));
-    }
-#else
-    esp_err_t ota_ret = ESP_ERR_NOT_SUPPORTED;
-    ESP_LOGI(TAG, "Mock CSI mode: skipping OTA server");
-#endif
-```
-
-## 5. 依赖与外部交互
-
-### 5.1 标准库依赖
-
-```c
-#include "esp_err.h"  // ESP-IDF 错误码
-```
-
-### 5.2 与 wasm_upload 协作
-
-```c
-// wasm_upload.h
-#include "esp_http_server.h"
-esp_err_t wasm_upload_register(httpd_handle_t server);
-
-// 使用 OTA 服务器句柄注册 WASM 端点
-// POST   /wasm/upload
-// GET    /wasm/list
-// POST   /wasm/start/:id
-// POST   /wasm/stop/:id
-// DELETE /wasm/:id
-```
-
-## 6. 风险、边界与改进建议
-
-### 6.1 接口契约
-
-| 方面 | 当前行为 | 风险 |
+| 函数 | 使用位置 | 用途 |
 |------|----------|------|
-| 多次初始化 | 未定义 | 可能创建多个服务器实例 |
-| NULL 参数 | 未检查 | `ota_update_init_ex(NULL)` 可能崩溃 |
-| 句柄生命周期 | 与 OTA 模块绑定 | 过早使用可能导致空指针 |
+| `ota_update_init_ex()` | `main.c:202` | 初始化 OTA 并获取服务器句柄 |
+| `out_server` 参数 | `main.c:217` | 传递给 `wasm_upload_register()` |
 
-### 6.2 改进建议
+### 调用流程
 
-1. **幂等初始化**：
+```
+main.c
+├── ota_update_init_ex(&ota_server)
+│   └── 启动 HTTP 服务器，返回句柄
+├── wasm_runtime_init()
+│   └── 初始化 WASM 运行时
+└── wasm_upload_register(ota_server)
+    └── 在 OTA 服务器上注册 WASM URI 处理器
+        ├── POST /wasm/upload
+        ├── GET /wasm/list
+        ├── POST /wasm/start/*
+        ├── POST /wasm/stop/*
+        └── DELETE /wasm/*
+```
+
+## 依赖与外部交互
+
+### ESP-IDF 依赖
+- `esp_err.h` - 错误码定义
+
+### 无项目内依赖
+作为基础服务头文件，不依赖项目内其他模块。
+
+### 外部模块使用
+- `wasm_upload.c` - 复用 OTA HTTP 服务器
+
+## 风险、边界与改进建议
+
+### 已知风险
+
+1. **句柄类型不透明**
+   - 风险: `void **` 类型丢失类型安全
+   - 实际: 实际类型为 `httpd_handle_t`，在实现文件中转换
+
+2. **生命周期管理**
+   - 风险: 导出的句柄在 OTA 模块外使用，生命周期需协调
+   - 现状: HTTP 服务器生命周期与系统相同，无问题
+
+### 边界条件
+
+| 场景 | 处理 |
+|------|------|
+| `out_server = NULL` | 等效于 `ota_update_init()` |
+| 服务器启动失败 | 返回错误码，`*out_server = NULL` |
+
+### 改进建议
+
+1. **显式类型定义**
    ```c
-   // 建议：多次调用安全
-   static bool s_initialized = false;
-   if (s_initialized) {
-       return ESP_OK;  // 或 ESP_ERR_INVALID_STATE
-   }
+   // 使用前置声明提供类型安全
+   struct httpd_data;
+   typedef struct httpd_data *ota_httpd_handle_t;
+   
+   esp_err_t ota_update_init_ex(ota_httpd_handle_t *out_server);
    ```
 
-2. **参数验证**：
+2. **服务器配置选项**
    ```c
-   // 建议：检查 NULL 参数
-   if (out_server == NULL) {
-       return ESP_ERR_INVALID_ARG;
-   }
-   ```
-
-3. **关闭接口**：
-   ```c
-   // 建议：添加关闭接口
-   esp_err_t ota_update_stop(void);
-   ```
-
-4. **配置化端口**：
-   ```c
-   // 建议：运行时配置端口
    typedef struct {
-       uint16_t port;
-       uint8_t max_clients;
-       uint32_t timeout_ms;
+       uint16_t port;              // 默认 8032
+       uint8_t max_handlers;       // 默认 12
+       uint32_t recv_timeout_sec;  // 默认 30
+       bool auth_required;         // 默认 true
    } ota_config_t;
    
-   esp_err_t ota_update_init_with_config(const ota_config_t *config);
+   esp_err_t ota_update_init_with_config(const ota_config_t *config,
+                                          void **out_server);
    ```
 
-5. **状态查询**：
+3. **服务器状态查询**
    ```c
-   // 建议：添加运行状态查询
-   typedef struct {
-       bool running;
-       uint16_t port;
-       uint32_t total_requests;
-       uint32_t failed_requests;
-   } ota_status_t;
+   typedef enum {
+       OTA_SERVER_STOPPED,
+       OTA_SERVER_RUNNING,
+       OTA_SERVER_ERROR,
+   } ota_server_state_t;
    
-   esp_err_t ota_update_get_status(ota_status_t *status);
+   ota_server_state_t ota_update_get_state(void);
+   ```
+
+4. **优雅关闭接口**
+   ```c
+   esp_err_t ota_update_stop(void);
+   // 关闭 HTTP 服务器，释放资源
+   ```
+
+5. **URI 注册辅助函数**
+   ```c
+   esp_err_t ota_register_uri_handler(const char *uri, 
+                                       httpd_method_t method,
+                                       httpd_uri_func_t handler);
+   // 简化其他模块注册 URI
    ```
