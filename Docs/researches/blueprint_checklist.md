@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:26:05 +0800
+Generated at: 2026-04-05 07:26:10 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -875,7 +875,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/types.rs
 - [x] [FILE] scripts/apnea-detector.js
 - [x] [FILE] scripts/benchmark-model.py
-- [ ] [FILE] scripts/benchmark-rf-scan.js
+- [x] [FILE] scripts/benchmark-rf-scan.js
 - [ ] [FILE] scripts/benchmark-ruvllm.js
 - [ ] [FILE] scripts/benchmark-wiflow.js
 - [ ] [FILE] scripts/check_health.py
@@ -885,7 +885,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] scripts/deep-scan.js
 - [ ] [FILE] scripts/device-fingerprint.js
 - [x] [FILE] scripts/esp32_wasm_test.py
-- [ ] [FILE] scripts/gait-analyzer.js
+- [x] [FILE] scripts/gait-analyzer.js
 - [ ] [FILE] scripts/gcloud-train.sh
 - [ ] [FILE] scripts/generate-witness-bundle.sh
 - [ ] [FILE] scripts/generate_nvs_matrix.py
@@ -897,7 +897,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] scripts/mesh-graph-transformer.js
 - [ ] [FILE] scripts/mincut-person-counter.js
 - [ ] [FILE] scripts/mmwave_fusion_bridge.py
-- [ ] [FILE] scripts/passive-radar.js
+- [x] [FILE] scripts/passive-radar.js
 - [ ] [FILE] scripts/provision.py
 - [ ] [FILE] scripts/publish-huggingface.py
 - [ ] [FILE] scripts/publish-huggingface.sh
@@ -905,7 +905,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] scripts/qemu-cli.sh
 - [ ] [FILE] scripts/qemu-esp32s3-test.sh
 - [ ] [FILE] scripts/qemu-mesh-test.sh
-- [ ] [FILE] scripts/qemu-snapshot-test.sh
+- [x] [FILE] scripts/qemu-snapshot-test.sh
 - [ ] [FILE] scripts/qemu_swarm.py
 - [ ] [FILE] scripts/release-v0.5.4.sh
 - [ ] [FILE] scripts/rf-scan-multifreq.js
