@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:59:30 +0800
+Generated at: 2026-04-05 07:59:35 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1102,7 +1102,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/services/data-processor.js
 - [x] [FILE] ui/services/health.service.js
 - [x] [FILE] ui/services/model.service.js
-- [ ] [FILE] ui/services/pose.service.js
+- [x] [FILE] ui/services/pose.service.js
 - [ ] [FILE] ui/services/sensing.service.js
 - [ ] [FILE] ui/services/stream.service.js
 - [ ] [FILE] ui/services/training.service.js
@@ -1117,7 +1117,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/data/proof/generate_reference_signal.py
 - [x] [FILE] v1/data/proof/sample_csi_data.json
 - [x] [FILE] v1/data/proof/sample_csi_meta.json
-- [ ] [FILE] v1/data/proof/verify.py
+- [x] [FILE] v1/data/proof/verify.py
 - [ ] [FILE] v1/scripts/api_test_results_20250607_122720.json
 - [ ] [FILE] v1/scripts/api_test_results_20250607_122856.json
 - [ ] [FILE] v1/scripts/api_test_results_20250607_123111.json
@@ -1193,7 +1193,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] v1/src/testing/__init__.py
 - [ ] [FILE] v1/src/testing/mock_csi_generator.py
 - [ ] [FILE] v1/src/testing/mock_pose_generator.py
-- [ ] [FILE] v1/test_application.py
+- [x] [FILE] v1/test_application.py
 - [ ] [FILE] v1/test_auth_rate_limit.py
 - [ ] [FILE] v1/tests/e2e/test_healthcare_scenario.py
 - [ ] [FILE] v1/tests/fixtures/api_client.py
