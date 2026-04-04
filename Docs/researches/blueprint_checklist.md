@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:51:34 +0800
+Generated at: 2026-04-05 05:51:39 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -266,8 +266,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/guidance-hooks.sh
 - [x] [FILE] .claude/helpers/health-monitor.sh
 - [x] [FILE] .claude/helpers/hook-handler.cjs
-- [ ] [FILE] .claude/helpers/intelligence.cjs
-- [ ] [FILE] .claude/helpers/learning-hooks.sh
+- [x] [FILE] .claude/helpers/intelligence.cjs
+- [x] [FILE] .claude/helpers/learning-hooks.sh
 - [x] [FILE] .claude/helpers/learning-optimizer.sh
 - [x] [FILE] .claude/helpers/learning-service.mjs
 - [x] [FILE] .claude/helpers/memory.js
@@ -280,7 +280,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/session.js
 - [x] [FILE] .claude/helpers/setup-mcp.sh
 - [x] [FILE] .claude/helpers/standard-checkpoint-hooks.sh
-- [ ] [FILE] .claude/helpers/statusline-hook.sh
+- [x] [FILE] .claude/helpers/statusline-hook.sh
 - [x] [FILE] .claude/helpers/statusline.cjs
 - [x] [FILE] .claude/helpers/statusline.js
 - [x] [FILE] .claude/helpers/swarm-comms.sh
@@ -290,7 +290,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/update-v3-progress.sh
 - [x] [FILE] .claude/helpers/v3-quick-status.sh
 - [x] [FILE] .claude/helpers/v3.sh
-- [ ] [FILE] .claude/helpers/validate-v3-config.sh
+- [x] [FILE] .claude/helpers/validate-v3-config.sh
 - [x] [FILE] .claude/helpers/worker-manager.sh
 - [x] [FILE] .claude/settings.json
 - [x] [FILE] .claude/settings.local.json
@@ -301,7 +301,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .github/workflows/ci.yml
 - [x] [FILE] .github/workflows/desktop-release.yml
 - [x] [FILE] .github/workflows/firmware-ci.yml
-- [ ] [FILE] .github/workflows/firmware-qemu.yml
+- [x] [FILE] .github/workflows/firmware-qemu.yml
 - [ ] [FILE] .github/workflows/security-scan.yml
 - [ ] [FILE] .github/workflows/update-submodules.yml
 - [ ] [FILE] .github/workflows/verify-pipeline.yml
