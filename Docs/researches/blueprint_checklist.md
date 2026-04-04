@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:35:48 +0800
+Generated at: 2026-04-05 06:35:53 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -590,9 +590,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/bin/aggregator.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/bridge.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/csi_frame.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/error.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/error.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/esp32/mod.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/esp32/quic_transport.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/esp32/quic_transport.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/esp32/secure_tdm.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/esp32/tdm.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/esp32_parser.rs
