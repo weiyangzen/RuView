@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:38:42 +0800
+Generated at: 2026-04-05 05:41:39 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -243,9 +243,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [DIR] wifi_densepose
 
 ## Files
-- [ ] [FILE] .claude-flow/.trend-cache.json
-- [ ] [FILE] .claude-flow/config.yaml
-- [ ] [FILE] .claude-flow/daemon-state.json
+- [x] [FILE] .claude-flow/.trend-cache.json
+- [x] [FILE] .claude-flow/config.yaml
+- [x] [FILE] .claude-flow/daemon-state.json
 - [ ] [FILE] .claude-flow/metrics/codebase-map.json
 - [ ] [FILE] .claude-flow/metrics/consolidation.json
 - [ ] [FILE] .claude-flow/metrics/learning.json
