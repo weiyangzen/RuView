@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:59:14 +0800
+Generated at: 2026-04-05 07:59:19 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1061,7 +1061,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/types/api.ts
 - [x] [FILE] ui/mobile/src/types/html.d.ts
 - [x] [FILE] ui/mobile/src/types/mat.ts
-- [ ] [FILE] ui/mobile/src/types/navigation.ts
+- [x] [FILE] ui/mobile/src/types/navigation.ts
 - [ ] [FILE] ui/mobile/src/types/react-native-wifi-reborn.d.ts
 - [ ] [FILE] ui/mobile/src/types/sensing.ts
 - [x] [FILE] ui/mobile/src/utils/colorMap.ts
@@ -1077,8 +1077,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/observatory/js/main.js
 - [x] [FILE] ui/observatory/js/nebula-background.js
 - [x] [FILE] ui/observatory/js/phase-constellation.js
-- [ ] [FILE] ui/observatory/js/pose-system.js
-- [ ] [FILE] ui/observatory/js/post-processing.js
+- [x] [FILE] ui/observatory/js/pose-system.js
+- [x] [FILE] ui/observatory/js/post-processing.js
 - [ ] [FILE] ui/observatory/js/presence-cartography.js
 - [x] [FILE] ui/observatory/js/scenario-props.js
 - [x] [FILE] ui/observatory/js/subcarrier-manifold.js
@@ -1089,13 +1089,13 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/pose-fusion/js/csi-simulator.js
 - [x] [FILE] ui/pose-fusion/js/fusion-engine.js
 - [x] [FILE] ui/pose-fusion/js/main.js
-- [ ] [FILE] ui/pose-fusion/js/pose-decoder.js
+- [x] [FILE] ui/pose-fusion/js/pose-decoder.js
 - [ ] [FILE] ui/pose-fusion/js/video-capture.js
 - [x] [FILE] ui/pose-fusion/pkg/ruvector-attention/package.json
 - [x] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_browser.js
 - [x] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm.d.ts
 - [x] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm.js
-- [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm_bg.wasm.d.ts
+- [x] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm_bg.wasm.d.ts
 - [x] [FILE] ui/pose-fusion/pkg/ruvector_cnn_wasm/package.json
 - [x] [FILE] ui/pose-fusion/pkg/ruvector_cnn_wasm/ruvector_cnn_wasm.js
 - [x] [FILE] ui/services/api.service.js
@@ -1115,7 +1115,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/utils/pose-renderer.js
 - [ ] [FILE] v1/__init__.py
 - [x] [FILE] v1/data/proof/generate_reference_signal.py
-- [ ] [FILE] v1/data/proof/sample_csi_data.json
+- [x] [FILE] v1/data/proof/sample_csi_data.json
 - [x] [FILE] v1/data/proof/sample_csi_meta.json
 - [ ] [FILE] v1/data/proof/verify.py
 - [ ] [FILE] v1/scripts/api_test_results_20250607_122720.json
@@ -1128,7 +1128,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] v1/scripts/test_websocket_streaming.py
 - [ ] [FILE] v1/scripts/validate-deployment.sh
 - [ ] [FILE] v1/scripts/validate-integration.sh
-- [ ] [FILE] v1/setup.py
+- [x] [FILE] v1/setup.py
 - [ ] [FILE] v1/src/__init__.py
 - [ ] [FILE] v1/src/api/__init__.py
 - [ ] [FILE] v1/src/api/dependencies.py
