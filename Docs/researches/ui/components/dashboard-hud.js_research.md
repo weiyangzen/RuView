@@ -3,89 +3,64 @@
 ## 1. 场景与职责
 
 ### 1.1 功能定位
-DashboardHUD 是 WiFi-DensePose 3D 可视化系统的**平视显示器 (Head-Up Display)** 组件，提供实时的系统状态、性能指标和检测信息的可视化展示。它以叠加层形式呈现在 3D 场景之上，采用科技感暗色主题设计。
+DashboardHUD 是 WiFi DensePose 3D 可视化系统的 HUD (Heads-Up Display) 叠加层组件，提供：
+- 实时连接状态指示
+- 系统性能监控 (FPS、延迟)
+- 检测统计 (人数、置信度)
+- 感知模式标识 (CSI/RSSI/Mock)
 
-### 1.2 核心职责
-- **连接状态显示**: WebSocket 连接状态（已连接/断开/连接中/错误）
-- **性能监控**: FPS 计数器、帧时间、延迟测量
-- **检测统计**: 检测到的人数、平均置信度
-- **数据源标识**: 区分实时数据与模拟数据
-- **感知模式**: 显示当前感知模式（CSI/RSSI/Mock）
-- **系统运行时间**: 显示连接持续时长
+### 1.2 在系统中的位置
+- **调用方**: `ui/viz.html` - 3D 可视化主页面
+- **依赖**: 无外部库依赖，纯原生 DOM API
+- **相关组件**: `scene.js`, `body-model.js`, `environment.js`
 
-### 1.3 在系统架构中的位置
-```
-┌─────────────────────────────────────────────────────────────┐
-│                WiFi DensePose 3D Visualization              │
-├─────────────────────────────────────────────────────────────┤
-│  viz.html                                                   │
-│       └── #viz-container (主容器)                           │
-│               ├── Scene (3D 场景层)                         │
-│               │       ├── Environment                       │
-│               │       ├── BodyModelManager                  │
-│               │       └── SignalVisualization               │
-│               │                                             │
-│               └── DashboardHUD (HUD 覆盖层)                 │
-│                       (pointer-events: none)                │
-└─────────────────────────────────────────────────────────────┘
-```
-
-### 1.4 调用方
-- **viz.html**: 主可视化页面，创建 HUD 实例并传入容器
-- **mainUpdate()**: 每帧调用 `tickFPS()` 和 `updateState()`
+### 1.3 核心职责
+| 职责 | 说明 |
+|------|------|
+| 数据源标识 | 区分真实数据(CSI)和模拟数据(Mock) |
+| 连接状态 | 显示 WebSocket 连接状态 |
+| 性能监控 | FPS 计数器、帧时间、消息计数 |
+| 检测统计 | 检测到的人数、平均置信度 |
+| 系统运行时间 | 显示会话持续时间 |
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 UI 布局区域
-| 区域 | 位置 | 显示内容 |
-|------|------|----------|
-| 数据源横幅 | 顶部中央 | MOCK DATA / REAL DATA - LIVE STREAM |
-| 连接信息 | 左上 | 状态点、连接状态、延迟、消息数、运行时间 |
-| 性能指标 | 右上 | FPS 计数器、帧时间 |
-| 检测信息 | 左下 | 人数、置信度条 |
-| 感知模式 | 右下 | CSI/RSSI/Mock 模式徽章 |
-| 控制提示 | 底部中央 | 鼠标操作提示 |
-| 角落装饰 | 四角 | 科技感边框线条 |
+### 2.1 数据源横幅 (Data Source Banner)
+区分真实数据和模拟数据，防止用户混淆：
+- **真实数据**: 绿色横幅 "REAL DATA - LIVE STREAM"
+- **模拟数据**: 橙色横幅 "MOCK DATA - DEMO MODE"
 
-### 2.2 状态指示器
-| 状态 | 视觉表现 | 含义 |
-|------|----------|------|
-| connected | 绿色圆点 + 发光 | WebSocket 已连接 |
-| disconnected | 灰色圆点 | WebSocket 未连接 |
-| connecting | 黄色闪烁圆点 | 正在建立连接 |
-| error | 红色发光圆点 | 连接错误 |
-
-### 2.3 FPS 颜色编码
-| 范围 | 颜色 | 含义 |
+### 2.2 连接状态指示
+四种状态的可视化：
+| 状态 | 颜色 | 动画 |
 |------|------|------|
-| ≥ 50 FPS | 绿色 (#00ff88) | 流畅 |
-| 25-49 FPS | 黄色 (#ffaa00) | 可接受 |
-| < 25 FPS | 红色 (#ff4444) | 卡顿 |
+| Connected | 绿色 (#00ff66) | 常亮 + 发光 |
+| Disconnected | 灰色 (#666) | 常亮 |
+| Connecting | 黄色 (#ffaa00) | 闪烁动画 |
+| Error | 红色 (#ff3344) | 常亮 + 发光 |
 
-### 2.4 数据源横幅
-| 类型 | 样式 | 用途 |
-|------|------|------|
-| Mock | 橙色渐变 + 静态 | 本地模拟数据 |
-| Real | 绿色渐变 + 脉冲动画 | 真实 CSI 数据 |
+### 2.3 FPS 监控
+- **高 FPS** (≥50): 绿色显示
+- **中 FPS** (25-49): 黄色显示
+- **低 FPS** (<25): 红色显示
+
+### 2.4 置信度条
+- 颜色渐变: 红色(低) → 黄色(中) → 绿色(高)
+- HSL 色彩空间: `hue = confidence * 120` (0=红, 60=黄, 120=绿)
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 类结构
-```javascript
-export class DashboardHUD {
-  constructor(container)     // 初始化，构建 DOM，缓存元素引用
-  _build()                   // 创建 HUD HTML 结构和样式
-  
-  updateState(newState)      // 更新状态并重新渲染
-  tickFPS()                  // 每帧调用，计算并更新 FPS
-  _render()                  // 根据 state 更新 DOM
-  
-  dispose()                  // 清理 DOM 和事件监听
-}
+### 3.1 组件架构
+```
+DashboardHUD
+├── State (状态对象)
+├── HUD Element (DOM 容器)
+├── Cached DOM References (缓存的 DOM 引用)
+└── FPS Tracking (FPS 追踪)
 ```
 
 ### 3.2 状态管理
@@ -94,28 +69,22 @@ this.state = {
   connectionStatus: 'disconnected',  // connected/disconnected/connecting/error
   isRealData: false,                 // 是否真实数据
   fps: 0,                            // 当前 FPS
-  confidence: 0,                     // 平均置信度 [0,1]
+  confidence: 0,                     // 检测置信度
   personCount: 0,                    // 检测到的人数
   sensingMode: 'Mock',               // CSI/RSSI/Mock
-  latency: 0,                        // 延迟（毫秒）
+  latency: 0,                        // 网络延迟(ms)
   messageCount: 0,                   // 接收消息数
-  uptime: 0                          // 运行时间（秒）
+  uptime: 0                          // 运行时间(秒)
 };
-
-// FPS 计算内部状态
-this._fpsFrames = [];       // 最近 1 秒的帧时间戳数组
-this._lastFpsUpdate = 0;    // 上次 FPS 更新时间
 ```
 
-### 3.3 关键算法
-
-#### 3.3.1 FPS 计算
+### 3.3 FPS 计算算法
 ```javascript
 tickFPS() {
   const now = performance.now();
   this._fpsFrames.push(now);
   
-  // 清理超过 1 秒的帧记录
+  // 保留最近 1 秒的帧记录
   while (this._fpsFrames.length > 0 && this._fpsFrames[0] < now - 1000) {
     this._fpsFrames.shift();
   }
@@ -123,266 +92,131 @@ tickFPS() {
   // 限制更新频率（最多 4 次/秒）
   if (now - this._lastFpsUpdate > 250) {
     this.state.fps = this._fpsFrames.length;
-    
-    // 计算平均帧时间
     const frameTime = this._fpsFrames.length > 1
       ? (now - this._fpsFrames[0]) / (this._fpsFrames.length - 1)
       : 0;
-    
-    this._lastFpsUpdate = now;
-    
-    // 更新 DOM
-    this._els.fps.textContent = `${this.state.fps} FPS`;
-    this._els.fps.className = 'hud-fps ' + (
-      this.state.fps >= 50 ? 'high' : 
-      this.state.fps >= 25 ? 'mid' : 'low'
-    );
-    this._els.frameTime.textContent = `${frameTime.toFixed(1)} ms`;
+    // 更新 DOM...
   }
 }
 ```
 
-#### 3.3.2 运行时间格式化
-```javascript
-// 输入: uptime (秒)
-// 输出: 格式化字符串
-const uptimeSec = Math.floor(state.uptime);
-
-if (uptimeSec < 60) {
-  return `${uptimeSec}s`;           // 例如: "45s"
-} else if (uptimeSec < 3600) {
-  const m = Math.floor(uptimeSec / 60);
-  const s = uptimeSec % 60;
-  return `${m}m ${s}s`;             // 例如: "5m 30s"
-} else {
-  const h = Math.floor(uptimeSec / 3600);
-  const m = Math.floor((uptimeSec % 3600) / 60);
-  return `${h}h ${m}m`;             // 例如: "2h 15m"
-}
+### 3.4 UI 布局结构
 ```
-
-#### 3.3.3 置信度条颜色映射
-```javascript
-// 颜色温度：红色(低) -> 黄色(中) -> 绿色(高)
-const confHue = state.confidence * 120;  // 0=红色, 60=黄色, 120=绿色
-this._els.confidenceFill.style.background = `hsl(${confHue}, 100%, 45%)`;
-```
-
-### 3.4 DOM 结构
-```html
-<div id="viz-hud">
-  <!-- 数据源横幅 -->
-  <div class="hud-banner mock" id="hud-banner">MOCK DATA</div>
-  
-  <!-- 角落装饰 -->
-  <div class="hud-corner tl"></div>
-  <div class="hud-corner tr"></div>
-  <div class="hud-corner bl"></div>
-  <div class="hud-corner br"></div>
-  
-  <!-- 左上：连接信息 -->
-  <div class="hud-top-left">
-    <div class="hud-row">
-      <span class="hud-status-dot disconnected" id="hud-status-dot"></span>
-      <span class="hud-value" id="hud-conn-status">Disconnected</span>
-    </div>
-    <div class="hud-row">
-      <span class="hud-label">Latency</span>
-      <span class="hud-value" id="hud-latency">-- ms</span>
-    </div>
-    <!-- ... -->
-  </div>
-  
-  <!-- 右上：FPS -->
-  <div class="hud-top-right">
-    <div class="hud-fps high" id="hud-fps">-- FPS</div>
-    <!-- ... -->
-  </div>
-  
-  <!-- 左下：检测信息 -->
-  <div class="hud-bottom-left">
-    <div class="hud-row">
-      <span class="hud-label">Persons</span>
-      <span class="hud-person-count hud-value" id="hud-person-count">0</span>
-    </div>
-    <!-- ... -->
-  </div>
-  
-  <!-- 右下：感知模式 -->
-  <div class="hud-bottom-right">
-    <div class="hud-mode-badge mock" id="hud-mode-badge">MOCK</div>
-    <!-- ... -->
-  </div>
-  
-  <!-- 控制提示 -->
-  <div class="hud-controls-hint">
-    Drag to orbit | Scroll to zoom | Right-click to pan
-  </div>
-</div>
+viz-hud (绝对定位覆盖层)
+├── hud-banner (顶部数据源横幅)
+├── hud-corner (四角装饰线)
+│   ├── tl (左上)
+│   ├── tr (右上)
+│   ├── bl (左下)
+│   └── br (右下)
+├── hud-top-left (左上信息区)
+│   ├── 连接状态
+│   ├── 延迟
+│   ├── 消息数
+│   └── 运行时间
+├── hud-top-right (右上 FPS)
+│   ├── FPS 数值
+│   └── 帧时间
+├── hud-bottom-left (左下检测信息)
+│   ├── 人数
+│   ├── 置信度百分比
+│   └── 置信度进度条
+├── hud-bottom-right (右下模式)
+│   ├── 感知模式徽章
+│   └── 产品名称
+└── hud-controls-hint (底部控制提示)
 ```
 
 ### 3.5 样式系统
+CSS-in-JS 方式，内联在组件中：
+- 使用 `pointer-events: none` 确保不阻挡 3D 场景交互
+- 等宽字体 (`'Courier New', 'Consolas', monospace`) 营造科技感
+- 绝对定位覆盖整个容器
+- 半透明背景和发光效果
 
-#### 3.5.1 CSS 变量策略
-组件使用内联 `<style>` 标签注入所有样式，采用：
-- **绝对定位**: 所有区域使用 `position: absolute` 布局
-- **pointer-events: none**: 允许点击穿透到 3D 场景
-- **CSS 动画**: `@keyframes pulse-green` 实现脉冲效果
-- **HSL 颜色**: 动态计算置信度条颜色
-
-#### 3.5.2 关键样式类
-```css
-/* 状态点 */
-.hud-status-dot.connected {
-  background: #00ff66;
-  box-shadow: 0 0 6px #00ff66;
+### 3.6 运行时间格式化
+```javascript
+const uptimeSec = Math.floor(state.uptime);
+if (uptimeSec < 60) {
+  return `${uptimeSec}s`;           // 秒
+} else if (uptimeSec < 3600) {
+  return `${Math.floor(uptimeSec / 60)}m ${uptimeSec % 60}s`;  // 分:秒
+} else {
+  return `${h}h ${m}m`;             // 时:分
 }
-.hud-status-dot.connecting {
-  background: #ffaa00;
-  animation: blink 1s infinite;
-}
-
-/* 数据源横幅 */
-.hud-banner.mock {
-  background: linear-gradient(90deg, rgba(180,100,0,0.85)..., ...);
-  border-bottom: 2px solid #ff8800;
-}
-.hud-banner.real {
-  background: linear-gradient(90deg, rgba(0,120,60,0.85)..., ...);
-  animation: pulse-green 2s ease-in-out infinite;
-}
-
-/* 模式徽章 */
-.hud-mode-badge.csi { background: rgba(0, 100, 200, 0.7); border-color: #0088ff; }
-.hud-mode-badge.rssi { background: rgba(100, 0, 200, 0.7); border-color: #8800ff; }
-.hud-mode-badge.mock { background: rgba(120, 80, 0, 0.7); border-color: #ff8800; }
 ```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 文件依赖图
+### 4.1 文件位置
 ```
-dashboard-hud.js
-└── viz.html (调用方)
-    ├── WebSocketClient (websocket-client.js)
-    ├── BodyModelManager (body-model.js)
-    └── DataProcessor (data-processor.js)
+/home/sansha/Github/RuView/ui/components/dashboard-hud.js
 ```
 
-### 4.2 关键代码位置
+### 4.2 关键类和方法
 
-| 功能 | 行号 | 代码片段 |
-|------|------|----------|
-| 构造函数 | 5-27 | `constructor(container)` |
-| DOM 构建 | 29-331 | `_build()` |
-| 状态更新 | 334-337 | `updateState(newState)` |
-| FPS 计算 | 340-364 | `tickFPS()` |
-| 渲染逻辑 | 366-422 | `_render()` |
-| 元素缓存 | 317-330 | `this._els = {...}` |
-| 清理 | 424-428 | `dispose()` |
+| 方法 | 行号 | 用途 |
+|------|------|------|
+| `constructor` | 5-27 | 初始化状态和构建 UI |
+| `_build` | 29-331 | 创建 DOM 结构和样式 |
+| `updateState` | 334-337 | 更新状态并触发渲染 |
+| `tickFPS` | 340-364 | 计算和更新 FPS |
+| `_render` | 366-422 | 根据状态更新 DOM |
+| `dispose` | 424-428 | 清理 DOM 元素 |
 
-### 4.3 调用链
+### 4.3 导出接口
+```javascript
+export class DashboardHUD { ... }
 ```
-viz.html
-    │
-    ├── import { DashboardHUD } from './components/dashboard-hud.js'
-    │
-    └── init()
-            │
-            ├── state.hud = new DashboardHUD(container)
-            │
-            └── mainUpdate(delta, elapsed)
-                    │
-                    ├── state.hud.tickFPS()
-                    │
-                    └── state.hud.updateState({
-                            connectionStatus: state.wsClient.state,
-                            isRealData: state.wsClient.isRealData && !state.isDemoMode,
-                            latency: wsMetrics.latency,
-                            messageCount: wsMetrics.messageCount,
-                            uptime: wsMetrics.uptime,
-                            personCount: state.bodyModelManager.getActiveCount(),
-                            confidence: state.bodyModelManager.getAverageConfidence(),
-                            sensingMode: state.isDemoMode ? 'Mock' : 'CSI'
-                        })
-```
-
-### 4.4 数据映射
-
-| State 字段 | 数据来源 | 说明 |
-|------------|----------|------|
-| connectionStatus | `wsClient.state` | WebSocket 连接状态 |
-| isRealData | `wsClient.isRealData` | 是否真实数据（非模拟） |
-| latency | `wsClient.getMetrics().latency` | 网络延迟 |
-| messageCount | `wsClient.getMetrics().messageCount` | 接收消息总数 |
-| uptime | `wsClient.getMetrics().uptime` | 连接持续时间 |
-| personCount | `bodyModelManager.getActiveCount()` | 活跃人体模型数 |
-| confidence | `bodyModelManager.getAverageConfidence()` | 平均检测置信度 |
-| sensingMode | 派生 | 根据 isDemoMode 决定 |
 
 ---
 
 ## 5. 依赖与外部交互
 
 ### 5.1 外部依赖
-| 依赖 | 类型 | 用途 |
+| 依赖 | 类型 | 说明 |
 |------|------|------|
-| DOM API | 浏览器原生 | 创建元素、操作样式 |
-| performance.now() | 浏览器原生 | 高精度时间戳用于 FPS 计算 |
-| ResizeObserver | 浏览器原生 | 监听容器尺寸变化（父组件使用） |
+| Browser APIs | 原生 | performance.now(), ResizeObserver |
+| DOM APIs | 原生 | document.createElement, querySelector |
 
 ### 5.2 输入数据格式
+
+#### 状态更新对象
 ```javascript
-// updateState 接受的 state 对象
 {
-  connectionStatus: 'connected' | 'disconnected' | 'connecting' | 'error',
-  isRealData: boolean,
-  fps: number,
-  confidence: number,      // 0.0 - 1.0
-  personCount: number,
-  sensingMode: 'CSI' | 'RSSI' | 'Mock',
-  latency: number,         // 毫秒
-  messageCount: number,
-  uptime: number           // 秒
+  connectionStatus: 'connected',  // string
+  isRealData: true,               // boolean
+  fps: 60,                        // number
+  confidence: 0.85,               // number (0-1)
+  personCount: 2,                 // number
+  sensingMode: 'CSI',             // 'CSI'|'RSSI'|'Mock'
+  latency: 25,                    // number (ms)
+  messageCount: 1523,             // number
+  uptime: 360                     // number (seconds)
 }
 ```
 
-### 5.3 数据流
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    Data Sources                             │
-│  ┌────────────────┐  ┌────────────────┐                     │
-│  │ WebSocketClient │  │ BodyModelManager│                    │
-│  │                │  │                │                     │
-│  │ - state        │  │ - models       │                     │
-│  │ - isRealData   │  │ - getActiveCount()                 │
-│  │ - getMetrics() │  │ - getAverageConfidence()           │
-│  └───────┬────────┘  └───────┬────────┘                     │
-└──────────┼──────────────────┼───────────────────────────────┘
-           │                  │
-           ▼                  ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    mainUpdate()                             │
-│              (viz.html, 每帧调用)                           │
-│                                                             │
-│  hud.tickFPS();                                             │
-│  hud.updateState({...});                                    │
-└─────────────────────────┬───────────────────────────────────┘
-                          │
-                          ▼
-┌─────────────────────────────────────────────────────────────┐
-│                   DashboardHUD                              │
-│              (dashboard-hud.js)                             │
-│                                                             │
-│  _render() ──► DOM 更新                                     │
-│    ├── 更新横幅 (mock/real)                                 │
-│    ├── 更新状态点 (connected/disconnected/...)             │
-│    ├── 更新 FPS 显示                                        │
-│    ├── 更新人数和置信度                                     │
-│    └── 更新模式徽章                                         │
-└─────────────────────────────────────────────────────────────┘
+### 5.3 使用示例
+```javascript
+import { DashboardHUD } from './components/dashboard-hud.js';
+
+const hud = new DashboardHUD(container);
+
+// 每帧调用
+hud.tickFPS();
+
+// 更新状态
+hud.updateState({
+  connectionStatus: 'connected',
+  isRealData: true,
+  personCount: 2,
+  confidence: 0.85
+});
+
+// 清理
+hud.dispose();
 ```
 
 ---
@@ -391,148 +225,54 @@ viz.html
 
 ### 6.1 已知风险
 
-#### 6.1.1 性能问题
-```javascript
-// 当前：_render() 每次调用都更新多个 DOM 元素
-// 风险：高频更新（60fps）可能导致布局抖动
+| 风险 | 影响 | 缓解措施 |
+|------|------|----------|
+| 高频状态更新 | DOM 操作频繁导致性能下降 | 使用 requestAnimationFrame 批量更新 |
+| FPS 计算不准 | 后台标签页 FPS 为 0 | 使用 Page Visibility API 检测 |
+| 内存泄漏 | 重复创建 HUD 不清理 | dispose() 方法移除 DOM |
+| 样式冲突 | 与其他组件 CSS 冲突 | 使用特定 ID 前缀 |
 
-// 建议：使用 requestAnimationFrame 批量更新
-// 或使用虚拟 DOM 差异比较
-```
+### 6.2 边界条件
 
-#### 6.1.2 内存泄漏
-```javascript
-// dispose() 只移除 DOM 元素
-// 但 FPS 计算中的数组可能未清理
-
-// 建议：
-dispose() {
-  this._fpsFrames = [];  // 清空帧历史
-  // ... 现有清理逻辑
-}
-```
-
-#### 6.1.3 时区问题
-```javascript
-// uptime 基于 Date.now() 计算
-// 如果系统时间被调整，uptime 会异常
-
-// 建议：使用 performance.now() 或 monotonic clock
-```
-
-### 6.2 边界情况
-
-| 场景 | 当前行为 | 潜在问题 |
-|------|----------|----------|
-| FPS 计算开始时 | 显示 "-- FPS" | 正常 |
-| 置信度 > 1 或 < 0 | HSL 计算异常 | 颜色显示错误 |
-| 长时间运行 (>24h) | 显示 "24h+" | 可能溢出 |
-| 容器尺寸为 0 | 布局异常 | 文字重叠 |
-| 快速状态切换 | DOM 频繁更新 | 性能下降 |
+1. **FPS 为 0**: 显示 "-- FPS"
+2. **延迟为 0**: 显示 "-- ms"
+3. **置信度为 0**: 进度条宽度 0%，显示 "0%"
+4. **人数为 0**: 灰色显示，大于 0 时绿色
+5. **运行时间为 0**: 显示 "0s"
 
 ### 6.3 改进建议
 
-#### 6.3.1 功能增强
-1. **历史图表**: 添加 FPS 和延迟的历史趋势图
-   ```javascript
-   // 使用 Canvas 绘制迷你图表
-   this._drawMiniChart(canvas, historyData);
-   ```
+#### 6.3.1 性能优化
+- **批量更新**: 使用 requestAnimationFrame 合并多次状态更新
+- **虚拟 DOM**: 引入轻量级虚拟 DOM 库
+- **CSS 变量**: 使用 CSS 自定义属性减少内联样式操作
 
-2. **告警系统**: 低 FPS 或高延迟时视觉告警
-   ```javascript
-   if (fps < 20 || latency > 500) {
-     this._showAlert('Performance degraded');
-   }
-   ```
+#### 6.3.2 功能增强
+- **历史图表**: 添加 FPS、延迟、置信度的历史趋势图
+- **警报阈值**: 可配置的 FPS/延迟警报
+- **性能分析**: 集成 Performance API 收集详细指标
+- **导出报告**: 导出会话性能报告
 
-3. **可配置布局**: 允许用户自定义显示哪些指标
-   ```javascript
-   // 配置对象
-   this.config = {
-     showFPS: true,
-     showLatency: true,
-     showPersonCount: true,
-     // ...
-   };
-   ```
+#### 6.3.3 可访问性
+- **ARIA 标签**: 添加屏幕阅读器支持
+- **高对比度**: 支持高对比度模式
+- **字体大小**: 支持字体大小调整
 
-4. **键盘快捷键显示**: 扩展控制提示，显示快捷键
-   ```javascript
-   // "R: Reset Camera | D: Toggle Demo | C: Reconnect"
-   ```
+#### 6.3.4 代码改进
+- **TypeScript**: 添加类型定义
+- **配置化**: 将样式和阈值提取为配置
+- **单元测试**: 添加渲染测试
+- **主题系统**: 支持亮色/暗色主题切换
 
-#### 6.3.2 性能优化
-1. **节流更新**: 限制 _render 调用频率
-   ```javascript
-   _renderThrottled = throttle(this._render.bind(this), 100); // 最多 10fps
-   ```
+### 6.4 技术债务
+1. CSS 全部内联，难以维护和覆盖
+2. 缺乏配置选项，所有阈值硬编码
+3. 没有错误边界，状态更新失败无处理
+4. FPS 计算在后台标签页不准确
+5. 缺少对触摸设备的手势支持
 
-2. **CSS 变量**: 使用 CSS 自定义属性减少 JS 样式操作
-   ```css
-   :root {
-     --hud-fps-color: #00ff88;
-     --hud-confidence: 0.75;
-   }
-   ```
-
-3. **Web Workers**: FPS 计算移至 Worker 线程
-   ```javascript
-   // fps-worker.js
-   self.onmessage = (e) => {
-     const fps = calculateFPS(e.data.timestamps);
-     self.postMessage({ fps });
-   };
-   ```
-
-#### 6.3.3 代码质量
-1. **TypeScript 迁移**
-   ```typescript
-   type ConnectionStatus = 'connected' | 'disconnected' | 'connecting' | 'error';
-   type SensingMode = 'CSI' | 'RSSI' | 'Mock';
-   
-   interface HUDState {
-     connectionStatus: ConnectionStatus;
-     sensingMode: SensingMode;
-     // ...
-   }
-   ```
-
-2. **单元测试**
-   ```javascript
-   test('FPS calculation with 60 frames in 1 second', () => {
-     // 模拟 60 帧，间隔 16.67ms
-     // 期望 FPS = 60
-   });
-   ```
-
-3. **主题系统**
-   ```javascript
-   const THEMES = {
-     dark: { bg: '#0a0a1a', text: '#88ccff' },
-     light: { bg: '#ffffff', text: '#333333' },
-     highContrast: { ... }
-   };
-   ```
-
-### 6.4 相关文档
-- **ui/README.md**: UI 组件概述
-- **ui/viz.html**: 主可视化页面
-
----
-
-## 附录：代码统计
-
-| 指标 | 数值 |
-|------|------|
-| 总行数 | 429 行 |
-| JavaScript | ~185 行 |
-| CSS (内联) | ~215 行 |
-| HTML (内联) | ~70 行 |
-| 方法数 | 5 个 |
-| 外部依赖 | 0 个（纯原生 API） |
-
----
-
-*文档生成时间: 2026-04-05*
-*研究执行器: kimi (k2p5)*
+### 6.5 设计改进
+- 考虑使用 CSS Grid 替代绝对定位
+- 添加动画过渡效果使状态变化更平滑
+- 支持自定义布局配置
+- 添加迷你图表展示趋势

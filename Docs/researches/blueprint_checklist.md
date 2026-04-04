@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:48:07 +0800
+Generated at: 2026-04-05 07:48:17 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1001,7 +1001,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/components/ErrorBoundary.tsx
 - [x] [FILE] ui/mobile/src/components/GaugeArc.tsx
 - [x] [FILE] ui/mobile/src/components/HudOverlay.tsx
-- [ ] [FILE] ui/mobile/src/components/LoadingSpinner.tsx
+- [x] [FILE] ui/mobile/src/components/LoadingSpinner.tsx
 - [ ] [FILE] ui/mobile/src/components/ModeBadge.tsx
 - [ ] [FILE] ui/mobile/src/components/OccupancyGrid.tsx
 - [ ] [FILE] ui/mobile/src/components/SignalBar.tsx
@@ -1032,7 +1032,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/mobile/src/screens/MATScreen/index.tsx
 - [ ] [FILE] ui/mobile/src/screens/MATScreen/useMatBridge.ts
 - [x] [FILE] ui/mobile/src/screens/SettingsScreen/RssiToggle.tsx
-- [ ] [FILE] ui/mobile/src/screens/SettingsScreen/ServerUrlInput.tsx
+- [x] [FILE] ui/mobile/src/screens/SettingsScreen/ServerUrlInput.tsx
 - [ ] [FILE] ui/mobile/src/screens/SettingsScreen/ThemePicker.tsx
 - [ ] [FILE] ui/mobile/src/screens/SettingsScreen/index.tsx
 - [x] [FILE] ui/mobile/src/screens/VitalsScreen/BreathingGauge.tsx
