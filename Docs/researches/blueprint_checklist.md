@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 04:31:01 +0800
+Generated at: 2026-04-05 04:31:06 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -116,15 +116,15 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/esp32
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/benches
-- [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src
+- [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/alerting
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/api
-- [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection
+- [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/detection
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/domain
-- [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/integration
+- [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/integration
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/localization
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/ml
-- [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/tracking
+- [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/src/tracking
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-mat/tests
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn/benches
