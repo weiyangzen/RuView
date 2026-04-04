@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:50:31 +0800
+Generated at: 2026-04-05 07:50:36 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1034,7 +1034,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/screens/SettingsScreen/RssiToggle.tsx
 - [x] [FILE] ui/mobile/src/screens/SettingsScreen/ServerUrlInput.tsx
 - [x] [FILE] ui/mobile/src/screens/SettingsScreen/ThemePicker.tsx
-- [ ] [FILE] ui/mobile/src/screens/SettingsScreen/index.tsx
+- [x] [FILE] ui/mobile/src/screens/SettingsScreen/index.tsx
 - [x] [FILE] ui/mobile/src/screens/VitalsScreen/BreathingGauge.tsx
 - [x] [FILE] ui/mobile/src/screens/VitalsScreen/HeartRateGauge.tsx
 - [x] [FILE] ui/mobile/src/screens/VitalsScreen/MetricCard.tsx
@@ -1046,15 +1046,15 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/services/api.service.ts
 - [ ] [FILE] ui/mobile/src/services/rssi.service.android.ts
 - [ ] [FILE] ui/mobile/src/services/rssi.service.ios.ts
-- [ ] [FILE] ui/mobile/src/services/rssi.service.ts
+- [x] [FILE] ui/mobile/src/services/rssi.service.ts
 - [ ] [FILE] ui/mobile/src/services/rssi.service.web.ts
 - [ ] [FILE] ui/mobile/src/services/simulation.service.ts
 - [ ] [FILE] ui/mobile/src/services/ws.service.ts
 - [x] [FILE] ui/mobile/src/stores/matStore.ts
-- [ ] [FILE] ui/mobile/src/stores/poseStore.ts
+- [x] [FILE] ui/mobile/src/stores/poseStore.ts
 - [ ] [FILE] ui/mobile/src/stores/settingsStore.ts
 - [x] [FILE] ui/mobile/src/theme/ThemeContext.tsx
-- [ ] [FILE] ui/mobile/src/theme/colors.ts
+- [x] [FILE] ui/mobile/src/theme/colors.ts
 - [ ] [FILE] ui/mobile/src/theme/index.ts
 - [ ] [FILE] ui/mobile/src/theme/spacing.ts
 - [ ] [FILE] ui/mobile/src/theme/typography.ts
