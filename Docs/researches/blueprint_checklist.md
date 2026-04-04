@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:20:58 +0800
+Generated at: 2026-04-05 07:21:03 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -805,7 +805,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/qnt_interference_search.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/qnt_quantum_coherence.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ret_customer_flow.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ret_dwell_heatmap.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ret_dwell_heatmap.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ret_queue_length.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ret_shelf_engagement.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ret_table_turnover.rs
@@ -835,10 +835,10 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm/src/lib.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm/src/mat.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/Cargo.toml
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/adapter/linux_scanner.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/adapter/macos_scanner.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/adapter/mod.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/adapter/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/adapter/netsh_scanner.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/adapter/wlanapi_scanner.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/bssid.rs
@@ -847,9 +847,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/registry.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/result.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/error.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/lib.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/lib.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/attention_weighter.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/breathing_extractor.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/breathing_extractor.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/correlator.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/fingerprint_matcher.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/pipeline/mod.rs
