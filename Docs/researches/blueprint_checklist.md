@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:50:47 +0800
+Generated at: 2026-04-05 05:51:34 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -307,7 +307,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] .github/workflows/verify-pipeline.yml
 - [x] [FILE] .mcp.json
 - [x] [FILE] .swarm/schema.sql
-- [ ] [FILE] .swarm/state.json
+- [x] [FILE] .swarm/state.json
 - [x] [FILE] .vscode/launch.json
 - [x] [FILE] Makefile
 - [ ] [FILE] benchmark_baseline.json
