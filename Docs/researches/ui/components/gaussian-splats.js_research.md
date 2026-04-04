@@ -3,101 +3,90 @@
 ## 1. 场景与职责
 
 ### 1.1 功能定位
-gaussian-splats.js 是 WiFi-DensePose UI 的**3D 高斯溅射可视化渲染器**，用于在 SensingTab 中实时渲染 WiFi 信号场的 3D 分布。它使用 Three.js 的自定义 ShaderMaterial 实现高效的高斯点云渲染。
+GaussianSplatRenderer 是 WiFi 感知数据的可视化渲染器，使用 Three.js Points 和自定义 ShaderMaterial 实现 3D 高斯 splat 效果。它将 WiFi 信号特征映射为视觉元素：
+- **大小**: 信号方差/扰动幅度
+- **颜色**: 蓝色(安静) → 绿色(存在) → 红色(活跃运动)
+- **透明度**: 分类置信度
 
-### 1.2 核心职责
-- **信号场可视化**: 将 WiFi 信号强度映射为 3D 空间中的高斯点云
-- **人体干扰渲染**: 显示人体存在对信号场的干扰效果
-- **节点位置显示**: 显示 ESP32 节点和路由器的位置
-- **实时数据更新**: 根据 sensingService 的数据实时更新可视化
-- **交互控制**: 支持鼠标旋转和缩放查看
+### 1.2 在系统中的位置
+- **调用方**: `ui/components/SensingTab.js` - 感知标签页
+- **依赖**: Three.js (通过全局 window.THREE)
+- **相关组件**: `SensingTab.js`
 
-### 1.3 在系统架构中的位置
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    WiFi-DensePose UI                        │
-├─────────────────────────────────────────────────────────────┤
-│  app.js                                                     │
-│       └── SensingTab (SensingTab.js)                        │
-│               └── GaussianSplatRenderer (本模块)            │
-│                       ├── Three.js Scene                    │
-│                       ├── Signal Field Splats               │
-│                       ├── Body Blob (人体干扰)              │
-│                       └── Node Markers                      │
-└─────────────────────────────────────────────────────────────┘
-```
-
-### 1.4 调用方
-- **SensingTab.js**: 创建渲染器实例并传入数据
-- **LiveScreen/GaussianSplatWebView.tsx**: React Native 移动端使用
+### 1.3 核心职责
+| 职责 | 说明 |
+|------|------|
+| 信号场渲染 | 20×20 网格的信号强度可视化 |
+| 身体扰动云 | 64 个粒子组成的人体存在指示器 |
+| 节点标记 | ESP32/路由器位置标记 |
+| 呼吸动画 | 根据呼吸频率脉动 |
+| 交互控制 | 鼠标旋转和缩放 |
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 可视化元素
-| 元素 | 用途 | 视觉表现 |
-|------|------|----------|
-| 信号场点云 | 显示 WiFi 信号强度分布 | 20x20 网格上的彩色圆点 |
-| 人体干扰团 | 显示人体存在的影响 | 64 个点的动态云团 |
-| 路由器标记 | 显示 AP 位置 | 绿色球体 |
-| 节点标记 | 显示 ESP32 位置 | 彩色球体 |
-| 网格地面 | 空间参考 | GridHelper |
-| 房间边界 | 空间范围 | Box 线框 |
+### 2.1 信号场可视化
+在地板平面上渲染 20×20 = 400 个点，每个点表示该位置的 WiFi 信号特征：
+- **位置**: 网格布局，覆盖房间地面
+- **颜色**: 根据 signal_field.values 映射
+- **大小**: 与信号强度相关
+- **透明度**: 与信号活跃度相关
 
-### 2.2 颜色编码（信号场）
-| 值 | 颜色 | 含义 |
-|----|------|------|
-| 0.0 | 蓝色 | 信号安静 |
-| 0.25 | 青色 | 轻微变化 |
-| 0.5 | 绿色 | 检测到存在 |
-| 0.75 | 黄色 | 活跃运动 |
-| 1.0 | 红色 | 强烈干扰 |
+### 2.2 身体扰动云 (Body Blob)
+64 个粒子组成的球形云团，表示人体存在：
+- **位置**: 随机分布在球体内
+- **颜色**: 绿色(静止) / 红色(运动)
+- **透明度**: 基于 presence 检测置信度
+- **动画**: 呼吸频率脉动
 
-### 2.3 人体干扰团状态
-| 状态 | 颜色 | 动画 |
-|------|------|------|
-| 无人 | 透明 | 无 |
-| 静止 | 绿色 | 呼吸脉动 |
-| 活跃运动 | 红色 | 随机抖动 |
+### 2.3 节点标记
+- **路由器**: 绿色球体，位于中心
+- **ESP32 节点**: 青色球体，位置从数据更新
+- **多节点**: 支持动态添加/删除节点标记
+
+### 2.4 颜色编码
+```javascript
+// 蓝色(0) -> 青色(0.25) -> 绿色(0.5) -> 黄色(0.75) -> 红色(1)
+function valueToColor(v) {
+  if (v < 0.5) {
+    // 蓝色到绿色
+    r = 0;
+    g = v * 2;
+    b = 1 - v * 2;
+  } else {
+    // 绿色到红色
+    r = (v - 0.5) * 2;
+    g = 1 - (v - 0.5) * 2;
+    b = 0;
+  }
+}
+```
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 类结构
-```javascript
-export class GaussianSplatRenderer {
-  constructor(container, opts)   // 初始化场景、相机、渲染器
-  
-  // 场景构建
-  _createRoom(THREE)            // 创建网格和房间边界
-  _createFieldSplats(THREE)     // 创建信号场点云
-  _createNodeMarkers(THREE)     // 创建路由器和节点标记
-  _createBodyBlob(THREE)        // 创建人体干扰团
-  
-  // 交互
-  _setupMouseControls()         // 设置鼠标旋转和缩放
-  
-  // 数据更新
-  update(data)                  // 根据 sensing 数据更新可视化
-  
-  // 渲染循环
-  _animate()                    // 动画循环
-  
-  // 生命周期
-  resize(width, height)         // 调整尺寸
-  dispose()                     // 清理资源
-}
+### 3.1 类架构
+```
+GaussianSplatRenderer
+├── Scene (Three.js 场景)
+├── Camera (透视相机)
+├── Renderer (WebGL 渲染器)
+├── Room (网格和边界)
+├── Field Points (400 个信号场点)
+├── Body Blob (64 个身体扰动粒子)
+├── Node Markers (动态节点标记)
+└── Mouse Controls (鼠标交互)
 ```
 
-### 3.2 自定义着色器
+### 3.2 自定义 Shader
 
-#### 3.2.1 顶点着色器
+#### 顶点着色器
 ```glsl
-attribute float splatSize;      // 点的大小
-attribute vec3  splatColor;     // 点的颜色
-attribute float splatOpacity;   // 点的不透明度
+attribute float splatSize;
+attribute vec3  splatColor;
+attribute float splatOpacity;
 
 varying vec3  vColor;
 varying float vOpacity;
@@ -106,62 +95,32 @@ void main() {
   vColor   = splatColor;
   vOpacity = splatOpacity;
   
-  // 透视投影下的点大小计算
   vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+  // 点大小随距离衰减
   gl_PointSize = splatSize * (300.0 / -mvPosition.z);
   gl_Position  = projectionMatrix * mvPosition;
 }
 ```
 
-#### 3.2.2 片段着色器
+#### 片段着色器
 ```glsl
 varying vec3  vColor;
 varying float vOpacity;
 
 void main() {
-  // 计算到点中心的距离
+  // 圆形软边
   float dist = length(gl_PointCoord - vec2(0.5));
-  
-  // 丢弃圆形外的像素
   if (dist > 0.5) discard;
   
-  // 软边缘：使用 smoothstep 创建平滑过渡
   float alpha = smoothstep(0.5, 0.2, dist) * vOpacity;
-  
   gl_FragColor = vec4(vColor, alpha);
 }
 ```
 
-### 3.3 关键算法
-
-#### 3.3.1 颜色映射函数
-```javascript
-function valueToColor(v) {
-  const clamped = Math.max(0, Math.min(1, v));
-  
-  // 蓝色(0) -> 青色(0.25) -> 绿色(0.5) -> 黄色(0.75) -> 红色(1)
-  let r, g, b;
-  if (clamped < 0.5) {
-    // 蓝色到绿色
-    const t = clamped * 2;
-    r = 0;
-    g = t;
-    b = 1 - t;
-  } else {
-    // 绿色到红色
-    const t = (clamped - 0.5) * 2;
-    r = t;
-    g = 1 - t;
-    b = 0;
-  }
-  return [r, g, b];
-}
-```
-
-#### 3.3.2 信号场点云初始化
+### 3.3 信号场创建
 ```javascript
 _createFieldSplats(THREE) {
-  const count = this.gridSize * this.gridSize;  // 400 个点
+  const count = this.gridSize * this.gridSize;  // 400
   
   const positions = new Float32Array(count * 3);
   const sizes     = new Float32Array(count);
@@ -171,11 +130,10 @@ _createFieldSplats(THREE) {
   for (let iz = 0; iz < this.gridSize; iz++) {
     for (let ix = 0; ix < this.gridSize; ix++) {
       const idx = iz * this.gridSize + ix;
-      
-      // 在地板平面上分布 (y = 0.05)
-      positions[idx * 3 + 0] = (ix - this.gridSize / 2) + 0.5;  // x: -9.5 ~ +9.5
-      positions[idx * 3 + 1] = 0.05;                             // y
-      positions[idx * 3 + 2] = (iz - this.gridSize / 2) + 0.5;  // z: -9.5 ~ +9.5
+      // 网格布局，y=0.05 略高于地面
+      positions[idx * 3 + 0] = (ix - this.gridSize / 2) + 0.5;
+      positions[idx * 3 + 1] = 0.05;
+      positions[idx * 3 + 2] = (iz - this.gridSize / 2) + 0.5;
       
       sizes[idx] = 1.5;
       colors[idx * 3]     = 0.1;  // 默认蓝色
@@ -185,7 +143,6 @@ _createFieldSplats(THREE) {
     }
   }
   
-  // 创建 BufferGeometry 和 ShaderMaterial
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('splatSize', new THREE.BufferAttribute(sizes, 1));
@@ -197,46 +154,35 @@ _createFieldSplats(THREE) {
     fragmentShader: SPLAT_FRAGMENT,
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,  // 加法混合增强效果
+    blending: THREE.AdditiveBlending  // 加法混合
   });
   
   this.fieldPoints = new THREE.Points(geo, mat);
-  this.scene.add(this.fieldPoints);
 }
 ```
 
-#### 3.3.3 人体干扰团生成
+### 3.4 身体扰动云创建
 ```javascript
 _createBodyBlob(THREE) {
-  const count = 64;  // 64 个点组成云团
+  const count = 64;
   const positions = new Float32Array(count * 3);
-  const sizes     = new Float32Array(count);
-  const colors    = new Float32Array(count * 3);
-  const opacities = new Float32Array(count);
   
   for (let i = 0; i < count; i++) {
-    // 球面上随机分布
-    const theta = Math.random() * Math.PI * 2;      // 方位角
-    const phi   = Math.acos(2 * Math.random() - 1); // 极角
-    const r     = Math.random() * 1.5;              // 半径
+    // 球坐标随机分布
+    const theta = Math.random() * Math.PI * 2;
+    const phi   = Math.acos(2 * Math.random() - 1);
+    const r     = Math.random() * 1.5;
     
     positions[i * 3]     = r * Math.sin(phi) * Math.cos(theta);
-    positions[i * 3 + 1] = r * Math.cos(phi) + 2;   // 高度 +2m
+    positions[i * 3 + 1] = r * Math.cos(phi) + 2;  // 高度 +2
     positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
-    
-    sizes[i] = 2 + Math.random() * 3;
-    colors[i * 3]     = 0.2;  // 默认绿色
-    colors[i * 3 + 1] = 0.8;
-    colors[i * 3 + 2] = 0.3;
-    opacities[i] = 0.0;  // 默认隐藏
   }
   
-  // 创建 Points 对象
-  // ...
+  // 创建 Points 对象...
 }
 ```
 
-#### 3.3.4 数据更新处理
+### 3.5 数据更新流程
 ```javascript
 update(data) {
   this._lastData = data;
@@ -245,98 +191,56 @@ update(data) {
   const { features, classification, signal_field, nodes } = data;
   
   // 1. 更新信号场
-  if (signal_field.values && this.fieldPoints) {
-    const geo = this.fieldPoints.geometry;
-    const colors = geo.attributes.splatColor.array;
-    const sizes  = geo.attributes.splatSize.array;
-    const opac   = geo.attributes.splatOpacity.array;
+  if (signalField.values && this.fieldPoints) {
+    const { splatColor, splatSize, splatOpacity } = this.fieldPoints.geometry.attributes;
     
     for (let i = 0; i < count; i++) {
-      const v = signal_field.values[i];
+      const v = vals[i];
       const [r, g, b] = valueToColor(v);
-      
-      colors[i * 3]     = r;
-      colors[i * 3 + 1] = g;
-      colors[i * 3 + 2] = b;
-      sizes[i] = 1.0 + v * 4.0;      // 值越大点越大
-      opac[i]  = 0.1 + v * 0.6;      // 值越大越不透明
+      splatColor.array[i * 3]     = r;
+      splatColor.array[i * 3 + 1] = g;
+      splatColor.array[i * 3 + 2] = b;
+      splatSize.array[i] = 1.0 + v * 4.0;
+      splatOpacity.array[i] = 0.1 + v * 0.6;
     }
     
-    // 标记属性需要更新
-    geo.attributes.splatColor.needsUpdate = true;
-    geo.attributes.splatSize.needsUpdate = true;
-    geo.attributes.splatOpacity.needsUpdate = true;
+    splatColor.needsUpdate = true;
+    splatSize.needsUpdate = true;
+    splatOpacity.needsUpdate = true;
   }
   
-  // 2. 更新人体干扰团
+  // 2. 更新身体扰动云
   if (this.bodyBlob) {
-    const presence = classification.presence || false;
-    const motionLvl = classification.motion_level || 'absent';
-    const confidence = classification.confidence || 0;
+    const { presence, motion_level, confidence } = classification;
     const breathing = features.breathing_band_power || 0;
-    
-    // 呼吸脉动效果
     const breathPulse = 1.0 + Math.sin(Date.now() * 0.004) * Math.min(breathing * 3, 0.4);
     
     for (let i = 0; i < count; i++) {
       if (presence) {
         bOpac[i] = confidence * 0.4;
-        
-        // 根据运动级别设置颜色
-        if (motionLvl === 'active') {
-          bClr[i * 3] = 1.0; bClr[i * 3 + 1] = 0.2; bClr[i * 3 + 2] = 0.1;  // 红色
-        } else {
-          bClr[i * 3] = 0.1; bClr[i * 3 + 1] = 0.8; bClr[i * 3 + 2] = 0.4;  // 绿色
-        }
-        
+        // 根据运动级别设置颜色...
         bSize[i] = (2 + Math.random() * 2) * breathPulse;
       } else {
-        bOpac[i] = 0.0;  // 无人时隐藏
+        bOpac[i] = 0.0;
       }
     }
-    
-    // 标记更新
-    // ...
   }
   
-  // 3. 更新节点标记位置
-  if (nodes && nodes.length > 0) {
-    // 动态创建/更新节点标记
-    for (const node of nodes) {
-      if (!this.nodeMarkers.has(node.node_id)) {
-        // 创建新标记
-        const marker = new THREE.Mesh(geometry, material);
-        this.scene.add(marker);
-        this.nodeMarkers.set(node.node_id, marker);
-      }
-      // 更新位置
-      const marker = this.nodeMarkers.get(node.node_id);
-      marker.position.set(node.position[0], 0.5, node.position[2]);
-    }
-    
-    // 清理不存在的标记
-    for (const [id, marker] of this.nodeMarkers) {
-      if (!activeIds.has(id)) {
-        this.scene.remove(marker);
-        this.nodeMarkers.delete(id);
-      }
-    }
-  }
+  // 3. 更新节点标记
+  // 动态创建/更新/删除节点 Mesh...
 }
 ```
 
-#### 3.3.5 鼠标交互控制
+### 3.6 鼠标交互控制
 ```javascript
 _setupMouseControls() {
   let isDragging = false;
-  let prevX = 0, prevY = 0;
-  let azimuth = 0, elevation = 55;  // 球坐标角度
-  const radius = 20;                // 相机距离
+  let azimuth = 0, elevation = 55;
+  const radius = 20;
   
   const updateCamera = () => {
     const phi   = (elevation * Math.PI) / 180;
     const theta = (azimuth * Math.PI) / 180;
-    
     this.camera.position.set(
       radius * Math.sin(phi) * Math.sin(theta),
       radius * Math.cos(phi),
@@ -345,22 +249,30 @@ _setupMouseControls() {
     this.camera.lookAt(0, 0, 0);
   };
   
-  // 鼠标事件监听
-  canvas.addEventListener('mousedown', (e) => { isDragging = true; /* ... */ });
-  canvas.addEventListener('mousemove', (e) => {
-    if (!isDragging) return;
-    azimuth   += (e.clientX - prevX) * 0.4;
-    elevation -= (e.clientY - prevY) * 0.4;
-    elevation  = Math.max(15, Math.min(85, elevation));  // 限制仰角
-    updateCamera();
-  });
+  // mousedown/mousemove/mouseup 事件...
   
   // 滚轮缩放
   canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
     const delta = e.deltaY > 0 ? 1.05 : 0.95;
     this.camera.position.multiplyScalar(delta);
-    this.camera.position.clampLength(8, 40);  // 限制距离范围
+    this.camera.position.clampLength(8, 40);  // 限制距离
   });
+}
+```
+
+### 3.7 动画循环
+```javascript
+_animate() {
+  this._animFrame = requestAnimationFrame(() => this._animate());
+  
+  // 路由器发光脉冲
+  if (this.routerMarker) {
+    const pulse = 0.6 + 0.3 * Math.sin(Date.now() * 0.003);
+    this.routerMarker.material.opacity = pulse;
+  }
+  
+  this.renderer.render(this.scene, this.camera);
 }
 ```
 
@@ -368,87 +280,67 @@ _setupMouseControls() {
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 文件依赖图
+### 4.1 文件位置
 ```
-gaussian-splats.js
-├── THREE (全局对象，来自 CDN)
-│   ├── Scene
-│   ├── PerspectiveCamera
-│   ├── WebGLRenderer
-│   ├── BufferGeometry
-│   ├── BufferAttribute
-│   ├── Points
-│   ├── ShaderMaterial
-│   ├── GridHelper
-│   ├── BoxGeometry
-│   ├── EdgesGeometry
-│   ├── LineSegments
-│   ├── SphereGeometry
-│   ├── Mesh
-│   ├── MeshBasicMaterial
-│   ├── Color
-│   └── AdditiveBlending
-├── SensingTab.js (调用方)
-└── LiveScreen/GaussianSplatWebView.tsx (移动端调用方)
+/home/sansha/Github/RuView/ui/components/gaussian-splats.js
 ```
 
-### 4.2 关键代码位置
+### 4.2 关键类和方法
 
-| 功能 | 行号 | 代码片段 |
-|------|------|----------|
-| 顶点着色器 | 17-33 | `SPLAT_VERTEX` |
-| 片段着色器 | 35-46 | `SPLAT_FRAGMENT` |
-| 颜色映射 | 51-67 | `valueToColor(v)` |
-| 构造函数 | 75-131 | `constructor(container, opts)` |
-| 房间创建 | 135-149 | `_createRoom()` |
-| 信号场创建 | 151-191 | `_createFieldSplats()` |
-| 节点标记 | 193-207 | `_createNodeMarkers()` |
-| 人体干扰团 | 209-249 | `_createBodyBlob()` |
-| 鼠标控制 | 253-297 | `_setupMouseControls()` |
-| 数据更新 | 301-417 | `update(data)` |
-| 动画循环 | 421-431 | `_animate()` |
+| 方法/常量 | 行号 | 用途 |
+|-----------|------|------|
+| `SPLAT_VERTEX` | 17-33 | 顶点着色器 |
+| `SPLAT_FRAGMENT` | 35-46 | 片段着色器 |
+| `valueToColor` | 51-67 | 值到颜色映射 |
+| `NODE_MARKER_COLORS` | 71 | 节点颜色调色板 |
+| `constructor` | 75-131 | 初始化渲染器 |
+| `_createRoom` | 135-149 | 创建房间网格和边界 |
+| `_createFieldSplats` | 151-191 | 创建信号场点 |
+| `_createNodeMarkers` | 193-207 | 创建节点标记 |
+| `_createBodyBlob` | 209-249 | 创建身体扰动云 |
+| `_setupMouseControls` | 253-297 | 设置鼠标交互 |
+| `update` | 301-417 | 更新可视化数据 |
+| `_animate` | 421-431 | 动画循环 |
+| `resize` | 435-441 | 响应尺寸变化 |
+| `dispose` | 443-451 | 清理资源 |
 
-### 4.3 调用链
+### 4.3 导出接口
+```javascript
+export class GaussianSplatRenderer { ... }
 ```
-SensingTab.js
-    │
-    ├── import { GaussianSplatRenderer } from './gaussian-splats.js'
-    │
-    └── init()
-            │
-            ├── this.splatRenderer = new GaussianSplatRenderer(viewport, opts)
-            │
-            └── _connectService()
-                    │
-                    └── sensingService.onData((data) => {
-                            this.splatRenderer.update(data);
-                        })
-```
-
-### 4.4 数据映射
-
-| 数据字段 | 来源 | 用途 |
-|----------|------|------|
-| signal_field.values | sensingService | 更新信号场颜色和大小 |
-| classification.presence | sensingService | 控制人体干扰团显示 |
-| classification.motion_level | sensingService | 决定干扰团颜色 |
-| classification.confidence | sensingService | 控制干扰团透明度 |
-| features.breathing_band_power | sensingService | 呼吸脉动动画 |
-| nodes | sensingService | 更新节点标记位置 |
 
 ---
 
 ## 5. 依赖与外部交互
 
 ### 5.1 外部依赖
-| 依赖 | 类型 | 用途 |
+| 依赖 | 类型 | 说明 |
 |------|------|------|
-| Three.js | CDN | 3D 渲染引擎 |
-| window.THREE | 全局对象 | 访问 Three.js API |
+| Three.js | 库 | 3D 渲染引擎 |
+| Browser APIs | 原生 | Canvas, requestAnimationFrame |
 
-### 5.2 输入数据格式
+### 5.2 Three.js 使用
+| 类/对象 | 用途 |
+|---------|------|
+| `THREE.Scene` | 场景容器 |
+| `THREE.PerspectiveCamera` | 透视相机 |
+| `THREE.WebGLRenderer` | WebGL 渲染器 |
+| `THREE.Points` | 粒子系统 |
+| `THREE.BufferGeometry` | 几何体数据 |
+| `THREE.BufferAttribute` | 顶点属性 |
+| `THREE.ShaderMaterial` | 自定义着色器材质 |
+| `THREE.Mesh` | 节点标记 |
+| `THREE.SphereGeometry` | 球体几何 |
+| `THREE.GridHelper` | 网格辅助线 |
+| `THREE.BoxGeometry` | 房间边界 |
+| `THREE.EdgesGeometry` | 边界线 |
+| `THREE.LineSegments` | 线框 |
+| `THREE.AdditiveBlending` | 加法混合模式 |
+
+### 5.3 输入数据格式
+
+#### 感知更新数据
 ```javascript
-// sensingService 传来的数据格式
 {
   features: {
     mean_rssi: -65.5,
@@ -461,51 +353,39 @@ SensingTab.js
   },
   classification: {
     presence: true,
-    motion_level: 'active',  // 'absent' | 'static' | 'active'
+    motion_level: 'active',  // 'absent'|'still'|'active'
     confidence: 0.85
   },
   signal_field: {
-    values: Float32Array[400]  // 20x20 网格的信号值 [0,1]
+    values: [0.1, 0.3, 0.5, ...]  // 400 个值 (20x20)
   },
   nodes: [
     {
       node_id: 0,
-      position: [2.5, 0, 1.8],  // [x, y, z]
-      rssi_dbm: -62,
-      // ...
+      position: [2.0, 0.5, 1.5]
     }
   ],
-  source: 'live'  // 'live' | 'simulated'
+  source: 'live'  // 'live'|'simulated'
 }
 ```
 
-### 5.3 数据流
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    Sensing Service                          │
-│              (sensing.service.js)                           │
-│  - WebSocket 连接 sensing-server                            │
-│  - 解析 CSI 数据                                            │
-└─────────────────────────┬───────────────────────────────────┘
-                          │ sensing_update JSON
-                          ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    SensingTab.js                            │
-│  _onSensingData(data)                                       │
-│       ├── splatRenderer.update(data)                        │
-│       └── _updateHUD(data)                                  │
-└─────────────────────────┬───────────────────────────────────┘
-                          │
-                          ▼
-┌─────────────────────────────────────────────────────────────┐
-│              GaussianSplatRenderer                          │
-│              (gaussian-splats.js)                           │
-│                                                             │
-│  update(data)                                               │
-│       ├── 更新 fieldPoints (信号场)                         │
-│       ├── 更新 bodyBlob (人体干扰)                          │
-│       └── 更新 nodeMarkers (节点位置)                       │
-└─────────────────────────────────────────────────────────────┘
+### 5.4 使用示例
+```javascript
+import { GaussianSplatRenderer } from './gaussian-splats.js';
+
+const renderer = new GaussianSplatRenderer(container, {
+  width: 800,
+  height: 500
+});
+
+// 更新数据
+renderer.update(sensingData);
+
+// 响应尺寸变化
+renderer.resize(newWidth, newHeight);
+
+// 清理
+renderer.dispose();
 ```
 
 ---
@@ -514,169 +394,57 @@ SensingTab.js
 
 ### 6.1 已知风险
 
-#### 6.1.1 WebGL 上下文丢失
-```javascript
-// 风险：长时间运行后 WebGL 上下文可能丢失
-// 建议：添加恢复处理
-this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
-  e.preventDefault();
-  console.warn('WebGL context lost, attempting recovery...');
-});
+| 风险 | 影响 | 缓解措施 |
+|------|------|----------|
+| Three.js 未加载 | 初始化失败 | 检查 window.THREE |
+| 大量数据点 | 400 点可能影响低端设备 | 可配置网格密度 |
+| 内存泄漏 | 动态节点标记未清理 | dispose() 方法清理 |
+| 着色器兼容性 | 旧设备不支持 | 提供降级方案 |
+| 高频更新 | 数据更新频率过高 | 节流处理 |
 
-this.renderer.domElement.addEventListener('webglcontextrestored', () => {
-  console.log('WebGL context restored');
-  this._rebuildMaterials();
-});
-```
+### 6.2 边界条件
 
-#### 6.1.2 内存泄漏
-```javascript
-// dispose() 实现
-dispose() {
-  if (this._animFrame) {
-    cancelAnimationFrame(this._animFrame);
-  }
-  this.renderer.dispose();
-  if (this.renderer.domElement.parentNode) {
-    this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);
-  }
-}
-
-// 风险：BufferGeometry 和材质可能未完全释放
-// 建议：
-if (this.fieldPoints) {
-  this.fieldPoints.geometry.dispose();
-  this.fieldPoints.material.dispose();
-}
-```
-
-#### 6.1.3 性能问题
-- **问题**: 每帧更新 400+ 个点的属性
-- **影响**: 移动端性能可能下降
-- **建议**: 使用纹理传递数据，在着色器中采样
-
-### 6.2 边界情况
-
-| 场景 | 当前行为 | 潜在问题 |
-|------|----------|----------|
-| signal_field.values 缺失 | 跳过更新 | 信号场保持旧状态 |
-| nodes 为空数组 | 清理所有标记 | 正常 |
-| WebGL 不支持 | 抛出错误 | 无降级方案 |
-| 容器尺寸为 0 | 渲染异常 | 可能显示错误 |
-| 高频数据更新 (>60Hz) | 每帧处理 | CPU 占用高 |
+1. **无数据**: 显示默认蓝色信号场
+2. **无 presence**: 身体扰动云完全透明
+3. **单节点**: 支持单 ESP32 部署
+4. **多节点**: 最多 8 种颜色区分节点
+5. **信号场缺失**: 保持上一次状态
 
 ### 6.3 改进建议
 
-#### 6.3.1 功能增强
-1. **数据纹理**: 使用纹理传递信号场数据
-   ```javascript
-   // 创建 20x20 数据纹理
-   const dataTexture = new THREE.DataTexture(
-     new Uint8Array(20 * 20 * 4),
-     20, 20,
-     THREE.RGBAFormat
-   );
-   
-   // 在着色器中采样
-   vec4 signalValue = texture2D(dataTexture, uv);
-   ```
+#### 6.3.1 性能优化
+- **LOD 系统**: 远距离降低网格密度
+- **实例化渲染**: 节点标记使用 InstancedMesh
+- **纹理信号场**: 使用 Shader 在 GPU 生成
+- **节流更新**: 限制 update() 调用频率
 
-2. **后处理效果**: 添加辉光 (bloom) 效果
-   ```javascript
-   // 使用 EffectComposer
-   const composer = new THREE.EffectComposer(renderer);
-   composer.addPass(new THREE.UnrealBloomPass(...));
-   ```
+#### 6.3.2 视觉效果
+- **体积光**: 添加光束效果
+- **粒子轨迹**: 显示运动轨迹
+- **热力图融合**: 信号场与身体云融合
+- **后处理**: 添加 Bloom 效果
 
-3. **轨迹显示**: 显示节点移动轨迹
-   ```javascript
-   // 添加 Line 对象显示历史位置
-   this.trajectories = new Map();
-   ```
+#### 6.3.3 功能增强
+- **历史回放**: 记录和回放感知数据
+- **多视角**: 支持多个预设相机角度
+- **截图导出**: 保存当前视图
+- **VR 支持**: 添加 WebXR 支持
 
-4. **多房间支持**: 支持切换不同房间布局
-   ```javascript
-   loadRoomConfig(roomId) {
-     // 加载不同的网格和设备位置
-   }
-   ```
+#### 6.3.4 代码改进
+- **TypeScript**: 添加类型定义
+- **配置化**: 提取颜色、大小等参数
+- **模块化**: 分离着色器代码
+- **单元测试**: 添加数据转换测试
 
-#### 6.3.2 性能优化
-1. **LOD 系统**: 远距离减少点数量
-   ```javascript
-   if (cameraDistance > 15) {
-     this.fieldPoints.geometry.setDrawRange(0, 100);  // 只画 100 个点
-   }
-   ```
+### 6.4 技术债务
+1. 着色器代码内联，难以维护
+2. 颜色映射硬编码，不支持自定义
+3. 鼠标控制简单，缺乏惯性效果
+4. 缺乏错误处理，数据格式错误可能崩溃
+5. 呼吸动画使用 Date.now()，不受游戏时间控制
 
-2. **节流更新**: 限制 update() 调用频率
-   ```javascript
-   this.throttledUpdate = throttle(this.update.bind(this), 50);  // 20fps
-   ```
-
-3. **Worker 线程**: 数据处理移至 Worker
-   ```javascript
-   // gaussian-splat-worker.js
-   self.onmessage = (e) => {
-     const processed = processData(e.data);
-     self.postMessage(processed, [processed.buffer]);
-   };
-   ```
-
-#### 6.3.3 代码质量
-1. **TypeScript 迁移**
-   ```typescript
-   interface SensingData {
-     features: {
-       mean_rssi: number;
-       variance: number;
-       // ...
-     };
-     classification: {
-       presence: boolean;
-       motion_level: 'absent' | 'static' | 'active';
-       confidence: number;
-     };
-   }
-   ```
-
-2. **配置化**: 提取硬编码参数
-   ```javascript
-   const CONFIG = {
-     GRID_SIZE: 20,
-     BLOB_COUNT: 64,
-     COLORS: {
-       quiet: [0, 0, 1],
-       active: [1, 0, 0]
-     }
-   };
-   ```
-
-3. **单元测试**
-   ```javascript
-   test('valueToColor maps 0 to blue', () => {
-     expect(valueToColor(0)).toEqual([0, 0, 1]);
-   });
-   ```
-
-### 6.4 相关文档
-- **docs/adr/ADR-019**: Sensing-only UI Mode
-- **docs/adr/ADR-047**: Psychohistory Observatory Visualization
-- **docs/ddd/sensing-server-domain-model.md**: 感知服务领域模型
-
----
-
-## 附录：代码统计
-
-| 指标 | 数值 |
-|------|------|
-| 总行数 | 452 行 |
-| JavaScript | ~400 行 |
-| GLSL 着色器 | ~30 行 |
-| 方法数 | 10 个 |
-| Three.js 对象类型 | 15+ 种 |
-
----
-
-*文档生成时间: 2026-04-05*
-*研究执行器: kimi (k2p5)*
+### 6.5 兼容性考虑
+- WebGL 2.0 支持检测
+- 移动端性能优化
+- 触摸设备手势支持
+- 降级到 Canvas 2D 或 CSS 3D
