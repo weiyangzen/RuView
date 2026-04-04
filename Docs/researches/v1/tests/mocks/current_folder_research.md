@@ -1,10 +1,9 @@
-# v1/tests/mocks 深度研究文档
+# v1/tests/mocks 目录深度研究文档
 
 **研究范围**: `v1/tests/mocks/` 目录及其上下文依赖  
 **研究对象**: `hardware_mocks.py` - 硬件模拟Mock实现  
 **执行器**: kimi (k2p5)  
-**文档版本**: 1.0  
-**生成时间**: 2026-04-05
+**研究日期**: 2026-04-05
 
 ---
 
@@ -12,25 +11,25 @@
 
 ### 1.1 目录定位
 
-`v1/tests/mocks/` 是 RuView 项目测试基础设施的核心组成部分，专门提供**硬件模拟Mock实现**，用于在脱离真实硬件环境的情况下进行WiFi CSI（Channel State Information）姿态估计系统的全面测试。
+`v1/tests/mocks/` 目录是 WiFi-DensePose 项目测试基础设施的核心组成部分，专门提供**硬件行为的模拟实现**。该目录通过软件方式模拟真实硬件（WiFi路由器、传感器阵列）的行为，使得测试可以在没有实际硬件的情况下进行。
 
 ### 1.2 核心职责
 
 | 职责 | 说明 |
 |------|------|
-| **路由器硬件模拟** | 模拟WiFi路由器的连接、认证、CSI数据流等功能 |
-| **传感器阵列模拟** | 模拟环境传感器（温度、湿度、光照、运动等）的数据采集 |
-| **网络拓扑模拟** | 模拟多路由器网络环境，支持网络分区、干扰等场景 |
-| **CSI数据生成** | 生成符合物理特性的合成CSI数据（幅度/相位矩阵） |
-| **故障场景模拟** | 模拟连接失败、数据损坏、网络分区等异常场景 |
+| **硬件模拟** | 模拟WiFi路由器的CSI数据采集、连接管理、状态监控 |
+| **网络模拟** | 模拟多路由器网络拓扑、干扰源、网络分区 |
+| **传感器模拟** | 模拟环境传感器阵列（温度、湿度、运动等） |
+| **测试数据生成** | 生成符合真实物理特性的CSI数据样本 |
+| **故障模拟** | 模拟连接失败、数据损坏、超时等异常情况 |
 
 ### 1.3 使用场景
 
-1. **单元测试**: 为 `v1/tests/unit/` 中的测试提供隔离的硬件依赖
-2. **集成测试**: 支持 `v1/tests/integration/` 中的端到端流程测试
-3. **性能测试**: 为 `v1/tests/performance/` 提供可控的数据生成
-4. **开发调试**: 开发者无需真实硬件即可调试CSI处理流程
-5. **CI/CD流水线**: 在自动化测试环境中替代真实硬件
+1. **单元测试**: 隔离测试CSI处理器、相位消毒器等组件
+2. **集成测试**: 测试路由器接口、CSI提取器与处理管道的集成
+3. **端到端测试**: 模拟完整的姿态检测流程
+4. **性能测试**: 模拟高负载场景下的系统表现
+5. **故障恢复测试**: 模拟网络中断、硬件故障后的系统恢复
 
 ---
 
@@ -38,63 +37,87 @@
 
 ### 2.1 MockWiFiRouter - 单路由器模拟
 
-**目的**: 模拟单个WiFi路由器的完整生命周期和行为
+**目的**: 模拟单个WiFi路由器的完整生命周期和CSI数据采集能力
 
 **核心功能**:
-- 连接状态管理（OFFLINE → CONNECTING → ONLINE → ERROR → MAINTENANCE）
-- CSI数据流控制（start/stop streaming）
-- 心跳保活机制
-- 信号质量模拟（POOR/FAIR/GOOD/EXCELLENT）
+- 连接状态管理 (OFFLINE → CONNECTING → ONLINE)
+- CSI数据流生成与推送
+- 心跳机制维护
+- 信号质量模拟 (POOR/FAIR/GOOD/EXCELLENT)
 - 温度监控与过热告警
-- 错误率模拟（可配置的包损坏）
+- 错误率模拟
 
-**测试价值**:
-- 验证路由器连接管理逻辑
-- 测试CSI数据流的生命周期
-- 模拟信号质量变化对系统的影响
-- 验证错误恢复机制
+**关键设计决策**:
+```python
+# 使用numpy生成符合物理特性的CSI数据
+def _generate_csi_sample(self) -> Dict[str, Any]:
+    # 基础幅度和相位矩阵
+    amplitude = np.random.uniform(0.2, 0.8, (num_antennas, num_subcarriers))
+    phase = np.random.uniform(-np.pi, np.pi, (num_antennas, num_subcarriers))
+    
+    # 根据信号质量添加噪声
+    noise_level = self._get_noise_level_by_quality()
+    amplitude += np.random.normal(0, noise_level, amplitude.shape)
+    
+    # 模拟数据包错误
+    if random.random() < self.error_rate:
+        corruption_mask = np.random.random(amplitude.shape) < 0.1
+        amplitude[corruption_mask] = 0
+```
 
-### 2.2 MockRouterNetwork - 多路由器网络模拟
+### 2.2 MockRouterNetwork - 网络拓扑模拟
 
-**目的**: 模拟由多个路由器组成的分布式网络环境
+**目的**: 模拟多路由器协同工作的网络环境
 
 **核心功能**:
-- 多路由器管理（添加/删除/获取）
-- 批量连接/断开操作
-- 网络拓扑维护
-- 干扰源模拟（位置、强度、频率）
-- 网络分区模拟（Network Partition）
-- 全局事件回调
+- 路由器注册与发现
+- 批量连接/断开管理
+- 网络健康度计算
+- 网络分区模拟 (Network Partition)
+- 干扰源建模
 
-**测试价值**:
-- 验证多路由器协调逻辑
-- 测试网络分区容错能力
-- 评估干扰对定位精度的影响
-- 验证网络健康度监控
+**距离计算与干扰传播**:
+```python
+def _calculate_distance(self, loc1: Dict[str, float], loc2: Dict[str, float]) -> float:
+    """三维欧几里得距离计算"""
+    dx = loc1.get("x", 0) - loc2.get("x", 0)
+    dy = loc1.get("y", 0) - loc2.get("y", 0)
+    dz = loc1.get("z", 0) - loc2.get("z", 0)
+    return np.sqrt(dx**2 + dy**2 + dz**2)
+
+# 干扰源影响范围: 50米内
+if distance < 50:
+    if strength > 0.5:
+        router.set_signal_quality(SignalQuality.POOR)
+```
 
 ### 2.3 MockSensorArray - 环境传感器模拟
 
-**目的**: 模拟环境传感器阵列的数据采集
+**目的**: 模拟环境传感器阵列，用于多模态融合测试
 
-**核心功能**:
-- 6类传感器模拟：温度、湿度、气压、光照、运动、声音
-- 传感器数据漂移模拟
-- 环境事件模拟（运动检测、温度尖峰、噪音）
-- 历史数据缓存（最多1000条）
+**支持的传感器类型**:
+| 传感器 | 单位 | 范围 | 模拟特性 |
+|--------|------|------|----------|
+| temperature | celsius | 15-35 | 随机漂移 |
+| humidity | percent | 30-70 | 随机漂移 |
+| pressure | hPa | 980-1050 | 随机漂移 |
+| light | lux | 0-1000 | 随机漂移 |
+| motion | boolean | True/False | 10%触发概率 |
+| sound | dB | 20-80 | 随机漂移 |
 
-**测试价值**:
-- 验证传感器数据融合逻辑
-- 测试环境异常检测算法
-- 验证多模态数据时间对齐
+**事件模拟能力**:
+- `motion_detected`: 运动检测事件
+- `temperature_spike`: 温度飙升
+- `loud_noise`: 噪音检测
 
-### 2.4 辅助函数
+### 2.4 工具函数 - 测试环境快速搭建
 
-| 函数 | 目的 |
+| 函数 | 用途 |
 |------|------|
-| `create_test_router_network()` | 快速创建包含N个路由器的测试网络 |
-| `create_test_sensor_array()` | 快速创建包含N个传感器的测试阵列 |
-| `setup_test_hardware_environment()` | 一键初始化完整的测试硬件环境 |
-| `teardown_test_hardware_environment()` | 清理测试硬件环境 |
+| `create_test_router_network()` | 快速创建N个路由器的测试网络 |
+| `create_test_sensor_array()` | 快速创建N个传感器的阵列 |
+| `setup_test_hardware_environment()` | 一键搭建完整测试环境 |
+| `teardown_test_hardware_environment()` | 清理测试环境 |
 
 ---
 
@@ -102,42 +125,39 @@
 
 ### 3.1 关键数据结构与协议
 
-#### 3.1.1 RouterConfig (Dataclass)
-
+#### 3.1.1 RouterConfig 数据类
 ```python
 @dataclass
 class RouterConfig:
-    router_id: str              # 路由器唯一标识
-    frequency: float = 5.8e9    # 默认5.8GHz
-    bandwidth: float = 80e6     # 默认80MHz
-    num_antennas: int = 4       # 天线数量
-    num_subcarriers: int = 64   # 子载波数量
-    tx_power: float = 20.0      # 发射功率(dBm)
-    location: Dict[str, float]  # 3D空间位置
-    firmware_version: str       # 固件版本
+    router_id: str
+    frequency: float = 5.8e9      # 5.8 GHz 默认
+    bandwidth: float = 80e6        # 80 MHz 默认
+    num_antennas: int = 4
+    num_subcarriers: int = 64
+    tx_power: float = 20.0         # dBm
+    location: Dict[str, float] = field(default_factory=lambda: {"x": 0, "y": 0, "z": 0})
+    firmware_version: str = "1.2.3"
 ```
 
-#### 3.1.2 CSI数据格式
-
+#### 3.1.2 CSI数据输出格式
 ```python
 {
-    "timestamp": "2026-04-05T05:38:12.118366",  # ISO格式时间戳
+    "timestamp": "2026-04-05T05:42:14.069866",  # ISO格式
     "router_id": "router_001",
     "amplitude": [[0.5, 0.6, ...], ...],        # (num_antennas, num_subcarriers)
     "phase": [[0.1, -0.5, ...], ...],           # (num_antennas, num_subcarriers)
-    "frequency": 5800000000.0,
-    "bandwidth": 80000000.0,
+    "frequency": 5800000000.0,                   # Hz
+    "bandwidth": 80000000.0,                     # Hz
     "num_antennas": 4,
     "num_subcarriers": 64,
     "signal_quality": "good",
-    "temperature": 45.0,
+    "temperature": 45.0,                         # 摄氏度
     "tx_power": 20.0,
-    "sequence_number": 123
+    "sequence_number": 42
 }
 ```
 
-#### 3.1.3 状态枚举
-
+#### 3.1.3 状态机枚举
 ```python
 class RouterStatus(Enum):
     OFFLINE = "offline"
@@ -147,107 +167,80 @@ class RouterStatus(Enum):
     MAINTENANCE = "maintenance"
 
 class SignalQuality(Enum):
-    POOR = "poor"       # 噪声水平0.3
-    FAIR = "fair"       # 噪声水平0.2
-    GOOD = "good"       # 噪声水平0.1
-    EXCELLENT = "excellent"  # 噪声水平0.05
+    POOR = "poor"         # 噪声水平 0.3
+    FAIR = "fair"         # 噪声水平 0.2
+    GOOD = "good"         # 噪声水平 0.1
+    EXCELLENT = "excellent"  # 噪声水平 0.05
 ```
 
 ### 3.2 关键流程实现
 
-#### 3.2.1 CSI数据生成流程
-
+#### 3.2.1 CSI流生成流程
 ```
-_generate_csi_sample()
-├── 生成基础幅度矩阵 (num_antennas × num_subcarriers)
-│   └── 随机均匀分布 [0.2, 0.8]
-├── 生成基础相位矩阵
-│   └── 随机均匀分布 [-π, π]
-├── 根据signal_quality添加噪声
-│   ├── POOR:   noise_level = 0.3
-│   ├── FAIR:   noise_level = 0.2
-│   ├── GOOD:   noise_level = 0.1
-│   └── EXCELLENT: noise_level = 0.05
-├── 数据裁剪
-│   ├── 幅度裁剪到 [0, 1]
-│   └── 相位包装到 [-π, π]
-└── 模拟包错误（根据error_rate）
-    └── 随机将10%的数据置零
+start_csi_streaming(sample_rate)
+    ↓
+创建 _streaming_task (asyncio.Task)
+    ↓
+_csi_streaming_loop(sample_rate)
+    ├── 计算 interval = 1.0 / sample_rate
+    ├── while is_streaming:
+    │     ├── _generate_csi_sample()
+    │     ├── 存入 buffer (限制1000条)
+    │     ├── 触发 on_csi_data 回调
+    │     └── await asyncio.sleep(interval * random.uniform(0.9, 1.1))  # 添加抖动
+    └── 处理 CancelledError
 ```
 
-#### 3.2.2 CSI流式传输循环
+#### 3.2.2 心跳维护流程
+```
+connect() 成功
+    ↓
+创建 _heartbeat_task
+    ↓
+_heartbeat_loop()
+    ├── while status == ONLINE:
+    │     ├── 更新 last_heartbeat
+    │     ├── 递增 uptime_seconds
+    │     ├── 模拟温度变化 (±1°C, 限制30-80°C范围)
+    │     ├── 温度>75°C时触发告警并降级信号质量
+    │     └── await asyncio.sleep(1.0)
+    └── 处理 CancelledError
+```
+
+#### 3.2.3 网络分区模拟流程
+```
+simulate_network_partition(router_ids, duration_seconds)
+    ↓
+创建异步任务 partition_task
+    ↓
+将指定路由器状态设为 ERROR
+    ↓
+触发 on_status_change 回调
+    ↓
+await asyncio.sleep(duration_seconds)
+    ↓
+重新连接受影响的路由器
+```
+
+### 3.3 回调机制设计
 
 ```python
-async def _csi_streaming_loop(self, sample_rate: int):
-    interval = 1.0 / sample_rate  # 默认1000Hz = 1ms间隔
-    while self.is_streaming:
-        csi_data = self._generate_csi_sample()
-        self.csi_data_buffer.append(csi_data)
-        # 缓冲区限制1000条
-        if len(self.csi_data_buffer) > 1000:
-            self.csi_data_buffer = self.csi_data_buffer[-1000:]
-        await self._notify_csi_data(csi_data)
-        # 添加±10%的抖动模拟真实网络
-        actual_interval = interval * random.uniform(0.9, 1.1)
-        await asyncio.sleep(actual_interval)
-```
+self.callbacks = {
+    "on_status_change": [],  # 状态变更回调
+    "on_csi_data": [],       # CSI数据回调
+    "on_error": []           # 错误回调
+}
 
-#### 3.2.3 心跳保活机制
-
-```python
-async def _heartbeat_loop(self):
-    while self.status == RouterStatus.ONLINE:
-        self.last_heartbeat = datetime.utcnow()
-        self.uptime_seconds += 1
-        # 温度波动模拟 [-1, +1] 度
-        self.temperature_celsius += random.uniform(-1, 1)
-        self.temperature_celsius = max(30, min(80, self.temperature_celsius))
-        # 过热检测（>75度触发告警）
-        if self.temperature_celsius > 75:
-            self.signal_quality = SignalQuality.POOR
-            await self._notify_error("High temperature warning")
-        await asyncio.sleep(1.0)
-```
-
-### 3.3 干扰模拟算法
-
-```python
-def add_interference_source(self, location: Dict[str, float], 
-                           strength: float, frequency: float):
-    # 计算干扰源与所有路由器的距离
-    for router in self.routers.values():
-        distance = self._calculate_distance(router.config.location, location)
-        if distance < 50:  # 50米范围内受影响
-            if strength > 0.5:
-                router.set_signal_quality(SignalQuality.POOR)
-            elif strength > 0.3:
-                router.set_signal_quality(SignalQuality.FAIR)
-```
-
-### 3.4 传感器数据生成
-
-```python
-def _generate_sensor_reading(self) -> Dict[str, Any]:
-    reading = {
-        "sensor_id": self.sensor_id,
-        "timestamp": datetime.utcnow().isoformat(),
-        "location": self.location,
-        "readings": {}
-    }
-    for sensor_name, config in self.sensors.items():
-        if sensor_name == "motion":
-            # 运动检测：10%概率触发
-            reading["readings"][sensor_name] = random.random() < 0.1
-        else:
-            # 连续传感器：添加随机漂移
-            drift = random.uniform(-0.1, 0.1) * (max_val - min_val)
-            new_value = current_value + drift
-            new_value = max(min_val, min(max_val, new_value))
-            reading["readings"][sensor_name] = {
-                "value": round(new_value, 2),
-                "unit": config["unit"]
-            }
-    return reading
+# 回调支持同步和异步函数
+async def _notify_csi_data(self, data: Dict[str, Any]):
+    for callback in self.callbacks["on_csi_data"]:
+        try:
+            if asyncio.iscoroutinefunction(callback):
+                await callback(data)
+            else:
+                callback(data)
+        except Exception:
+            pass  # 忽略回调错误，避免影响主流程
 ```
 
 ---
@@ -256,111 +249,179 @@ def _generate_sensor_reading(self) -> Dict[str, Any]:
 
 ### 4.1 核心文件
 
-| 文件路径 | 行数 | 核心类/函数 |
-|----------|------|-------------|
-| `v1/tests/mocks/hardware_mocks.py` | 712 | MockWiFiRouter, MockRouterNetwork, MockSensorArray |
+| 文件路径 | 行数 | 核心内容 |
+|----------|------|----------|
+| `v1/tests/mocks/hardware_mocks.py` | 712 | 完整的硬件模拟实现 |
 
-### 4.2 关键类定义位置
+### 4.2 相关测试文件
 
+| 文件路径 | 用途 | 与mocks的关系 |
+|----------|------|---------------|
+| `v1/tests/integration/test_hardware_integration.py` | 硬件集成测试 | 内嵌了独立的MockRouterInterface，未直接使用hardware_mocks |
+| `v1/tests/integration/test_csi_pipeline.py` | CSI管道集成测试 | 使用unittest.mock进行patch，未使用hardware_mocks |
+| `v1/tests/unit/test_router_interface.py` | 路由器接口单元测试 | 使用unittest.mock.Mock |
+| `v1/tests/fixtures/csi_data.py` | CSI数据生成器 | 独立的CSIDataGenerator，与hardware_mocks功能重叠 |
+| `v1/tests/fixtures/api_client.py` | API测试客户端 | MockAPIClient、MockWebSocketClient |
+
+### 4.3 生产代码依赖
+
+| 文件路径 | 用途 | 说明 |
+|----------|------|------|
+| `v1/src/hardware/router_interface.py` | 真实路由器接口 | 通过SSH与路由器通信 |
+| `v1/src/hardware/csi_extractor.py` | CSI数据提取器 | 支持ESP32和路由器格式解析 |
+| `v1/src/config/domains.py` | 配置数据类 | 定义了生产环境用的RouterConfig |
+
+### 4.4 关键代码片段引用
+
+**文件**: `v1/tests/mocks/hardware_mocks.py:48-71`
+```python
+class MockWiFiRouter:
+    """Mock WiFi router with CSI capabilities."""
+    
+    def __init__(self, config: RouterConfig):
+        self.config = config
+        self.status = RouterStatus.OFFLINE
+        self.signal_quality = SignalQuality.GOOD
+        self.is_streaming = False
+        self.connected_devices = []
+        self.csi_data_buffer = []
+        self.error_rate = 0.01  # 1% error rate
+        self.latency_ms = 5.0
+        self.throughput_mbps = 100.0
+        self.temperature_celsius = 45.0
+        self.uptime_seconds = 0
 ```
-v1/tests/mocks/hardware_mocks.py
-├── Line 18-33:   枚举定义 (RouterStatus, SignalQuality)
-├── Line 35-46:   RouterConfig Dataclass
-├── Line 48-324:  MockWiFiRouter 类
-│   ├── Line 72-96:   connect() 方法
-│   ├── Line 118-129: CSI流控制
-│   ├── Line 145-169: CSI流循环
-│   ├── Line 171-190: 心跳循环
-│   └── Line 192-236: CSI数据生成
-├── Line 326-516: MockRouterNetwork 类
-│   ├── Line 339-355: add_router()
-│   ├── Line 384-399: connect_all_routers()
-│   └── Line 454-472: simulate_network_partition()
-├── Line 518-646: MockSensorArray 类
-└── Line 649-712: 辅助函数
+
+**文件**: `v1/tests/mocks/hardware_mocks.py:192-236`
+```python
+def _generate_csi_sample(self) -> Dict[str, Any]:
+    """Generate realistic CSI sample."""
+    # Base amplitude and phase matrices
+    amplitude = np.random.uniform(0.2, 0.8, (self.config.num_antennas, self.config.num_subcarriers))
+    phase = np.random.uniform(-np.pi, np.pi, (self.config.num_antennas, self.config.num_subcarriers))
+    
+    # Add signal quality effects
+    if self.signal_quality == SignalQuality.POOR:
+        noise_level = 0.3
+    elif self.signal_quality == SignalQuality.FAIR:
+        noise_level = 0.2
+    elif self.signal_quality == SignalQuality.GOOD:
+        noise_level = 0.1
+    else:  # EXCELLENT
+        noise_level = 0.05
+    
+    # Add noise
+    amplitude += np.random.normal(0, noise_level, amplitude.shape)
+    phase += np.random.normal(0, noise_level * np.pi, phase.shape)
 ```
 
-### 4.3 调用方文件（使用者）
-
-| 文件路径 | 使用方式 |
-|----------|----------|
-| `v1/tests/fixtures/csi_data.py` | CSIDataGenerator 类，生成测试CSI数据 |
-| `v1/tests/fixtures/api_client.py` | MockAPIClient, MockWebSocketClient |
-| `v1/tests/integration/test_hardware_integration.py` | 内联MockRouterInterface类 |
-| `v1/tests/integration/test_csi_pipeline.py` | 使用mock数据测试CSI处理流程 |
-| `v1/tests/unit/test_router_interface.py` | 测试真实RouterInterface |
-| `v1/tests/unit/test_sensing.py` | 使用SimulatedCollector |
-| `v1/src/testing/mock_csi_generator.py` | MockCSIGenerator 类 |
-
-### 4.4 被调用方/依赖
-
-| 依赖 | 用途 |
-|------|------|
-| `asyncio` | 异步操作支持 |
-| `numpy` | 矩阵运算、随机数生成 |
-| `datetime` | 时间戳生成 |
-| `unittest.mock` | AsyncMock, MagicMock |
-| `random` | 随机行为模拟 |
-| `dataclasses` | 配置数据结构 |
-| `enum` | 状态枚举 |
+**文件**: `v1/tests/mocks/hardware_mocks.py:326-356`
+```python
+class MockRouterNetwork:
+    """Mock network of WiFi routers."""
+    
+    def __init__(self):
+        self.routers = {}
+        self.network_topology = {}
+        self.interference_sources = []
+        self.global_callbacks = {
+            "on_router_added": [],
+            "on_router_removed": [],
+            "on_network_event": []
+        }
+    
+    def add_router(self, config: RouterConfig) -> MockWiFiRouter:
+        """Add router to network."""
+        if config.router_id in self.routers:
+            raise ValueError(f"Router {config.router_id} already exists")
+        
+        router = MockWiFiRouter(config)
+        self.routers[config.router_id] = router
+        
+        # Register for router events
+        router.register_callback("on_status_change", self._on_router_status_change)
+        router.register_callback("on_error", self._on_router_error)
+```
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 内部依赖关系
-
-```
-v1/tests/mocks/hardware_mocks.py
-    ├── 被 v1/tests/fixtures/csi_data.py 概念依赖
-    ├── 被 v1/tests/integration/test_hardware_integration.py 平行实现
-    ├── 被 v1/src/testing/mock_csi_generator.py 概念依赖
-    └── 依赖 v1/src/hardware/router_interface.py (被Mock的真实接口)
-```
-
-### 5.2 与真实硬件接口的关系
-
-```
-真实接口: v1/src/hardware/router_interface.py (RouterInterface)
-    ├── 方法: connect(), disconnect(), execute_command()
-    ├── 方法: get_csi_data(), get_router_status()
-    └── 异常: RouterConnectionError
-
-Mock接口: v1/tests/mocks/hardware_mocks.py (MockWiFiRouter)
-    ├── 模拟: connect(), disconnect()
-    ├── 模拟: start_csi_streaming(), stop_csi_streaming()
-    └── 模拟: 状态管理和数据生成
-```
-
-### 5.3 与CSI数据处理的关系
-
-```
-v1/tests/mocks/hardware_mocks.py (数据生成)
-    └── 生成CSI数据格式
-        ├── amplitude: (num_antennas, num_subcarriers)
-        ├── phase: (num_antennas, num_subcarriers)
-        └── metadata: timestamp, router_id, etc.
-
-    └── 被 v1/src/core/csi_processor.py 消费
-    └── 被 v1/src/core/phase_sanitizer.py 消费
-    └── 被 v1/src/models/densepose_head.py 消费
-```
-
-### 5.4 测试框架集成
+### 5.1 依赖库
 
 ```python
-# pytest.ini 配置 (pyproject.toml)
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-python_files = ["test_*.py", "*_test.py"]
-python_functions = ["test_*", "it_*", "should_*"]
-markers = [
-    "slow: marks tests as slow",
-    "integration: marks tests as integration tests",
-    "unit: marks tests as unit tests",
-    "hardware: marks tests that require hardware",
-]
+import asyncio          # 异步IO核心
+import numpy as np      # 数值计算，CSI数据生成
+from datetime import datetime, timedelta  # 时间戳
+from typing import Dict, Any, List, Optional, Callable, AsyncGenerator
+from unittest.mock import AsyncMock, MagicMock  # 未实际使用
+import json             # 未实际使用
+import random           # 随机数生成
+from dataclasses import dataclass, field
+from enum import Enum
 ```
+
+### 5.2 与生产代码的关联
+
+#### 5.2.1 RouterConfig 命名冲突
+
+**测试Mock中的定义** (`v1/tests/mocks/hardware_mocks.py:36-46`):
+```python
+@dataclass
+class RouterConfig:
+    router_id: str
+    frequency: float = 5.8e9
+    bandwidth: float = 80e6
+    # ...
+```
+
+**生产代码中的定义** (`v1/src/config/domains.py:86-150`):
+```python
+@dataclass
+class RouterConfig:
+    router_id: str
+    name: str
+    hardware_type: HardwareType
+    ip_address: str
+    mac_address: str
+    # ...
+```
+
+**分析**: 两个`RouterConfig`定义不兼容。Mock版本专注于CSI参数，生产版本包含网络配置和管理字段。这导致`hardware_mocks`无法直接与生产代码的配置系统互操作。
+
+#### 5.2.2 CSI数据格式兼容性
+
+Mock生成的CSI数据格式:
+```python
+{
+    "amplitude": [...],  # list of lists
+    "phase": [...],      # list of lists
+    "frequency": float,
+    # ...
+}
+```
+
+生产代码`CSIData` dataclass (`v1/src/hardware/csi_extractor.py:31-42`):
+```python
+@dataclass
+class CSIData:
+    timestamp: datetime
+    amplitude: np.ndarray  # numpy array
+    phase: np.ndarray      # numpy array
+    frequency: float
+    # ...
+```
+
+**兼容性**: 基本兼容，但Mock输出list而生产代码使用numpy array，需要转换。
+
+### 5.3 测试框架集成
+
+当前`hardware_mocks.py`中的类**未被任何测试文件直接导入使用**。测试文件采用以下替代方案:
+
+1. **`test_hardware_integration.py`**: 内嵌了独立的`MockRouterInterface`类
+2. **`test_csi_pipeline.py`**: 使用`unittest.mock.Mock`和`patch`
+3. **`test_router_interface.py`**: 使用`unittest.mock.Mock`模拟SSH客户端
+4. **`csi_data.py`**: 独立的`CSIDataGenerator`类，功能与`hardware_mocks`重叠
 
 ---
 
@@ -368,138 +429,199 @@ markers = [
 
 ### 6.1 当前风险
 
-| 风险等级 | 风险描述 | 影响 |
-|----------|----------|------|
-| **高** | CSI数据生成缺乏真实物理模型 | 生成的CSI数据可能无法覆盖真实场景的边缘情况 |
-| **中** | 异步任务取消处理不完善 | `_heartbeat_loop` 和 `_csi_streaming_loop` 中异常处理过于简单 |
-| **中** | 回调错误静默处理 | `_notify_*` 方法中异常被忽略，可能掩盖测试问题 |
-| **低** | 缓冲区硬编码限制 | CSI缓冲区固定1000条，无法配置 |
-| **低** | 缺少类型检查 | 部分方法参数缺少运行时类型验证 |
+#### 6.1.1 代码孤儿问题 (High)
+
+**风险**: `hardware_mocks.py`中的类未被任何测试实际使用，成为"孤儿代码"
+
+**证据**:
+```bash
+$ grep -r "from tests.mocks" v1/
+# 无结果
+
+$ grep -r "hardware_mocks" v1/ --include="*.py"
+# 仅文件自身和文档引用
+```
+
+**影响**: 
+- 维护成本浪费
+- 代码与实际测试需求脱节
+- 无法保证Mock行为与生产代码一致
+
+#### 6.1.2 配置不兼容问题 (Medium)
+
+**风险**: Mock的`RouterConfig`与生产代码`RouterConfig`字段完全不同
+
+**影响**:
+- 无法使用Mock进行配置相关的集成测试
+- 需要额外的适配层才能互通
+
+#### 6.1.3 物理模型简化 (Low)
+
+**风险**: CSI数据生成使用简化的随机模型，缺乏真实物理特性
+
+**当前实现**:
+```python
+amplitude = np.random.uniform(0.2, 0.8, (num_antennas, num_subcarriers))
+```
+
+**真实CSI特性缺失**:
+- 子载波间相关性
+- 天线阵列几何效应
+- 多径传播模型
+- 人体运动对信号的特定影响模式
 
 ### 6.2 边界情况
 
-1. **并发边界**: `MockRouterNetwork` 的批量操作使用 `asyncio.gather`，但没有限制并发数
-2. **资源边界**: 传感器历史记录和CSI缓冲区都有固定上限，超出后采用滑动窗口
-3. **时间边界**: 心跳间隔和CSI采样间隔固定，不支持动态调整
-4. **网络边界**: 干扰模拟仅考虑50米范围，没有衰减模型
+#### 6.2.1 资源管理边界
+
+```python
+# CSI buffer 上限硬编码为1000
+def _csi_streaming_loop(self, sample_rate: int):
+    if len(self.csi_data_buffer) > 1000:
+        self.csi_data_buffer = self.csi_data_buffer[-1000:]
+```
+
+**边界问题**: 高采样率(10kHz)下，1000样本仅0.1秒数据，可能不足以支持某些分析场景。
+
+#### 6.2.2 并发边界
+
+```python
+async def connect_all_routers(self) -> Dict[str, bool]:
+    tasks = []
+    for router_id, router in self.routers.items():
+        task = asyncio.create_task(router.connect())
+        tasks.append((router_id, task))
+```
+
+**边界问题**: 大量路由器并发连接时，可能触发系统连接数限制。
+
+#### 6.2.3 异常处理边界
+
+```python
+async def _notify_error(self, error_message: str):
+    for callback in self.callbacks["on_error"]:
+        try:
+            # ...
+        except Exception:
+            pass  # 完全静默处理异常
+```
+
+**边界问题**: 回调异常被完全吞没，可能导致调试困难。
 
 ### 6.3 改进建议
 
-#### 6.3.1 高优先级
+#### 6.3.1 短期改进 (立即实施)
 
-1. **增强CSI物理模型**
+1. **整合测试Mock**
+   - 将`test_hardware_integration.py`中的`MockRouterInterface`迁移到`hardware_mocks.py`
+   - 统一使用`hardware_mocks`中的实现
+
+2. **修复导入问题**
    ```python
-   # 建议：添加基于多径传播的CSI生成
-   def _generate_multipath_csi(self, person_positions: List[Dict]):
-       # 模拟人体反射、衍射对CSI的影响
-       pass
+   # 当前测试文件使用内嵌Mock
+   class MockRouterInterface:
+       ...
+   
+   # 应改为
+   from tests.mocks.hardware_mocks import MockWiFiRouter, MockRouterNetwork
    ```
 
-2. **完善异常处理**
+3. **添加__init__.py**
+   ```bash
+   touch v1/tests/mocks/__init__.py
+   ```
+   使mocks成为可导入的Python包
+
+#### 6.3.2 中期改进 (1-2周)
+
+1. **配置对齐**
    ```python
-   # 建议：添加异常日志和统计
-   async def _notify_csi_data(self, data: Dict[str, Any]):
-       for callback in self.callbacks["on_csi_data"]:
-           try:
-               if asyncio.iscoroutinefunction(callback):
-                   await callback(data)
-               else:
-                   callback(data)
-           except Exception as e:
-               self._callback_errors.append((callback, e, datetime.utcnow()))
-               logger.warning(f"Callback failed: {e}")
+   # 建议: Mock RouterConfig继承或适配生产配置
+   from src.config.domains import RouterConfig as ProductionRouterConfig
+   
+   class MockRouterConfig:
+       def __init__(self, production_config: ProductionRouterConfig):
+           self.router_id = production_config.router_id
+           # 映射字段...
    ```
 
-3. **添加配置验证**
+2. **增强物理模型**
+   - 引入`CSIDataGenerator` (`v1/tests/fixtures/csi_data.py`) 的物理模型
+   - 支持场景化数据生成（空房间、单人、多人）
+
+3. **添加健康检查**
    ```python
-   @dataclass
-   class RouterConfig:
-       def __post_init__(self):
-           if not (2.4e9 <= self.frequency <= 6e9):
-               raise ValueError("Frequency must be between 2.4GHz and 6GHz")
-           if self.num_antennas < 1 or self.num_antennas > 8:
-               raise ValueError("num_antennas must be between 1 and 8")
+   def validate_mock_consistency(self) -> List[str]:
+       """验证Mock行为与生产代码一致性"""
+       errors = []
+       # 检查CSI数据格式
+       # 检查状态转换
+       # 检查回调触发
+       return errors
    ```
 
-#### 6.3.2 中优先级
+#### 6.3.3 长期改进 (1月+)
 
-4. **支持动态参数调整**
-   - 允许运行时修改采样率、缓冲区大小
-   - 支持动态添加/移除干扰源
-
-5. **添加性能指标收集**
+1. **硬件抽象层 (HAL)**
    ```python
-   class MockWiFiRouter:
-       def __init__(self, config: RouterConfig):
-           # ... existing code ...
-           self.metrics = {
-               "csi_samples_generated": 0,
-               "callback_invocations": 0,
-               "callback_failures": 0,
-               "avg_generation_time_ms": 0.0
-           }
+   # 定义统一接口
+   class HardwareInterface(Protocol):
+       async def connect(self) -> bool: ...
+       async def get_csi_data(self) -> CSIData: ...
+   
+   # 真实实现
+   class RealRouter(HardwareInterface): ...
+   
+   # Mock实现
+   class MockRouter(HardwareInterface, MockWiFiRouter): ...
    ```
 
-6. **增强网络模拟**
-   - 添加网络延迟模拟
-   - 支持丢包率配置
-   - 添加带宽限制模拟
+2. **场景化测试框架**
+   ```python
+   @scenario("fall_detection")
+   async def test_fall_detection():
+       env = await setup_scenario("living_room", num_people=1)
+       await env.simulate_fall()
+       assert env.detected_fall is True
+   ```
 
-#### 6.3.3 低优先级
+3. **性能基准**
+   - 记录Mock生成CSI数据的性能基准
+   - 对比真实硬件性能，确保Mock不会给出不切实际的性能预期
 
-7. **代码组织优化**
-   - 将三个主要类拆分到独立文件
-   - 添加抽象基类定义接口契约
+### 6.4 技术债务追踪
 
-8. **文档和示例**
-   - 添加使用示例代码
-   - 完善docstring中的示例
-
-### 6.4 与相关组件的协同改进
-
-| 相关组件 | 协同改进建议 |
-|----------|--------------|
-| `v1/tests/fixtures/csi_data.py` | 统一CSI数据生成接口，避免重复实现 |
-| `v1/src/testing/mock_csi_generator.py` | 合并或明确职责分工 |
-| `v1/tests/integration/test_hardware_integration.py` | 使用 `hardware_mocks.py` 替代内联Mock |
-| `v1/src/hardware/router_interface.py` | 确保Mock与真实接口保持API一致性 |
+| 债务项 | 严重程度 | 工作量 | 建议解决时间 |
+|--------|----------|--------|--------------|
+| 孤儿代码 | High | 2天 | 立即 |
+| 配置不兼容 | Medium | 3天 | 1周内 |
+| 物理模型简化 | Low | 5天 | 1月内 |
+| 缺少__init__.py | Low | 10分钟 | 立即 |
+| 异常静默处理 | Medium | 1天 | 1周内 |
 
 ---
 
-## 7. 附录
+## 7. 总结
 
-### 7.1 测试覆盖率建议
+`v1/tests/mocks/hardware_mocks.py` 是一个设计良好的硬件模拟实现，具备以下特点:
 
-针对 `hardware_mocks.py` 的测试应覆盖：
+**优点**:
+- 完整的路由器生命周期模拟
+- 支持多路由器网络拓扑
+- 环境传感器模拟能力
+- 故障和干扰模拟
+- 异步设计符合生产代码模式
 
-1. **状态转换**: 所有RouterStatus状态的转换路径
-2. **并发场景**: 多个路由器同时连接/断开
-3. **边界条件**: 缓冲区满、温度超限、错误率100%
-4. **异常场景**: 回调抛出异常、任务取消
-5. **性能基准**: 数据生成速率、内存使用
+**问题**:
+- **未被实际使用** - 这是最严重的问题
+- 与生产代码配置不兼容
+- 物理模型过于简化
 
-### 7.2 相关配置参考
-
-```python
-# 典型测试配置示例
-router_config = RouterConfig(
-    router_id="test_router_001",
-    frequency=5.8e9,      # 5.8GHz频段
-    bandwidth=80e6,       # 80MHz带宽
-    num_antennas=4,       # 4x4 MIMO
-    num_subcarriers=64,   # 64子载波
-    tx_power=20.0,
-    location={"x": 0, "y": 0, "z": 2.5},
-    firmware_version="1.2.3"
-)
-```
-
-### 7.3 版本历史
-
-| 版本 | 日期 | 变更 |
-|------|------|------|
-| 1.0 | 2026-04-05 | 初始研究文档 |
+**建议优先级**:
+1. 立即整合到现有测试中，消除孤儿代码状态
+2. 对齐配置系统，确保Mock与生产代码兼容
+3. 逐步增强物理模型，提高测试真实性
 
 ---
 
-*本文档由 kimi (k2p5) 自动生成，基于对代码的静态分析。*
+*文档结束*

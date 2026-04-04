@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:44:50 +0800
+Generated at: 2026-04-05 05:44:55 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -246,7 +246,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude-flow/.trend-cache.json
 - [x] [FILE] .claude-flow/config.yaml
 - [x] [FILE] .claude-flow/daemon-state.json
-- [ ] [FILE] .claude-flow/metrics/codebase-map.json
+- [x] [FILE] .claude-flow/metrics/codebase-map.json
 - [ ] [FILE] .claude-flow/metrics/consolidation.json
 - [ ] [FILE] .claude-flow/metrics/learning.json
 - [ ] [FILE] .claude-flow/metrics/security-audit.json
@@ -254,8 +254,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] .claude-flow/metrics/v3-progress.json
 - [x] [FILE] .claude-flow/security/audit-status.json
 - [x] [FILE] .claude/agents/browser/browser-agent.yaml
-- [ ] [FILE] .claude/helpers/adr-compliance.sh
-- [ ] [FILE] .claude/helpers/auto-commit.sh
+- [x] [FILE] .claude/helpers/adr-compliance.sh
+- [x] [FILE] .claude/helpers/auto-commit.sh
 - [ ] [FILE] .claude/helpers/auto-memory-hook.mjs
 - [ ] [FILE] .claude/helpers/checkpoint-manager.sh
 - [ ] [FILE] .claude/helpers/daemon-manager.sh
@@ -268,7 +268,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] .claude/helpers/hook-handler.cjs
 - [ ] [FILE] .claude/helpers/intelligence.cjs
 - [ ] [FILE] .claude/helpers/learning-hooks.sh
-- [ ] [FILE] .claude/helpers/learning-optimizer.sh
+- [x] [FILE] .claude/helpers/learning-optimizer.sh
 - [ ] [FILE] .claude/helpers/learning-service.mjs
 - [ ] [FILE] .claude/helpers/memory.js
 - [ ] [FILE] .claude/helpers/metrics-db.mjs

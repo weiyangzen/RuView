@@ -1,719 +1,466 @@
-# v1/tests/fixtures 深度研究文档
-
-**研究范围**: `v1/tests/fixtures/` 目录及其上下文依赖  
-**研究执行器**: kimi (k2p5)  
-**生成时间**: 2026-04-05  
-
----
+# v1/tests/fixtures 目录深度研究报告
 
 ## 1. 场景与职责
 
 ### 1.1 目录定位
 
-`v1/tests/fixtures/` 是 WiFi-DensePose 项目 v1 版本的测试基础设施核心组件，提供**可复用的测试数据生成器和 Mock 客户端**，用于支持单元测试、集成测试和端到端测试。
+`v1/tests/fixtures` 是 WiFi-DensePose 项目的测试基础设施核心目录，专门提供**可复用的测试夹具（test fixtures）**，用于支持单元测试、集成测试、性能测试和端到端测试。
 
 ### 1.2 核心职责
 
-| 职责维度 | 说明 |
-|---------|------|
-| **测试数据生成** | 生成符合真实 CSI (Channel State Information) 数据格式的测试样本 |
-| **Mock 客户端** | 提供 HTTP/WebSocket API 的 Mock 实现，支持离线测试 |
-| **场景模拟** | 模拟多种物理场景（单人/多人/跌倒检测/噪声环境） |
-| **硬件模拟** | 模拟 ESP32 和 Router 硬件的 CSI 数据输出 |
+| 职责 | 说明 |
+|------|------|
+| **API测试客户端模拟** | 提供 Mock API Client 和 WebSocket Client，用于HTTP/WebSocket接口测试 |
+| **CSI测试数据生成** | 生成逼真的CSI（Channel State Information）数据，模拟不同场景（空房间、单人活动、多人活动） |
+| **测试数据验证** | 提供CSI数据结构验证和特征提取工具 |
+| **测试场景构建** | 支持跌倒检测、多人监控等复杂测试场景的构建 |
 
-### 1.3 调用关系图
+### 1.3 与项目架构的关系
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                        Test Files                                │
-├─────────────────┬─────────────────┬─────────────────────────────┤
-│  Unit Tests     │ Integration     │  E2E Tests                  │
-│  (test_*.py)    │ Tests           │  (test_healthcare_*)        │
-│                 │ (test_*_pipeline.py)                          │
-└────────┬────────┴────────┬────────┴──────────────┬──────────────┘
-         │                 │                       │
-         ▼                 ▼                       ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                    v1/tests/fixtures/                            │
-├──────────────────────────────┬──────────────────────────────────┤
-│     api_client.py            │         csi_data.py              │
-│  ┌────────────────────┐      │  ┌──────────────────────────┐    │
-│  │ MockAPIClient      │      │  │ CSIDataGenerator         │    │
-│  │ MockWebSocketClient│      │  │ - generate_empty_room    │    │
-│  │ APITestClient      │      │  │ - generate_single_person │    │
-│  └────────────────────┘      │  │ - generate_multi_person  │    │
-│                              │  │ - generate_time_series   │    │
-└──────────────┬───────────────┴──────────────┬───────────────────┘
-               │                              │
-               ▼                              ▼
-┌──────────────────────────┐    ┌──────────────────────────────┐
-│   v1/tests/mocks/        │    │   v1/src/hardware/           │
-│   hardware_mocks.py      │    │   csi_extractor.py           │
-│                          │    │                              │
-│   - MockWiFiRouter       │◄───┤   - CSIData (dataclass)      │
-│   - MockRouterNetwork    │    │   - ESP32CSIParser           │
-│   - MockSensorArray      │    │   - RouterCSIParser          │
-└──────────────────────────┘    └──────────────────────────────┘
+v1/tests/
+├── fixtures/          # 本目录 - 测试夹具
+│   ├── api_client.py  # API测试客户端
+│   └── csi_data.py    # CSI数据生成器
+├── unit/              # 单元测试 - 使用fixtures
+├── integration/       # 集成测试 - 使用fixtures
+├── performance/       # 性能测试 - 使用fixtures
+├── e2e/              # 端到端测试 - 使用fixtures
+└── mocks/            # 硬件模拟 - 与fixtures互补
 ```
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 api_client.py - API 测试客户端
+### 2.1 api_client.py 功能详解
 
-#### 目的
-提供完整的 HTTP/WebSocket API Mock 实现，使测试能够在**不依赖真实后端服务**的情况下验证 API 客户端逻辑。
+#### 2.1.1 MockAPIClient 类
 
-#### 核心功能点
+**目的**：模拟HTTP API客户端，用于REST API测试而无需启动真实服务器。
 
-| 类名 | 功能目的 | 使用场景 |
-|------|---------|---------|
-| `MockAPIClient` | 模拟 HTTP API 调用，支持延迟/错误/限流模拟 | 单元测试 API 调用逻辑 |
-| `MockWebSocketClient` | 模拟 WebSocket 连接和消息收发 | 测试实时数据流 |
-| `APITestClient` | 组合 HTTP + WebSocket 的高阶测试客户端 | 集成测试、性能测试 |
+**核心功能**：
+- **请求模拟**：支持 GET/POST/PUT/DELETE 方法
+- **响应延迟模拟**：可配置端点级别的延迟（`set_response_delay`）
+- **错误注入**：支持模拟超时、连接错误、服务器错误（`simulate_error`）
+- **速率限制测试**：内置令牌桶算法实现（`enable_rate_limiting`）
+- **JWT认证模拟**：生成和刷新访问令牌
 
-#### 支持的 Mock 端点
+**支持的模拟端点**：
+| 端点 | 方法 | 用途 |
+|------|------|------|
+| `/health` | GET | 健康检查 |
+| `/auth/login` | POST | 用户认证 |
+| `/auth/refresh` | POST | 令牌刷新 |
+| `/pose/detect` | POST | 姿态检测 |
+| `/config` | GET | 配置获取 |
 
+#### 2.1.2 MockWebSocketClient 类
+
+**目的**：模拟WebSocket客户端，用于实时数据流测试。
+
+**核心功能**：
+- **连接管理**：模拟连接/断开
+- **消息收发**：支持JSON消息的发送和接收
+- **自动响应**：根据消息类型自动生成响应（subscribe/pose_request/ping）
+- **消息注入**：支持模拟服务器推送消息（`inject_message`）
+
+**自动响应映射**：
 ```python
-# MockAPIClient 内置端点
-GET  /health           → 返回服务健康状态
-POST /auth/login       → 返回 JWT Token (PyJWT 生成)
-POST /auth/refresh     → 刷新 Access Token
-POST /pose/detect      → 返回姿态检测结果
-GET  /config           → 返回模型配置
+"subscribe"      -> "subscription_confirmed"
+"pose_request"   -> "pose_data"
+"ping"          -> "pong"
 ```
 
-### 2.2 csi_data.py - CSI 测试数据生成器
+#### 2.1.3 APITestClient 类
 
-#### 目的
-生成**物理上合理**的 CSI 数据样本，用于测试姿态估计算法对不同类型输入的处理能力。
+**目的**：高级测试客户端，组合HTTP和WebSocket能力，提供一站式API测试解决方案。
 
-#### 核心功能点
+**高级功能**：
+- **并发请求测试**：`simulate_concurrent_requests()`
+- **WebSocket负载测试**：`simulate_websocket_load()`
+- **性能指标收集**：响应时间、吞吐量统计
 
-| 功能 | 目的 | 技术特点 |
-|------|------|---------|
-| `CSIDataGenerator` | 生成符合物理规律的 CSI 数据 | 基于真实 WiFi 信号传播模型 |
-| 单人场景生成 | 模拟不同活动状态 | standing/walking/sitting/fallen |
-| 多人场景生成 | 模拟多目标干扰 | 2-4人，支持活动组合 |
-| 时序生成 | 生成连续时间序列 | 支持 1000Hz 采样率 |
-| 噪声注入 | 测试算法鲁棒性 | 可控 SNR 级别 |
-| 硬件伪影模拟 | 测试硬件补偿算法 | 天线耦合、相位漂移 |
+### 2.2 csi_data.py 功能详解
+
+#### 2.2.1 CSIDataGenerator 类
+
+**目的**：生成逼真的CSI数据，模拟WiFi信号在不同人体活动场景下的特征。
+
+**物理参数模型**：
+```python
+frequency: float = 5.8e9        # 5.8 GHz WiFi
+bandwidth: float = 80e6         # 80 MHz 带宽
+num_antennas: int = 4           # 4天线MIMO
+num_subcarriers: int = 64       # 64子载波
+sample_rate: int = 1000         # 1kHz采样率
+```
+
+**场景模式**：
+
+| 场景 | 描述 | 关键特征 |
+|------|------|----------|
+| `empty_room` | 空房间基线 | 低振幅(0.3±0.05)，高时间稳定性(0.95) |
+| `single_person_standing` | 单人站立 | 中等振幅(0.5±0.08)，低移动频率(0.1Hz) |
+| `single_person_walking` | 单人行走 | 高振幅(0.6±0.15)，高移动频率(2.0Hz) |
+| `single_person_sitting` | 单人就坐 | 低振幅(0.4±0.06)，高稳定性(0.9) |
+| `single_person_fallen` | 跌倒状态 | 最低振幅(0.35±0.04)，极高稳定性(0.95) |
+| `multi_person_2/3/4` | 多人场景 | 振幅叠加，相位复杂度增加 |
+
+#### 2.2.2 数据增强功能
+
+- **噪声注入**（`add_noise`）：添加高斯噪声模拟环境干扰
+- **硬件伪影模拟**（`simulate_hardware_artifacts`）：模拟天线耦合、频率响应、相位漂移
+
+#### 2.2.3 测试场景生成器
+
+| 函数 | 用途 |
+|------|------|
+| `generate_fall_detection_sequence()` | 生成跌倒检测完整时间序列（站立->行走->跌倒） |
+| `generate_multi_person_scenario()` | 生成多人进入场景的渐进式数据 |
+| `generate_noisy_environment_data()` | 生成不同噪声级别的测试数据 |
+| `generate_hardware_test_data()` | 生成带硬件伪影的测试数据 |
+
+#### 2.2.4 数据验证与特征提取
+
+- `validate_csi_sample()`：验证CSI数据结构完整性
+- `extract_features_from_csi()`：提取10维统计特征（振幅均值/方差/范围、相位方差/相干性等）
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 关键数据结构
+### 3.1 关键数据流
 
-#### 3.1.1 API 响应结构 (api_client.py)
+#### 3.1.1 API测试数据流
+
+```
+测试用例 -> APITestClient -> MockAPIClient -> _generate_mock_response()
+                                    |
+                                    v
+                              APIResponse (dataclass)
+                              - status_code
+                              - data (Dict)
+                              - headers
+                              - response_time_ms
+                              - timestamp
+```
+
+#### 3.1.2 CSI数据生成流
+
+```
+CSIDataGenerator
+    |
+    ├── _initialize_patterns()  # 预定义场景模式
+    |
+    ├── generate_empty_room_sample()
+    │   └── 基于 empty_room_pattern 生成基线数据
+    |
+    ├── generate_single_person_sample(activity)
+    │   └── 基于 single_person_patterns[activity] 生成
+    │   └── 添加移动调制：sin(2π * movement_freq * time)
+    │   └── 时间相关性：stability * last_sample + (1-stability) * new
+    |
+    └── generate_multi_person_sample(n, activities)
+        └── 叠加多个人员的CSI贡献
+        └── 空间偏移：np.roll() 模拟不同位置
+```
+
+### 3.2 核心数据结构
+
+#### 3.2.1 APIResponse (api_client.py:35-42)
 
 ```python
 @dataclass
 class APIResponse:
-    """API 响应包装器"""
     status_code: int
     data: Dict[str, Any]
     headers: Dict[str, str]
-    response_time_ms: float      # 性能测试关键指标
+    response_time_ms: float
     timestamp: datetime
 ```
 
-#### 3.1.2 CSI 数据结构 (csi_data.py)
+#### 3.2.2 CSI Sample (csi_data.py 生成格式)
 
 ```python
-# 生成的 CSI 样本字典结构
 {
-    "timestamp": "2026-04-05T05:38:00.000000",  # ISO 8601
+    "timestamp": "2024-01-01T00:00:00",  # ISO格式时间戳
     "router_id": "router_001",
-    "amplitude": [[0.5, 0.6, ...], ...],        # (n_antennas, n_subcarriers)
-    "phase": [[0.1, -0.5, ...], ...],           # 弧度值，范围 [-π, π]
-    "frequency": 5800000000.0,                   # 5.8 GHz (Hz)
-    "bandwidth": 80000000.0,                     # 80 MHz (Hz)
+    "amplitude": [[...], [...], [...], [...]],  # (n_antennas, n_subcarriers)
+    "phase": [[...], [...], [...], [...]],      # (n_antennas, n_subcarriers)
+    "frequency": 5800000000.0,   # 5.8 GHz
+    "bandwidth": 80000000.0,     # 80 MHz
     "num_antennas": 4,
     "num_subcarriers": 64,
-    "sample_rate": 1000,                         # Hz
+    "sample_rate": 1000,
     "scenario": "single_person_walking",
-    "signal_quality": 0.85                       # 0-1 范围
+    "signal_quality": 0.85,      # 0-1范围
+    "activity": "walking"        # 可选
 }
 ```
 
-### 3.2 关键流程实现
+### 3.3 关键算法实现
 
-#### 3.2.1 速率限制模拟流程 (MockAPIClient)
+#### 3.3.1 速率限制算法（令牌桶）
 
 ```python
+# api_client.py:102-119
 async def _check_rate_limit(self):
-    """滑动窗口速率限制实现"""
-    if not self.rate_limit_config["enabled"]:
-        return
-    
     current_time = time.time()
     window_duration = 60  # 1分钟窗口
     
-    # 窗口重置检查
+    # 重置窗口
     if current_time - self.rate_limit_config["window_start"] > window_duration:
         self.rate_limit_config["current_count"] = 0
         self.rate_limit_config["window_start"] = current_time
     
-    # 限流检查
+    # 检查限制
     if self.rate_limit_config["current_count"] >= self.rate_limit_config["requests_per_minute"]:
         raise RateLimitError("Rate limit exceeded")
     
     self.rate_limit_config["current_count"] += 1
 ```
 
-#### 3.2.2 CSI 数据生成流程 (CSIDataGenerator)
+#### 3.3.2 移动调制算法
 
 ```python
-def generate_single_person_sample(self, activity: str = "standing"):
-    """单人 CSI 生成流程"""
-    
-    # 1. 获取活动模式参数
-    pattern = self.single_person_patterns[activity]
-    # {
-    #     "amplitude_mean": 0.5,
-    #     "amplitude_std": 0.08,
-    #     "phase_variance": 0.2,
-    #     "temporal_stability": 0.85,
-    #     "movement_frequency": 0.1  # Hz
-    # }
-    
-    # 2. 生成基础幅度矩阵
-    amplitude = np.random.normal(
-        pattern["amplitude_mean"],
-        pattern["amplitude_std"],
-        (self.num_antennas, self.num_subcarriers)
-    )
-    
-    # 3. 添加运动调制 (模拟人体运动对信号的影响)
-    movement_freq = pattern["movement_frequency"]
-    time_factor = timestamp.timestamp()
-    movement_modulation = 0.1 * np.sin(2 * np.pi * movement_freq * time_factor)
-    amplitude += movement_modulation
-    
-    # 4. 时序稳定性处理 (模拟信号的时间相关性)
-    if hasattr(self, f'_last_{activity}_sample'):
-        stability = pattern["temporal_stability"]
-        last_sample = getattr(self, f'_last_{activity}_sample')
-        amplitude = stability * last_sample["amplitude"] + (1 - stability) * amplitude
-    
-    # 5. 生成相位矩阵
-    phase_base = np.random.uniform(-np.pi, np.pi, (self.num_antennas, self.num_subcarriers))
-    phase_noise = np.random.normal(0, pattern["phase_variance"], ...)
-    phase = phase_base + phase_noise
-    phase = np.mod(phase + np.pi, 2 * np.pi) - np.pi  # 归一化到 [-π, π]
+# csi_data.py:148-153
+movement_freq = pattern["movement_frequency"]
+time_factor = timestamp.timestamp()
+movement_modulation = 0.1 * np.sin(2 * np.pi * movement_freq * time_factor)
+amplitude += movement_modulation
 ```
 
-#### 3.2.3 多人场景信号叠加
+#### 3.3.3 时间相关性保持
 
 ```python
-def generate_multi_person_sample(self, num_persons: int = 2):
-    """多人 CSI 生成 - 信号叠加模型"""
-    
-    # 1. 空房间基线
-    amplitude = np.random.normal(
-        self.empty_room_pattern["amplitude_mean"],
-        self.empty_room_pattern["amplitude_std"],
-        (self.num_antennas, self.num_subcarriers)
-    )
-    
-    # 2. 叠加每个人的信号贡献
-    for i, activity in enumerate(activities):
-        person_pattern = self.single_person_patterns[activity]
-        
-        # 生成个人信号 (幅度降低 30%，模拟多路径衰减)
-        person_amplitude = np.random.normal(
-            person_pattern["amplitude_mean"] * 0.7,
-            person_pattern["amplitude_std"],
-            (self.num_antennas, self.num_subcarriers)
-        )
-        
-        # 空间偏移 (模拟不同位置)
-        spatial_offset = i * self.num_subcarriers // num_persons
-        person_amplitude = np.roll(person_amplitude, spatial_offset, axis=1)
-        
-        amplitude += person_amplitude
-    
-    # 3. 应用多人复杂度乘数
-    pattern = self.multi_person_patterns[num_persons]
-    amplitude *= pattern["amplitude_multiplier"]      # 1.4x for 2 persons
-    phase *= pattern["phase_complexity"]              # 1.6x for 2 persons
-```
-
-### 3.3 协议与格式
-
-#### 3.3.1 JWT Token 生成 (用于 Mock 认证)
-
-```python
-# api_client.py: MockAPIClient.login()
-payload = {
-    "user_id": "test_user",
-    "exp": datetime.utcnow() + timedelta(hours=1)
-}
-access_token = jwt.encode(payload, "secret", algorithm="HS256")
-```
-
-#### 3.3.2 WebSocket 消息协议
-
-```python
-# MockWebSocketClient 自动响应映射
-{
-    "subscribe": {
-        "type": "subscription_confirmed",
-        "channel": <request.channel>,
-        "timestamp": <iso_timestamp>
-    },
-    "pose_request": {
-        "type": "pose_data",
-        "data": {
-            "persons": [...],
-            "timestamp": <iso_timestamp>
-        },
-        "request_id": <request.request_id>
-    },
-    "ping": {
-        "type": "pong",
-        "timestamp": <iso_timestamp>
-    }
-}
-```
-
-### 3.4 测试工具函数
-
-#### 3.4.1 跌倒检测序列生成
-
-```python
-def generate_fall_detection_sequence() -> List[Dict[str, Any]]:
-    """生成跌倒检测测试序列"""
-    generator = CSIDataGenerator()
-    sequence = []
-    
-    # 正常站立 (5秒)
-    sequence.extend(generator.generate_time_series(5, "single_person_standing"))
-    
-    # 行走 (3秒)
-    sequence.extend(generator.generate_time_series(3, "single_person_walking"))
-    
-    # 跌倒事件 (1秒过渡)
-    sequence.extend(generator.generate_time_series(1, "single_person_fallen"))
-    
-    # 倒地状态 (3秒)
-    sequence.extend(generator.generate_time_series(3, "single_person_fallen"))
-    
-    return sequence  # 共 12000 个样本 (12秒 × 1000Hz)
-```
-
-#### 3.4.2 CSI 数据验证
-
-```python
-def validate_csi_sample(sample: Dict[str, Any]) -> bool:
-    """验证 CSI 样本结构和数值范围"""
-    required_fields = [
-        "timestamp", "router_id", "amplitude", "phase",
-        "frequency", "bandwidth", "num_antennas", "num_subcarriers"
-    ]
-    
-    # 字段存在性检查
-    for field in required_fields:
-        if field not in sample:
-            return False
-    
-    # 形状检查
-    amplitude = np.array(sample["amplitude"])
-    phase = np.array(sample["phase"])
-    expected_shape = (sample["num_antennas"], sample["num_subcarriers"])
-    
-    if amplitude.shape != expected_shape or phase.shape != expected_shape:
-        return False
-    
-    # 数值范围检查
-    if not (0 <= amplitude.min() and amplitude.max() <= 1):
-        return False
-    if not (-np.pi <= phase.min() and phase.max() <= np.pi):
-        return False
-    
-    return True
+# csi_data.py:163-167
+stability = pattern["temporal_stability"]
+last_sample = getattr(self, f'_last_{activity}_sample')
+amplitude = stability * last_sample["amplitude"] + (1 - stability) * amplitude
+phase = stability * last_sample["phase"] + (1 - stability) * phase
 ```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1  Fixtures 内部依赖
+### 4.1 fixtures目录文件
 
-```
-v1/tests/fixtures/
-├── api_client.py (23KB)
-│   ├── 类: MockAPIClient (行 45-333)
-│   ├── 类: MockWebSocketClient (行 335-460)
-│   ├── 类: APITestClient (行 463-623)
-│   └── 工具函数: generate_test_csi_data, create_test_user_credentials (行 627-661)
-│
-└── csi_data.py (18KB)
-    ├── 类: CSIDataGenerator (行 14-354)
-    ├── 函数: generate_fall_detection_sequence (行 358-376)
-    ├── 函数: generate_multi_person_scenario (行 379-399)
-    ├── 函数: generate_noisy_environment_data (行 402-418)
-    ├── 函数: generate_hardware_test_data (行 421-434)
-    ├── 函数: validate_csi_sample (行 438-466)
-    └── 函数: extract_features_from_csi (行 469-487)
-```
+| 文件 | 行数 | 核心类/函数 |
+|------|------|-------------|
+| `api_client.py` | 661 | MockAPIClient, MockWebSocketClient, APITestClient |
+| `csi_data.py` | 487 | CSIDataGenerator, 场景生成函数, 验证函数 |
 
-### 4.2 上游调用方 (谁使用 Fixtures)
+### 4.2 调用方文件（测试文件）
 
-| 调用方 | 文件路径 | 使用方式 |
-|--------|---------|---------|
-| 单元测试 | `v1/tests/unit/test_csi_*.py` | 直接导入 `CSIDataGenerator` 生成测试数据 |
-| 集成测试 | `v1/tests/integration/test_*_pipeline.py` | 使用 `MockAPIClient` 测试 API 端点 |
-| E2E 测试 | `v1/tests/e2e/test_healthcare_scenario.py` | 使用 `APITestClient` 进行端到端测试 |
-| Mock 层 | `v1/tests/mocks/hardware_mocks.py` | 使用 CSI 数据结构生成模拟硬件数据 |
+| 测试文件 | 用途 | 使用的fixtures |
+|----------|------|----------------|
+| `v1/tests/integration/test_api_endpoints.py` | API端点集成测试 | 内联fixtures（与api_client.py功能重叠） |
+| `v1/tests/integration/test_csi_pipeline.py` | CSI处理管道测试 | mock_raw_csi_data fixture |
+| `v1/tests/integration/test_websocket_streaming.py` | WebSocket流测试 | MockWebSocket（内联） |
+| `v1/tests/performance/test_api_throughput.py` | API性能测试 | MockAPIServer（内联，与api_client.py类似） |
+| `v1/tests/e2e/test_healthcare_scenario.py` | 医疗跌倒检测E2E测试 | 生成pose_data fixtures |
+| `v1/tests/unit/test_csi_processor.py` | CSI处理器单元测试 | make_csi_data helper |
+| `v1/tests/unit/test_csi_extractor.py` | CSI提取器单元测试 | mock_csi_data fixture |
 
-### 4.3 下游依赖 (Fixtures 依赖谁)
+### 4.3 被调用方文件（源代码）
 
-| 依赖项 | 文件路径 | 用途 |
-|--------|---------|------|
-| CSI 数据定义 | `v1/src/hardware/csi_extractor.py` | `CSIData` dataclass |
-| NumPy | 外部依赖 | 矩阵运算 |
-| PyJWT | 外部依赖 | JWT Token 生成 |
-| aiohttp | 外部依赖 | HTTP 客户端基类 |
-| websockets | 外部依赖 | WebSocket 客户端 |
+| 源文件 | 职责 | 与fixtures关系 |
+|--------|------|----------------|
+| `v1/src/hardware/csi_extractor.py` | CSI数据提取 | CSIDataGenerator生成类似结构的数据 |
+| `v1/src/core/csi_processor.py` | CSI数据处理 | 处理fixtures生成的测试数据 |
+| `v1/src/testing/mock_csi_generator.py` | 开发用CSI生成器 | 与csi_data.py功能互补，用于非测试场景 |
 
-### 4.4 关键代码引用
+### 4.4 相关mocks文件
 
-#### 4.4.1 Fixtures 被引用点
-
-```python
-# v1/tests/integration/test_csi_pipeline.py
-# 行 79-100: 使用 mock_raw_csi_data fixture 生成测试数据
-@pytest.fixture
-def mock_raw_csi_data(self):
-    """Generate mock raw CSI data"""
-    batch_size = 10
-    antennas = 3
-    subcarriers = 56
-    time_samples = 100
-    
-    real_part = np.random.randn(batch_size, antennas, subcarriers, time_samples)
-    imag_part = np.random.randn(batch_size, antennas, subcarriers, time_samples)
-    
-    return {
-        'csi_data': real_part + 1j * imag_part,
-        'timestamps': np.linspace(0, 1, time_samples),
-        'metadata': {...}
-    }
-
-# v1/tests/unit/test_csi_standalone.py
-# 行 72-84: 使用 CSIData 结构
-@pytest.fixture
-def sample_csi_data(self):
-    """Sample CSI data for testing."""
-    return CSIData(
-        timestamp=datetime.now(timezone.utc),
-        amplitude=np.random.rand(3, 56),
-        phase=np.random.rand(3, 56),
-        frequency=2.4e9,
-        bandwidth=20e6,
-        num_subcarriers=56,
-        num_antennas=3,
-        snr=15.5,
-        metadata={'source': 'esp32', 'channel': 6}
-    )
-```
-
-#### 4.4.2 Fixtures 引用实现代码
-
-```python
-# v1/tests/fixtures/api_client.py
-# 行 627-640: generate_test_csi_data 函数
-# 直接引用 CSI 数据格式定义
-def generate_test_csi_data() -> Dict[str, Any]:
-    """Generate test CSI data for API testing."""
-    import numpy as np
-    
-    return {
-        "timestamp": datetime.utcnow().isoformat(),
-        "router_id": "test_router_001",
-        "amplitude": np.random.uniform(0, 1, (4, 64)).tolist(),
-        "phase": np.random.uniform(-np.pi, np.pi, (4, 64)).tolist(),
-        "frequency": 5.8e9,
-        "bandwidth": 80e6,
-        "num_antennas": 4,
-        "num_subcarriers": 64
-    }
-```
+| 文件 | 用途 | 与fixtures协作 |
+|------|------|----------------|
+| `v1/tests/mocks/hardware_mocks.py` | 硬件模拟（路由器、传感器） | 与csi_data.py共同构建完整测试环境 |
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 依赖矩阵
+### 5.1 第三方依赖
 
-| 依赖类型 | 模块 | 版本要求 | 用途 |
-|---------|------|---------|------|
-| 外部库 | numpy | >=1.20 | CSI 矩阵运算 |
-| 外部库 | pyjwt | >=2.0 | JWT Token 生成 |
-| 外部库 | aiohttp | >=3.8 | HTTP Mock 基类 |
-| 外部库 | websockets | >=10.0 | WebSocket Mock |
-| 项目内 | v1/src/hardware/csi_extractor.py | - | CSIData 定义 |
-| 项目内 | v1/tests/mocks/hardware_mocks.py | - | MockWiFiRouter |
+| 依赖包 | 用途 | 文件 |
+|--------|------|------|
+| `aiohttp` | 异步HTTP客户端模拟 | api_client.py |
+| `websockets` | WebSocket客户端模拟 | api_client.py |
+| `jwt` (PyJWT) | JWT令牌生成/验证 | api_client.py |
+| `numpy` | CSI数据矩阵运算 | csi_data.py |
+| `random` | 随机数生成 | csi_data.py |
 
-### 5.2 外部交互接口
+### 5.2 项目内部依赖
 
-#### 5.2.1 MockAPIClient 对外接口
+```
+fixtures/api_client.py
+    └── 无内部依赖（纯外部库）
 
-```python
-class MockAPIClient:
-    # 配置接口
-    def set_response_delay(self, endpoint: str, delay_ms: float)
-    def simulate_error(self, endpoint: str, error_type: str, probability: float)
-    def enable_rate_limiting(self, requests_per_minute: int)
-    
-    # HTTP 方法
-    async def get(self, endpoint: str, **kwargs) -> APIResponse
-    async def post(self, endpoint: str, **kwargs) -> APIResponse
-    async def put(self, endpoint: str, **kwargs) -> APIResponse
-    async def delete(self, endpoint: str, **kwargs) -> APIResponse
-    
-    # 认证接口
-    async def login(self, username: str, password: str) -> bool
-    async def refresh_auth_token(self) -> bool
-    def is_authenticated(self) -> bool
-    
-    # 监控接口
-    def get_request_history(self) -> List[Dict[str, Any]]
-    def clear_request_history(self)
+fixtures/csi_data.py
+    └── 无内部依赖（纯外部库）
+
+测试文件使用fixtures的方式：
+    - 目前fixtures目录**未被直接import**使用
+    - 测试文件多采用内联fixtures或从其他模块导入
+    - 存在fixtures代码与实际测试代码重复的情况
 ```
 
-#### 5.2.2 CSIDataGenerator 对外接口
+### 5.3 配置交互
 
-```python
-class CSIDataGenerator:
-    # 场景生成
-    def generate_empty_room_sample(self) -> Dict[str, Any]
-    def generate_single_person_sample(self, activity: str) -> Dict[str, Any]
-    def generate_multi_person_sample(self, num_persons: int, activities: List[str]) -> Dict[str, Any]
-    
-    # 时序生成
-    def generate_time_series(self, duration_seconds: int, scenario: str) -> List[Dict[str, Any]]
-    
-    # 数据增强
-    def add_noise(self, sample: Dict[str, Any], noise_level: float) -> Dict[str, Any]
-    def simulate_hardware_artifacts(self, sample: Dict[str, Any]) -> Dict[str, Any]
-```
+fixtures不直接读取配置文件，但通过以下方式与配置关联：
 
-### 5.3 配置参数
-
-#### 5.3.1 CSIDataGenerator 默认配置
-
-```python
-{
-    "frequency": 5.8e9,        # 5.8 GHz (WiFi 5/6)
-    "bandwidth": 80e6,          # 80 MHz
-    "num_antennas": 4,          # 4x4 MIMO
-    "num_subcarriers": 64,      # 64 subcarriers
-    "sample_rate": 1000,        # 1000 Hz
-    "noise_level": 0.1          # 10% 噪声水平
-}
-```
-
-#### 5.3.2 活动模式参数
-
-```python
-# 单人活动模式
-single_person_patterns = {
-    "standing": {
-        "amplitude_mean": 0.5,
-        "amplitude_std": 0.08,
-        "phase_variance": 0.2,
-        "temporal_stability": 0.85,
-        "movement_frequency": 0.1    # 0.1 Hz (缓慢移动)
-    },
-    "walking": {
-        "amplitude_mean": 0.6,
-        "amplitude_std": 0.15,
-        "phase_variance": 0.4,
-        "temporal_stability": 0.6,
-        "movement_frequency": 2.0     # 2 Hz (步频)
-    },
-    "sitting": {
-        "amplitude_mean": 0.4,
-        "amplitude_std": 0.06,
-        "phase_variance": 0.15,
-        "temporal_stability": 0.9,
-        "movement_frequency": 0.05
-    },
-    "fallen": {
-        "amplitude_mean": 0.35,
-        "amplitude_std": 0.04,
-        "phase_variance": 0.08,
-        "temporal_stability": 0.95,
-        "movement_frequency": 0.02
-    }
-}
-
-# 多人信号叠加乘数
-multi_person_patterns = {
-    2: {"amplitude_multiplier": 1.4, "phase_complexity": 1.6},
-    3: {"amplitude_multiplier": 1.7, "phase_complexity": 2.1},
-    4: {"amplitude_multiplier": 2.0, "phase_complexity": 2.8}
-}
-```
+| 配置项 | 默认值 | 相关fixture |
+|--------|--------|-------------|
+| `frequency` | 5.8e9 | CSIDataGenerator |
+| `bandwidth` | 80e6 | CSIDataGenerator |
+| `num_antennas` | 4 | CSIDataGenerator |
+| `num_subcarriers` | 64 | CSIDataGenerator |
+| `sample_rate` | 1000 | CSIDataGenerator |
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 已知风险
+### 6.1 当前风险
 
-#### 6.1.1 代码级风险
+#### 6.1.1 代码重复风险（高）
 
-| 风险点 | 位置 | 严重程度 | 描述 |
-|--------|------|---------|------|
-| 缺少 `random` 导入 | api_client.py:131 | **高** | `_check_error_simulation` 使用 `random.random()` 但未导入 `random` 模块 |
-| 硬编码 JWT Secret | api_client.py:195 | 中 | Mock 使用硬编码 "secret"，可能误导生产代码 |
-| 无限历史记录 | api_client.py:54 | 低 | `request_history` 无上限，长时测试可能 OOM |
-| 时序稳定性内存泄漏 | csi_data.py:122-125 | 低 | `_last_*_sample` 属性动态创建，可能累积 |
+**问题**：fixtures目录中的代码未被充分利用，测试文件中存在大量重复实现。
 
-#### 6.1.2 设计级风险
+**证据**：
+- `test_api_endpoints.py` 内联了Mock服务，未使用`api_client.py`
+- `test_websocket_streaming.py` 内联了`MockWebSocket`类
+- `test_api_throughput.py` 内联了`MockAPIServer`类
 
-| 风险 | 描述 | 影响 |
-|------|------|------|
-| 物理模型简化 | CSI 生成使用简化的信号模型，可能与真实硬件差异较大 | 算法在真实环境表现可能不同 |
-| 固定随机种子 | 未提供随机种子设置，测试结果不可复现 | 难以调试 flaky tests |
-| 单路由器假设 | 多人生成仅模拟单路由器视角 | 多路由器融合算法测试受限 |
+**影响**：维护困难，一处修改需要多处同步。
 
-### 6.2 边界条件
+#### 6.1.2 未使用导入风险（中）
 
-#### 6.2.1 数值边界
+**问题**：`api_client.py`第131行导入`random`模块但未使用（代码中引用了random.random()，但模块未导入）。
 
 ```python
-# CSIDataGenerator 边界检查
-def generate_multi_person_sample(self, num_persons: int, ...):
-    if num_persons < 2 or num_persons > 4:
-        raise ValueError("Number of persons must be between 2 and 4")
-
-# CSI 数据验证边界
-def validate_csi_sample(sample):
-    # 幅度范围: [0, 1]
-    # 相位范围: [-π, π]
-    # SNR 范围: [-50, 50] (csi_extractor.py)
+# api_client.py:131
+if random.random() < config["probability"]:  # random未导入
 ```
 
-#### 6.2.2 性能边界
+#### 6.1.3 硬编码密钥风险（中）
 
-| 指标 | 边界值 | 说明 |
-|------|-------|------|
-| 采样率 | 1000 Hz | 生成器默认上限 |
-| 时序长度 | 无限制 | 但内存消耗随时间线性增长 |
-| 天线数 | 4 | 生成器默认，但代码支持任意 |
-| 子载波数 | 64 | 生成器默认，但代码支持任意 |
+**问题**：JWT签名使用硬编码密钥"secret"。
+
+```python
+# api_client.py:195-196
+access_token = jwt.encode(payload, "secret", algorithm="HS256")
+refresh_token = jwt.encode({"user_id": "test_user"}, "secret", algorithm="HS256")
+```
+
+### 6.2 边界情况
+
+#### 6.2.1 CSI数据生成边界
+
+| 边界条件 | 行为 |
+|----------|------|
+| `num_persons < 2` 或 `> 4` | 抛出ValueError |
+| 活动类型不存在 | 抛出ValueError |
+| 振幅超出[0,1]范围 | 自动clip到边界 |
+| 相位超出[-π,π]范围 | 自动wrap到边界 |
+
+#### 6.2.2 API客户端边界
+
+| 边界条件 | 行为 |
+|----------|------|
+| 未定义的端点 | 返回404响应 |
+| 速率限制触发 | 抛出RateLimitError |
+| 模拟错误概率=1.0 | 必定触发错误 |
 
 ### 6.3 改进建议
 
-#### 6.3.1 代码修复 (高优先级)
+#### 6.3.1 架构改进
 
-```python
-# 1. 修复 missing import (api_client.py)
-import random  # 添加到文件顶部
+1. **统一fixtures使用**
+   ```python
+   # 建议在所有测试文件中统一使用
+   from v1.tests.fixtures.api_client import APITestClient
+   from v1.tests.fixtures.csi_data import CSIDataGenerator
+   ```
 
-# 2. 添加历史记录上限 (api_client.py)
-self.request_history = deque(maxlen=10000)  # 使用 deque 替代 list
+2. **添加conftest.py**
+   ```python
+   # v1/tests/conftest.py
+   import pytest
+   from v1.tests.fixtures.api_client import MockAPIClient, MockWebSocketClient
+   from v1.tests.fixtures.csi_data import CSIDataGenerator
+   
+   @pytest.fixture
+   def api_client():
+       return MockAPIClient()
+   
+   @pytest.fixture
+   def csi_generator():
+       return CSIDataGenerator()
+   ```
 
-# 3. 添加随机种子支持 (csi_data.py)
-class CSIDataGenerator:
-    def __init__(self, ..., random_seed: Optional[int] = None):
-        if random_seed is not None:
-            np.random.seed(random_seed)
-            random.seed(random_seed)
-```
+3. **消除代码重复**
+   - 将`test_api_throughput.py`中的`MockAPIServer`合并到`api_client.py`
+   - 将`test_websocket_streaming.py`中的`MockWebSocket`替换为`api_client.py`中的实现
 
-#### 6.3.2 功能增强 (中优先级)
+#### 6.3.2 功能增强
 
-| 建议 | 描述 | 预期收益 |
-|------|------|---------|
-| 真实数据拟合 | 使用真实 CSI 数据统计参数校准生成器 | 提高测试数据真实性 |
-| 多路由器支持 | 添加多视角 CSI 生成 | 支持多路由器融合测试 |
-| 环境干扰模拟 | 添加墙壁反射、多径效应模拟 | 测试算法鲁棒性 |
-| 异步生成器 | 将 generate_time_series 改为异步 | 支持大规模数据流测试 |
+1. **添加更多CSI场景**
+   - 多径干扰场景
+   - 不同房间布局（开放空间、走廊、多房间）
+   - 不同人体体型和姿势
 
-#### 6.3.3 架构改进 (低优先级)
+2. **增强API模拟**
+   - 支持自定义响应回调
+   - 添加请求/响应验证
+   - 支持OpenAPI规范验证
 
-```python
-# 建议: 将 fixtures 拆分为独立包
-v1/tests/fixtures/
-├── __init__.py
-├── base/                    # 基础数据类型
-│   ├── __init__.py
-│   └── csi_types.py        # CSIData dataclass
-├── generators/              # 数据生成器
-│   ├── __init__.py
-│   ├── csi_generator.py
-│   └── scenario_generator.py
-├── clients/                 # Mock 客户端
-│   ├── __init__.py
-│   ├── http_client.py
-│   └── websocket_client.py
-└── utils/                   # 工具函数
-    ├── __init__.py
-    ├── validators.py
-    └── feature_extractors.py
-```
+3. **添加性能基准**
+   ```python
+   # 建议添加
+   class CSIGenerationBenchmark:
+       """CSI数据生成性能基准"""
+       def benchmark_generation_speed(self):
+           # 确保生成1000个样本 < 1秒
+           pass
+   ```
+
+#### 6.3.3 安全改进
+
+1. **修复硬编码密钥**
+   ```python
+   import os
+   JWT_SECRET = os.environ.get('TEST_JWT_SECRET', 'test-secret-' + os.urandom(16).hex())
+   ```
+
+2. **添加导入修复**
+   ```python
+   import random  # 添加到api_client.py顶部
+   ```
 
 ### 6.4 测试覆盖建议
 
-当前 Fixtures 本身缺乏单元测试，建议添加:
-
-```python
-# tests/test_fixtures/test_csi_data_generator.py
-def test_csi_generator_temporal_stability():
-    """验证时序稳定性参数正确应用"""
-    generator = CSIDataGenerator()
-    sample1 = generator.generate_single_person_sample("standing")
-    sample2 = generator.generate_single_person_sample("standing")
-    
-    # 相同活动连续样本应有一定相关性
-    correlation = np.corrcoef(
-        sample1["amplitude"].flatten(),
-        sample2["amplitude"].flatten()
-    )[0, 1]
-    assert correlation > 0.5  # 高稳定性应产生高相关
-
-def test_csi_generator_activity_distinction():
-    """验证不同活动产生可区分的 CSI 模式"""
-    generator = CSIDataGenerator()
-    
-    standing = generator.generate_single_person_sample("standing")
-    walking = generator.generate_single_person_sample("walking")
-    
-    # 行走应有更高的幅度方差
-    assert np.std(walking["amplitude"]) > np.std(standing["amplitude"])
-```
+| 模块 | 当前状态 | 建议 |
+|------|----------|------|
+| `api_client.py` | 无直接测试 | 添加单元测试验证Mock行为 |
+| `csi_data.py` | 无直接测试 | 添加验证和生成测试 |
+| fixtures集成 | 未使用 | 重构测试文件使用统一fixtures |
 
 ---
 
-## 7. 附录
+## 7. 总结
 
-### 7.1 文件清单
+`v1/tests/fixtures`目录提供了功能完善的测试基础设施，包括：
 
-| 文件 | 大小 | 行数 | 类/函数数量 |
-|------|------|------|------------|
-| `v1/tests/fixtures/api_client.py` | 23KB | 661 | 3 类, 4 函数 |
-| `v1/tests/fixtures/csi_data.py` | 18KB | 487 | 1 类, 7 函数 |
+1. **api_client.py**：661行代码，提供完整的API/WebSocket模拟客户端
+2. **csi_data.py**：487行代码，提供物理精确的CSI数据生成器
 
-### 7.2 相关文档
-
-- CSI 数据格式: `v1/src/hardware/csi_extractor.py`
-- Mock 硬件: `v1/tests/mocks/hardware_mocks.py`
-- 集成测试: `v1/tests/integration/test_csi_pipeline.py`
-- 姿态管道: `v1/tests/integration/test_pose_pipeline.py`
-
-### 7.3 变更历史
-
-| 日期 | 变更 | 作者 |
-|------|------|------|
-| 2026-04-05 | 创建研究文档 | kimi (k2p5) |
+然而，当前存在**代码重复**和**利用率低**的问题，建议通过添加`conftest.py`和重构测试文件来统一使用fixtures，提高代码可维护性。
 
 ---
 
-*文档结束*
+*文档生成时间：2026-04-05*  
+*研究范围：v1/tests/fixtures/*  
+*关联文件：v1/tests/**/*.py, v1/src/**/*.py*
