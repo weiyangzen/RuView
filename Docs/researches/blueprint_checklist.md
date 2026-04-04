@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:44:06 +0800
+Generated at: 2026-04-05 07:44:11 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -946,7 +946,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/components/dashboard-hud.js
 - [x] [FILE] ui/components/environment.js
 - [x] [FILE] ui/components/gaussian-splats.js
-- [ ] [FILE] ui/components/scene.js
+- [x] [FILE] ui/components/scene.js
 - [x] [FILE] ui/components/signal-viz.js
 - [x] [FILE] ui/config/api.config.js
 - [x] [FILE] ui/mobile/.eslintrc.js
@@ -959,7 +959,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/e2e/mat_screen.yaml
 - [x] [FILE] ui/mobile/e2e/offline_fallback.yaml
 - [x] [FILE] ui/mobile/e2e/settings_screen.yaml
-- [ ] [FILE] ui/mobile/e2e/vitals_screen.yaml
+- [x] [FILE] ui/mobile/e2e/vitals_screen.yaml
 - [ ] [FILE] ui/mobile/e2e/zones_screen.yaml
 - [x] [FILE] ui/mobile/eas.json
 - [x] [FILE] ui/mobile/index.ts
@@ -984,13 +984,13 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/__tests__/screens/LiveScreen.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/screens/MATScreen.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/screens/SettingsScreen.test.tsx
-- [ ] [FILE] ui/mobile/src/__tests__/screens/VitalsScreen.test.tsx
+- [x] [FILE] ui/mobile/src/__tests__/screens/VitalsScreen.test.tsx
 - [ ] [FILE] ui/mobile/src/__tests__/screens/ZonesScreen.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/services/api.service.test.ts
 - [x] [FILE] ui/mobile/src/__tests__/services/rssi.service.test.ts
-- [ ] [FILE] ui/mobile/src/__tests__/services/simulation.service.test.ts
+- [x] [FILE] ui/mobile/src/__tests__/services/simulation.service.test.ts
 - [ ] [FILE] ui/mobile/src/__tests__/services/ws.service.test.ts
-- [ ] [FILE] ui/mobile/src/__tests__/stores/matStore.test.ts
+- [x] [FILE] ui/mobile/src/__tests__/stores/matStore.test.ts
 - [ ] [FILE] ui/mobile/src/__tests__/stores/poseStore.test.ts
 - [ ] [FILE] ui/mobile/src/__tests__/stores/settingsStore.test.ts
 - [x] [FILE] ui/mobile/src/__tests__/test-utils.tsx
