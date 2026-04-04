@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:30:32 +0800
+Generated at: 2026-04-05 06:30:38 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -535,7 +535,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/discovery.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/flash.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/mod.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/ota.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/ota.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/provision.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/server.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/settings.rs
@@ -550,9 +550,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/tauri.conf.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/tests/api_integration.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.claude-flow/daemon-state.json
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.claude-flow/sessions/current.json
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.claude-flow/sessions/current.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/@tauri-apps_api_core.js
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/@tauri-apps_api_event.js
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/@tauri-apps_api_event.js
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/@tauri-apps_plugin-dialog.js
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/_metadata.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/chunk-BUSYA2B4.js
@@ -562,7 +562,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/react-dom_client.js
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/react.js
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/react_jsx-dev-runtime.js
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/package-lock.json
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/package-lock.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/package.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/App.tsx
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/components/NodeCard.tsx
