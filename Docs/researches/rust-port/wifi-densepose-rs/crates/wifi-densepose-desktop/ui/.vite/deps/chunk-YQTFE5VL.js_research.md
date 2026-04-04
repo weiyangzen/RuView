@@ -1,126 +1,217 @@
-# chunk-YQTFE5VL.js 研究文档
-
-## 文件信息
-- **路径**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/chunk-YQTFE5VL.js`
-- **大小**: 6,011 bytes (~6 KB)
-- **类型**: Vite 共享代码块 (ES Module)
-- **用途**: Tauri v2 核心 API 实现
-
----
+# Tauri 核心 API Chunk (chunk-YQTFE5VL.js) 研究文档
 
 ## 场景与职责
 
-该文件是 Vite 对 `@tauri-apps/api/core` 的实际实现代码的预编译输出，是 RuView Desktop UI 与 Rust 后端通信的核心基础设施。承担以下职责：
+本文件是 Vite 预构建生成的 Tauri 核心 API 实现文件，位于 `.vite/deps/` 目录下。它是 RuView 桌面应用前端与 Rust 后端通信的基础设施层，提供 IPC 调用、通道通信、资源管理、权限控制等核心功能。
 
-1. **IPC 调用核心**: 实现 `invoke()` 函数，处理所有前后端通信
-2. **回调转换**: 将 JavaScript 回调转换为 Rust 可调用的标识符
-3. **流式通信**: 通过 `Channel` 类支持流式数据传输
-4. **资源管理**: 通过 `Resource` 类管理跨边界资源生命周期
-5. **插件系统**: 支持插件事件监听和权限管理
-
-在 RuView 项目中，该模块被广泛使用：
-- `useNodes.ts` - 节点发现功能
-- `useServer.ts` - 服务器状态管理
-- `App.tsx` - 实时状态轮询
-
----
+**核心职责**：
+- 实现前端到 Rust 后端的 IPC（进程间通信）
+- 提供异步命令调用机制 (`invoke`)
+- 支持双向流式通信 (`Channel`)
+- 管理插件事件监听器 (`PluginListener`)
+- 封装 Rust 资源句柄 (`Resource`)
+- 提供权限检查接口
+- 文件路径安全转换
 
 ## 功能点目的
 
-### 1. 核心 API 实现
+### 1. IPC 核心功能
 
-#### `invoke(cmd, args?, options?)`
-- **用途**: 调用 Rust 后端命令
-- **参数**:
-  - `cmd`: 命令名称（如 `"discover_nodes"`）
-  - `args?`: 命令参数对象
-  - `options?`: 调用选项
-- **实现**: 委托给 `window.__TAURI_INTERNALS__.invoke()`
+| 导出项 | 类型 | 用途 |
+|--------|------|------|
+| `invoke` | 函数 | 调用 Rust 命令，核心 IPC 机制 |
+| `transformCallback` | 函数 | 将 JS 回调转换为 IPC 可用格式 |
+| `isTauri` | 函数 | 检测是否在 Tauri 运行环境中 |
 
-#### `transformCallback(callback, once?)`
-- **用途**: 将 JS 回调转换为可传递给 Rust 的标识符
-- **参数**:
-  - `callback`: 回调函数
-  - `once?`: 是否只调用一次
-- **实现**: 委托给 `window.__TAURI_INTERNALS__.transformCallback()`
+### 2. 通道通信 (Channel)
 
-#### `isTauri()`
-- **用途**: 检测当前是否在 Tauri 环境中
-- **实现**: `!!(globalThis || window).isTauri`
+用于流式数据传输和双向通信：
 
-#### `convertFileSrc(filePath, protocol?)`
-- **用途**: 将文件路径转换为安全的 URL
-- **参数**:
-  - `filePath`: 本地文件路径
-  - `protocol?`: 协议名称（默认 `"asset"`）
-- **用途**: 在 UI 中显示本地图片等资源
-
-### 2. Channel 类 - 流式通信
-
-#### 用途
-用于流式数据传输场景：
-- 文件上传/下载进度
-- 实时日志流
-- 大量数据分批传输
-
-#### 私有字段
-```javascript
-_Channel_onmessage       // 消息处理器
-_Channel_nextMessageIndex // 下一个期望的消息序号
-_Channel_pendingMessages  // 乱序消息缓存
-_Channel_messageEndIndex  // 结束消息序号
-```
-
-#### 核心机制
-1. **消息排序**: 通过序号确保消息按顺序处理
-2. **乱序缓存**: 先到达的消息暂存，等待前面的消息
-3. **端到端确认**: 支持消息流结束确认
-
-#### 序列化
-```javascript
-[SERIALIZE_TO_IPC_FN]() {
-  return `__CHANNEL__:${this.id}`;  // 格式: __CHANNEL__:<callbackId>
-}
-toJSON() {
-  return this[SERIALIZE_TO_IPC_FN]();
-}
-```
-
-### 3. PluginListener 类 - 插件事件
-
-#### 用途
-管理插件事件监听器生命周期
-
-#### 结构
-```javascript
-class PluginListener {
-  plugin;     // 插件名称
-  event;      // 事件名称
-  channelId;  // 通道 ID
+```typescript
+class Channel<T> {
+  id: number;                    // 回调标识符
+  onmessage: (message: T) => void;  // 消息处理器
   
-  async unregister() {
-    return invoke(`plugin:${this.plugin}|remove_listener`, {
-      event: this.event,
-      channelId: this.channelId
+  constructor(onmessage?: (message: T) => void);
+  cleanupCallback(): void;       // 清理回调
+  toJSON(): string;              // 序列化为 IPC 格式
+}
+```
+
+**特性**：
+- 支持有序消息处理（带索引）
+- 支持消息队列（处理乱序到达）
+- 支持流结束标记
+- 自动清理机制
+
+### 3. 插件事件监听 (PluginListener)
+
+```typescript
+class PluginListener {
+  plugin: string;    // 插件名称
+  event: string;     // 事件名称
+  channelId: number; // 通道 ID
+  
+  async unregister(): Promise<void>;  // 注销监听
+}
+
+async function addPluginListener(
+  plugin: string, 
+  event: string, 
+  cb: (data: any) => void
+): Promise<PluginListener>;
+```
+
+### 4. 资源管理 (Resource)
+
+封装 Rust 端管理的资源句柄：
+
+```typescript
+class Resource {
+  get rid(): number;  // Rust 资源 ID
+  
+  constructor(rid: number);
+  async close(): Promise<void>;  // 释放资源
+}
+```
+
+### 5. 权限控制
+
+```typescript
+async function checkPermissions(plugin: string): Promise<PermissionState>;
+async function requestPermissions(plugin: string): Promise<PermissionState>;
+```
+
+### 6. 文件路径转换
+
+```typescript
+function convertFileSrc(filePath: string, protocol?: string): string;
+// 示例: convertFileSrc('/path/to/file.png') → 'asset://localhost/path/to/file.png'
+```
+
+## 具体技术实现
+
+### IPC 调用机制
+
+```javascript
+// 核心 IPC 调用函数
+async function invoke(cmd, args = {}, options) {
+  return window.__TAURI_INTERNALS__.invoke(cmd, args, options);
+}
+```
+
+**调用流程**：
+1. JS 调用 `invoke("command_name", { arg1: value1 })`
+2. 通过 `window.__TAURI_INTERNALS__.invoke` 进入 Tauri 桥接层
+3. Tauri 将调用序列化并通过 WebView 协议发送到 Rust 端
+4. Rust 执行对应命令处理器
+5. 结果通过 Promise 返回
+
+### 回调转换机制
+
+```javascript
+function transformCallback(callback, once = false) {
+  return window.__TAURI_INTERNALS__.transformCallback(callback, once);
+}
+```
+
+**用途**：
+- 将 JavaScript 函数转换为可在 IPC 中传递的标识符
+- 支持一次性回调 (`once: true`)
+- 回调通过全局注册表管理
+
+### Channel 有序消息处理
+
+```javascript
+class Channel {
+  constructor(onmessage) {
+    this.id = transformCallback((rawMessage) => {
+      const index = rawMessage.index;
+      
+      // 处理流结束标记
+      if ("end" in rawMessage) {
+        if (index == this._nextMessageIndex) {
+          this.cleanupCallback();
+        } else {
+          this._messageEndIndex = index;
+        }
+        return;
+      }
+      
+      const message = rawMessage.message;
+      
+      // 按序处理消息
+      if (index == this._nextMessageIndex) {
+        this._onmessage(message);
+        this._nextMessageIndex++;
+        
+        // 处理队列中等待的消息
+        while (this._nextMessageIndex in this._pendingMessages) {
+          const msg = this._pendingMessages[this._nextMessageIndex];
+          this._onmessage(msg);
+          delete this._pendingMessages[this._nextMessageIndex];
+          this._nextMessageIndex++;
+        }
+        
+        // 检查是否到达流结束
+        if (this._nextMessageIndex === this._messageEndIndex) {
+          this.cleanupCallback();
+        }
+      } else {
+        // 乱序消息存入队列
+        this._pendingMessages[index] = message;
+      }
     });
+  }
+  
+  // 序列化为 IPC 可传递格式
+  [SERIALIZE_TO_IPC_FN]() {
+    return `__CHANNEL__:${this.id}`;
+  }
+  
+  toJSON() {
+    return this[SERIALIZE_TO_IPC_FN]();
   }
 }
 ```
 
-### 4. Resource 类 - 资源管理
+**私有字段**（使用 WeakMap 实现）：
+- `_Channel_onmessage`: 消息处理器
+- `_Channel_nextMessageIndex`: 下一个期望的消息索引
+- `_Channel_pendingMessages`: 乱序消息队列
+- `_Channel_messageEndIndex`: 流结束索引
 
-#### 用途
-封装 Rust 端资源句柄，确保资源正确释放
+### 插件事件监听注册
 
-#### 结构
+```javascript
+async function addPluginListener(plugin, event, cb) {
+  const handler = new Channel(cb);
+  try {
+    // 尝试新 API
+    await invoke(`plugin:${plugin}|register_listener`, { event, handler });
+    return new PluginListener(plugin, event, handler.id);
+  } catch {
+    // 回退到旧 API
+    await invoke(`plugin:${plugin}|registerListener`, { event, handler });
+    return new PluginListener(plugin, event, handler.id);
+  }
+}
+```
+
+**兼容性处理**：
+- 支持新旧两种命名风格的 API（snake_case vs camelCase）
+- 自动降级处理
+
+### 资源管理
+
 ```javascript
 class Resource {
-  #_rid;  // Rust 资源 ID（私有字段）
-  
-  get rid() { return this.#_rid; }
-  
   constructor(rid) {
-    this.#_rid = rid;
+    _Resource_rid.set(this, rid);
+  }
+  
+  get rid() {
+    return _Resource_rid.get(this);
   }
   
   async close() {
@@ -129,421 +220,236 @@ class Resource {
 }
 ```
 
-#### 使用模式
-```javascript
-const resource = await invoke("create_resource");
-try {
-  // 使用资源
-} finally {
-  await resource.close();  // 确保释放
-}
-```
-
-### 5. 权限管理
-
-#### `checkPermissions(plugin)`
-- 检查插件权限状态
-- 命令: `plugin:${plugin}|check_permissions`
-
-#### `requestPermissions(plugin)`
-- 请求用户授予权限
-- 命令: `plugin:${plugin}|request_permissions`
-
-#### `addPluginListener(plugin, event, cb)`
-- 注册插件事件监听器
-- 回退机制: 支持新旧两种命令格式
-
----
-
-## 具体技术实现
-
-### 关键流程
-
-#### IPC 调用流程
-```
-1. JS: invoke("discover_nodes", { timeoutMs: 5000 })
-   ↓
-2. window.__TAURI_INTERNALS__.invoke(cmd, args, options)
-   ↓
-3. Tauri WebView IPC 通道
-   ↓
-4. Rust 端命令处理器
-   ↓
-5. 返回序列化结果
-   ↓
-6. JS Promise resolve
-```
-
-#### Channel 消息处理流程
-```
-1. Rust 发送消息到 Channel
-   ↓
-2. WebView 调用 JS 回调 (transformCallback 生成的 ID)
-   ↓
-3. Channel 内部回调执行
-   ↓
-4. 检查消息序号:
-   - 序号匹配期望值: 立即处理，检查待处理队列
-   - 序号超前: 存入待处理队列
-   - 序号重复: 忽略
-   ↓
-5. 处理消息: 调用 onmessage 处理器
-```
-
-#### 插件事件注册流程
-```
-1. addPluginListener("plugin-name", "event-name", callback)
-   ↓
-2. 创建 Channel 包装 callback
-   ↓
-3. invoke("plugin:plugin-name|register_listener", { event, handler })
-   ↓
-4. 若失败，回退到旧格式: "plugin:plugin-name|registerListener"
-   ↓
-5. 返回 PluginListener 实例
-```
-
-### 数据结构
-
-#### Channel 消息格式
-```typescript
-interface ChannelMessage {
-  index: number;      // 消息序号
-  message: unknown;   // 消息内容
-  end?: boolean;      // 是否为结束标记
-}
-```
-
-#### IPC 命令格式
-```typescript
-// 标准命令
-`plugin:${pluginName}|${commandName}`
-
-// 示例
-"plugin:event|listen"
-"plugin:event|emit"
-"plugin:dialog|open"
-"plugin:resources|close"
-```
-
-#### 回调标识符
-```typescript
-// transformCallback 生成的回调 ID
-// 存储在 window.__TAURI_INTERNALS__ 中
-```
-
-### 类私有字段实现
-
-代码使用 WeakMap 模拟私有字段（兼容旧环境）：
-```javascript
-var _Channel_onmessage = /* @__PURE__ */ new WeakMap();
-var _Channel_nextMessageIndex = /* @__PURE__ */ new WeakMap();
-// ...
-
-class Channel {
-  constructor(onmessage) {
-    _Channel_onmessage.set(this, void 0);
-    _Channel_nextMessageIndex.set(this, 0);
-    // ...
-    __classPrivateFieldSet(this, _Channel_onmessage, onmessage || (() => {}), "f");
-  }
-}
-```
-
-### 工具函数
-
-#### `__classPrivateFieldGet(receiver, state, kind, f)`
-- 读取类私有字段
-- 支持方法、访问器、数据字段
-
-#### `__classPrivateFieldSet(receiver, state, value, kind, f)`
-- 写入类私有字段
-- 包含访问控制验证
-
----
+**使用模式**：
+- Rust 端创建资源，返回资源 ID (rid)
+- JS 端包装为 Resource 对象
+- 使用完毕后调用 `close()` 释放
 
 ## 关键代码路径与文件引用
 
-### 当前文件
-```javascript
-// rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/chunk-YQTFE5VL.js
+### 被谁导入（上层封装）
 
-// tslib 辅助函数
-function __classPrivateFieldGet(...) { ... }
-function __classPrivateFieldSet(...) { ... }
+```
+@tauri-apps_api_core.js
+├── 再导出所有功能
+└── 作为 @tauri-apps/api/core 的入口
 
-// 核心 API 实现
-const SERIALIZE_TO_IPC_FN = "__TAURI_TO_IPC_KEY__";
+@tauri-apps_api_event.js
+├── import { invoke, transformCallback } from "./chunk-YQTFE5VL.js";
+└── 用于事件监听/发送
 
-function transformCallback(callback, once = false) { ... }
-
-class Channel { ... }
-
-class PluginListener { ... }
-
-async function addPluginListener(plugin, event, cb) { ... }
-async function checkPermissions(plugin) { ... }
-async function requestPermissions(plugin) { ... }
-async function invoke(cmd, args = {}, options) { ... }
-function convertFileSrc(filePath, protocol = "asset") { ... }
-
-class Resource { ... }
-
-function isTauri() { ... }
-
-export { ... };
+@tauri-apps_plugin-dialog.js
+├── import { invoke } from "./chunk-YQTFE5VL.js";
+└── 用于对话框 IPC 调用
 ```
 
-### 上游依赖
-- 无（纯实现代码）
+### 被谁使用（应用代码）
 
-### 下游引用方
+```
+ui/src/App.tsx:69
+├── const { invoke } = await import("@tauri-apps/api/core");
+├── invoke("discover_nodes", { timeoutMs: 2000 })
+└── invoke("server_status")
 
-1. **@tauri-apps_api_core.js** - 重新导出所有 API
-2. **@tauri-apps_api_event.js** - 使用 `invoke` 和 `transformCallback`
-3. **@tauri-apps_plugin-dialog.js** - 使用 `invoke`
+ui/src/pages/FlashFirmware.tsx
+├── import { invoke } from "@tauri-apps/api/core";
+├── invoke("list_serial_ports")
+└── invoke("flash_firmware", { port, firmwarePath, chip, baud })
 
-### 项目中的实际使用
-
-**useNodes.ts**:
-```typescript
-import { invoke } from "@tauri-apps/api/core";
-
-const discovered = await invoke<Node[]>("discover_nodes", {
-  timeoutMs: 5000,
-});
+ui/src/pages/FlashFirmware.tsx:39
+├── import { listen } from "@tauri-apps/api/event";
+└── listen<FlashProgress>("flash-progress", handler)
+  └── 内部使用此 chunk 的 invoke 和 transformCallback
 ```
 
-**useServer.ts**:
-```typescript
-import { invoke } from "@tauri-apps/api/core";
+### 依赖谁
 
-const s = await invoke<ServerStatus>("server_status");
-await invoke("start_server", { config });
-await invoke("stop_server");
 ```
+chunk-BUSYA2B4.js
+├── import { __commonJS } from "./chunk-BUSYA2B4.js";
+└── 仅 tslib 部分使用（已被 tree-shaking）
 
-**App.tsx**:
-```typescript
-const { invoke } = await import("@tauri-apps/api/core");
-const [nodes, server] = await Promise.all([
-  invoke<{ health: string }[]>("discover_nodes", { timeoutMs: 2000 }),
-  invoke<{ running: boolean; http_port: number | null }>("server_status"),
-]);
+全局对象
+├── window.__TAURI_INTERNALS__
+│   ├── invoke(cmd, args, options)
+│   ├── transformCallback(callback, once)
+│   └── convertFileSrc(filePath, protocol)
+└── window.__TAURI_EVENT_PLUGIN_INTERNALS__
+    └── unregisterListener(event, eventId)
 ```
-
----
 
 ## 依赖与外部交互
 
-### 运行时依赖
-- **`window.__TAURI_INTERNALS__`**: Tauri 运行时注入的全局对象
-  - `.invoke(cmd, args, options)` - IPC 调用
-  - `.transformCallback(callback, once)` - 回调转换
-  - `.unregisterCallback(id)` - 回调注销
-  - `.convertFileSrc(path, protocol)` - 文件路径转换
+### 运行时全局对象
 
-- **`window.__TAURI_EVENT_PLUGIN_INTERNALS__`**: 事件插件内部 API
-  - `.unregisterListener(event, eventId)` - 事件监听注销
+| 对象 | 属性/方法 | 用途 |
+|------|-----------|------|
+| `window.__TAURI_INTERNALS__` | `invoke(cmd, args, options)` | 核心 IPC 调用 |
+| `window.__TAURI_INTERNALS__` | `transformCallback(cb, once?)` | 回调转换 |
+| `window.__TAURI_INTERNALS__` | `convertFileSrc(path, protocol?)` | 文件 URL 转换 |
+| `window.__TAURI_INTERNALS__` | `unregisterCallback(id)` | 注销回调 |
+| `window.__TAURI_EVENT_PLUGIN_INTERNALS__` | `unregisterListener(e, id)` | 事件注销 |
 
-- **`globalThis.isTauri` / `window.isTauri`**: Tauri 环境标识
+### IPC 命令命名规范
 
-### 构建时依赖
-- **@tauri-apps/api**: ^2.0.0
-- **tslib**: TypeScript 运行时辅助函数
+| 类型 | 格式 | 示例 |
+|------|------|------|
+| 应用命令 | `command_name` | `discover_nodes` |
+| 插件命令 | `plugin:plugin_name|command_name` | `plugin:dialog|open` |
+| 事件命令 | `plugin:event|action` | `plugin:event|listen` |
+| 资源命令 | `plugin:resources|action` | `plugin:resources|close` |
 
-### 版本信息
-- 来自 `_metadata.json`: `chunk-YQTFE5VL`
-- Tauri API 版本: 2.0.0+
+### 构建信息
 
-### 相关配置
-
-**package.json**:
-```json
-{
-  "dependencies": {
-    "@tauri-apps/api": "^2.0.0",
-    "@tauri-apps/plugin-dialog": "^2.6.0"
-  }
-}
-```
-
-**Tauri 配置**（需确保权限）：
-```json
-{
-  "permissions": [
-    "core:default",
-    "dialog:default"
-  ]
-}
-```
-
----
+- 原始源文件：`node_modules/@tauri-apps/api/core.js` + `tslib`
+- 文件大小：约 6KB
+- 文件哈希：`c0acaaf2`（来自 _metadata.json）
+- Tauri API 版本：^2.0.0
 
 ## 风险、边界与改进建议
 
 ### 风险点
 
-1. **运行时依赖缺失**
-   - `window.__TAURI_INTERNALS__` 必须在调用前存在
-   - 在非 Tauri 环境（浏览器预览）中调用会抛出异常
-   - App.tsx 中已做 try-catch 处理
+1. **全局对象依赖**
+   - 依赖 `window.__TAURI_INTERNALS__`，在非 Tauri 环境会失败
+   - 浏览器预览模式下所有 IPC 调用都会失败
+   - 应用层已做 try-catch 处理（App.tsx:83-85）
 
-2. **IPC 超时**
-   - `invoke` 没有内置超时机制
-   - Rust 端长时间运行的命令会阻塞前端
+2. **回调泄漏**
+   - 未正确清理的回调可能导致内存泄漏
+   - Channel 和 PluginListener 必须调用 cleanup/close
 
-3. **回调泄漏**
-   - 未正确清理的回调会导致内存泄漏
-   - Channel 和 PluginListener 需要显式清理
+3. **类型安全**
+   - IPC 调用是字符串命令，无编译时检查
+   - 参数和返回类型需要手动维护
 
-4. **版本兼容性**
-   - Tauri v2 API 与 v1 不兼容
-   - 升级时需要同步更新前端代码
+### 边界条件
 
-### 边界情况
-
-1. **浏览器预览模式**
-   - `isTauri()` 返回 false
-   - 所有 IPC 调用会失败
-   - 需要降级处理或模拟数据
-
-2. **大对象传输**
-   - IPC 有消息大小限制
-   - 大对象应使用 Channel 分片传输
-
-3. **并发调用**
-   - 多个并发的 `invoke` 调用是安全的
-   - 但大量并发可能影响性能
-
-4. **回调执行上下文**
-   - `transformCallback` 的回调在全局上下文执行
-   - 需要手动绑定 `this` 或使用箭头函数
+| 场景 | 行为 |
+|------|------|
+| 非 Tauri 环境 | `isTauri()` 返回 false，`invoke` 会失败 |
+| Rust 命令不存在 | IPC 调用返回错误，Promise 拒绝 |
+| 参数序列化失败 | 抛出异常（循环引用等） |
+| 大参数传输 | 受 IPC 限制（默认 16MB） |
+| 回调被多次触发 | 由 transformCallback 的 `once` 参数控制 |
 
 ### 改进建议
 
-1. **IPC 超时封装**
+1. **类型安全增强**
    ```typescript
-   // utils/tauri.ts
-   export async function invokeWithTimeout<T>(
-     cmd: string,
-     args?: Record<string, unknown>,
-     timeoutMs: number = 10000
-   ): Promise<T> {
-     const controller = new AbortController();
-     const timeout = setTimeout(() => controller.abort(), timeoutMs);
-     
-     try {
-       const result = await invoke<T>(cmd, args, { signal: controller.signal });
-       clearTimeout(timeout);
-       return result;
-     } catch (error) {
-       clearTimeout(timeout);
-       if (error.name === "AbortError") {
-         throw new Error(`IPC timeout: ${cmd}`);
-       }
-       throw error;
-     }
-   }
-   ```
-
-2. **类型安全增强**
-   ```typescript
-   // types/commands.ts
-   export interface CommandMap {
-     discover_nodes: {
-       args: { timeoutMs: number };
-       return: Node[];
-     };
-     server_status: {
-       args: {};
-       return: ServerStatus;
-     };
-     // ...
-   }
+   // 使用 tauri-specta 生成类型定义
+   // 或手动定义命令类型
+   type Commands = {
+     discover_nodes: { timeoutMs: number } => Promise<Node[]>;
+     server_status: {} => Promise<ServerStatus>;
+   };
    
-   export type TypedInvoke = <K extends keyof CommandMap>(
+   async function invokeTyped<K extends keyof Commands>(
      cmd: K,
-     args: CommandMap[K]["args"]
-   ) => Promise<CommandMap[K]["return"]>;
+     args: Parameters<Commands[K]>[0]
+   ): Promise<ReturnType<Commands[K]>> {
+     return invoke(cmd, args);
+   }
    ```
 
-3. **错误处理增强**
+2. **错误处理封装**
    ```typescript
-   // hooks/useNodes.ts 改进
-   const scan = useCallback(async () => {
-     if (isScanning) return;
-     setIsScanning(true);
-     setError(null);
-     
+   // 统一错误处理中间件
+   async function safeInvoke<T>(cmd: string, args?: any): Promise<T | null> {
      try {
-       const discovered = await invoke<Node[]>("discover_nodes", {
-         timeoutMs: 5000,
-       });
-       setNodes(discovered);
+       return await invoke<T>(cmd, args);
      } catch (err) {
-       const message = err instanceof Error ? err.message : String(err);
-       setError(message);
-       // 添加错误日志上报
-       console.error("Failed to discover nodes:", err);
-     } finally {
-       setIsScanning(false);
+       console.error(`IPC call failed: ${cmd}`, err);
+       // 可添加用户通知、错误上报等
+       return null;
      }
-   }, [isScanning]);
+   }
    ```
 
-4. **Channel 使用示例**（用于大文件传输）
+3. **Hook 封装**
    ```typescript
-   import { Channel } from "@tauri-apps/api/core";
-   
-   async function uploadLargeFile(filePath: string) {
-     const channel = new Channel<{ bytes: number; total: number }>(
-       (message) => {
-         const progress = (message.bytes / message.total) * 100;
-         setUploadProgress(progress);
+   // 封装为 React Hook
+   function useTauriCommand<T, A>(cmd: string) {
+     const [data, setData] = useState<T | null>(null);
+     const [loading, setLoading] = useState(false);
+     const [error, setError] = useState<Error | null>(null);
+     
+     const execute = useCallback(async (args: A) => {
+       setLoading(true);
+       try {
+         const result = await invoke<T>(cmd, args);
+         setData(result);
+         return result;
+       } catch (err) {
+         setError(err as Error);
+         throw err;
+       } finally {
+         setLoading(false);
        }
-     );
+     }, [cmd]);
      
-     await invoke("upload_file", {
-       path: filePath,
-       progressChannel: channel,
-     });
+     return { data, loading, error, execute };
    }
    ```
 
-5. **Tauri 环境检测增强**
+4. **资源管理增强**
    ```typescript
-   // utils/env.ts
-   export function checkTauriEnvironment(): {
-     isTauri: boolean;
-     version?: string;
-     missingApis: string[];
-   } {
-     const missingApis: string[] = [];
-     
-     if (!window.__TAURI_INTERNALS__) {
-       missingApis.push("__TAURI_INTERNALS__");
+   // 使用 WeakRef 和 FinalizationRegistry 自动清理资源
+   const resourceRegistry = new FinalizationRegistry((rid: number) => {
+     invoke("plugin:resources|close", { rid });
+   });
+   
+   class AutoResource extends Resource {
+     constructor(rid: number) {
+       super(rid);
+       resourceRegistry.register(this, rid);
      }
-     
-     return {
-       isTauri: !!(globalThis || window).isTauri,
-       version: window.__TAURI_METADATA__?.version,
-       missingApis,
-     };
    }
    ```
 
-6. **资源管理模式**
-   ```typescript
-   // 使用 Resource 类的最佳实践
-   async function useTemporaryResource() {
-     const resource = await invoke<Resource>("create_temp_resource");
-     try {
-       // 使用资源
-       await invoke("use_resource", { rid: resource.rid });
-     } finally {
-       // 确保释放
-       await resource.close().catch(console.error);
-     }
-   }
-   ```
+5. **性能优化**
+   - 高频调用考虑批处理
+   - 大数据传输使用 Channel 流式传输
+   - 考虑实现请求去重和缓存
+
+### 实际使用案例
+
+**FlashFirmware.tsx 中的完整使用**：
+
+```typescript
+// 1. 导入核心 API
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+// 2. 调用 Rust 命令
+const loadPorts = useCallback(async () => {
+  const result = await invoke<SerialPort[]>("list_serial_ports");
+  setPorts(result);
+}, []);
+
+// 3. 监听后端事件
+useEffect(() => {
+  let unlisten: (() => void) | undefined;
+  listen<FlashProgress>("flash-progress", (event) => {
+    setProgress(event.payload);
+  }).then((fn) => { unlisten = fn; });
+  return () => { unlisten?.(); };
+}, []);
+
+// 4. 带参数的命令调用
+await invoke("flash_firmware", { 
+  port: selectedPort, 
+  firmwarePath, 
+  chip, 
+  baud 
+});
+```
+
+### 相关文件
+
+- `chunk-BUSYA2B4.js` - CommonJS 辅助（间接依赖）
+- `@tauri-apps_api_core.js` - 再导出入口
+- `@tauri-apps_api_event.js` - 事件功能（依赖此 chunk）
+- `@tauri-apps_plugin-dialog.js` - 对话框插件（依赖此 chunk）
+- `ui/src/App.tsx` - 主要调用方
+- `ui/src/pages/FlashFirmware.tsx` - 事件监听使用示例
