@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:48:43 +0800
+Generated at: 2026-04-05 06:48:48 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -649,7 +649,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn/src/error.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn/src/inference.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn/src/lib.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn/src/onnx.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn/src/onnx.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn/src/tensor.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-nn/src/translator.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/Cargo.toml
@@ -659,13 +659,13 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/mat/breathing.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/mat/heartbeat.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/mat/mod.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/mat/triangulation.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/mat/triangulation.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/signal/bvp.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/signal/fresnel.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/signal/fresnel.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/signal/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/signal/spectrogram.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/signal/subcarrier.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/viewpoint/attention.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/viewpoint/attention.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/viewpoint/coherence.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/viewpoint/fusion.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/viewpoint/geometry.rs
