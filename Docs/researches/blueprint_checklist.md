@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:48:17 +0800
+Generated at: 2026-04-05 07:50:09 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1023,8 +1023,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/screens/LiveScreen/GaussianSplatWebView.tsx
 - [x] [FILE] ui/mobile/src/screens/LiveScreen/GaussianSplatWebView.web.tsx
 - [x] [FILE] ui/mobile/src/screens/LiveScreen/LiveHUD.tsx
-- [ ] [FILE] ui/mobile/src/screens/LiveScreen/index.tsx
-- [ ] [FILE] ui/mobile/src/screens/LiveScreen/useGaussianBridge.ts
+- [x] [FILE] ui/mobile/src/screens/LiveScreen/index.tsx
+- [x] [FILE] ui/mobile/src/screens/LiveScreen/useGaussianBridge.ts
 - [x] [FILE] ui/mobile/src/screens/MATScreen/AlertCard.tsx
 - [x] [FILE] ui/mobile/src/screens/MATScreen/AlertList.tsx
 - [x] [FILE] ui/mobile/src/screens/MATScreen/MatWebView.tsx
