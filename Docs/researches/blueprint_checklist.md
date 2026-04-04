@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:49:10 +0800
+Generated at: 2026-04-05 06:49:15 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -662,16 +662,16 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/mat/triangulation.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/signal/bvp.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/signal/fresnel.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/signal/mod.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/signal/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/signal/spectrogram.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/signal/subcarrier.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/viewpoint/attention.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/viewpoint/coherence.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/viewpoint/coherence.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/viewpoint/fusion.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/viewpoint/geometry.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-ruvector/src/viewpoint/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/Cargo.toml
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/adaptive_classifier.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/adaptive_classifier.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/dataset.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/embedding.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/field_bridge.rs
