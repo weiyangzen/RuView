@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 03:59:35 +0800
+Generated at: 2026-04-05 03:59:48 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -22,12 +22,12 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [DIR] .github
 - [x] [DIR] .github/workflows
 - [x] [DIR] .swarm
-- [ ] [DIR] .vscode
-- [ ] [DIR] data
+- [x] [DIR] .vscode
+- [x] [DIR] data
 - [ ] [DIR] data/recordings
 - [ ] [DIR] docker
 - [ ] [DIR] examples
-- [ ] [DIR] examples/environment
+- [x] [DIR] examples/environment
 - [ ] [DIR] examples/happiness-vector
 - [ ] [DIR] examples/medical
 - [ ] [DIR] examples/sleep
