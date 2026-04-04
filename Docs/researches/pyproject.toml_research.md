@@ -1,326 +1,76 @@
-# pyproject.toml 深度研究文档
+# pyproject.toml 研究文档
 
-## 1. 场景与职责
+## 场景与职责
 
-### 1.1 定位与目标
-`pyproject.toml` 是 WiFi-DensePose 项目的 **Python 包核心配置文件**，遵循 PEP 517/518 标准，定义了项目的元数据、依赖、构建系统、工具配置等。它是现代 Python 项目的标准配置入口，替代了传统的 `setup.py` + `setup.cfg` + 多个工具配置文件的分散模式。
+`pyproject.toml` 是 WiFi-DensePose Python 组件的标准项目配置文件，遵循 PEP 518/621 规范。该文件定义了项目的元数据、依赖管理、构建配置和开发工具设置，是 Python 包生态系统的核心配置文件。
 
-### 1.2 使用场景
-- **包安装**: `pip install -e .` 开发模式安装
-- **依赖管理**: `pip install .` 或 `pip install -r requirements.txt`
-- **构建分发**: `python -m build` 生成 wheel/sdist
-- **工具配置**: Black、isort、mypy、pytest 等工具的统一配置
-- **CI/CD**: 自动化测试、构建、发布的配置基础
+**核心职责：**
+- 项目元数据定义（名称、版本、作者、许可证）
+- 依赖声明与管理（运行时 + 可选依赖）
+- 构建系统配置（setuptools）
+- 开发工具配置（black、isort、mypy、pytest、ruff 等）
+- 入口点定义（CLI 命令）
+- 包数据包含规则
 
-### 1.3 核心职责
-1. **项目元数据**: 名称、版本、作者、许可证、分类器等
-2. **依赖声明**: 运行时依赖和可选依赖组
-3. **构建系统**: 定义构建后端 (setuptools)
-4. **入口点**: CLI 命令和插件入口
-5. **工具配置**: 代码格式化、类型检查、测试等工具配置
+## 功能点目的
 
----
-
-## 2. 功能点目的
-
-### 2.1 配置区块概览
-
-| 区块 | 标准 | 用途 |
-|------|------|------|
-| `[build-system]` | PEP 517/518 | 定义构建系统要求 |
-| `[project]` | PEP 621 | 项目元数据和核心依赖 |
-| `[project.optional-dependencies]` | PEP 621 | 可选依赖组 |
-| `[project.urls]` | PEP 621 | 项目相关 URL |
-| `[project.scripts]` | PEP 621 | CLI 入口点 |
-| `[project.entry-points]` | PEP 621 | 插件入口点 |
-| `[tool.setuptools.*]` | setuptools | setuptools 特定配置 |
-| `[tool.black]` | Black | 代码格式化配置 |
-| `[tool.isort]` | isort | 导入排序配置 |
-| `[tool.mypy]` | mypy | 类型检查配置 |
-| `[tool.pytest.ini_options]` | pytest | 测试框架配置 |
-| `[tool.coverage.*]` | coverage.py | 覆盖率工具配置 |
-| `[tool.bandit]` | bandit | 安全扫描配置 |
-| `[tool.flake8]` | flake8 | 代码风格检查配置 |
-| `[tool.ruff]` | Ruff | 快速 Python linter 配置 |
-| `[tool.alembic]` | Alembic | 数据库迁移配置 |
-| `[tool.semantic_release]` | semantic-release | 自动化版本管理 |
-
-### 2.2 可选依赖组设计
-
-| 组名 | 用途 | 典型使用场景 |
-|------|------|-------------|
-| `dev` | 开发工具 | 本地开发、IDE 支持 |
-| `docs` | 文档构建 | 生成 Sphinx 文档 |
-| `gpu` | GPU 支持 | NVIDIA GPU 加速 |
-| `monitoring` | 监控集成 | Grafana/InfluxDB/ES |
-| `deployment` | 部署工具 | 生产环境部署 |
-
----
-
-## 3. 具体技术实现
-
-### 3.1 构建系统配置 (`[build-system]`)
-
+### 1. 构建系统配置 (`[build-system]`)
+**目的：** 定义项目构建工具链
 ```toml
 [build-system]
 requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 ```
+- 使用 setuptools 作为构建后端
+- 要求 setuptools 61.0+ 以支持 PEP 621 元数据
+- wheel 用于二进制分发
 
-**技术细节**:
-- **requires**: 构建时需要的包，在安装包之前先安装这些工具
-- **setuptools>=61.0**: 支持 PEP 621 元数据的最低版本
-- **wheel**: 构建 wheel 分发格式所需
-- **build-backend**: 指定使用 setuptools 作为构建后端
+### 2. 项目元数据 (`[project]`)
+**目的：** 定义 PyPI 包的标准元数据
+- **基本信息：** 名称、版本、描述、README、许可证
+- **作者/维护者：** 联系信息
+- **关键词与分类器：** PyPI 搜索和分类
+- **Python 版本要求：** >=3.9
+- **依赖列表：** 核心运行时依赖
 
-### 3.2 项目元数据 (`[project]`)
+### 3. 运行时依赖 (`[project].dependencies`)
+**目的：** 声明 Python 流水线的核心依赖
 
-**基本信息**:
-```toml
-[project]
-name = "wifi-densepose"
-version = "1.2.0"
-description = "WiFi-based human pose estimation using CSI data and DensePose neural networks"
-readme = "README.md"
-license = "MIT"
-requires-python = ">=3.9"
-```
+**依赖分类：**
+| 类别 | 关键包 | 用途 |
+|------|--------|------|
+| Web 框架 | fastapi, uvicorn, pydantic | REST API 服务 |
+| 数据库 | sqlalchemy, alembic, asyncpg, psycopg2-binary, redis | 数据持久化 |
+| 神经网络 | torch, torchvision, scikit-learn | DensePose 推理 |
+| 信号处理 | numpy, scipy, matplotlib, pandas | CSI 数据处理 |
+| 网络/硬件 | scapy, pyserial, paramiko | WiFi 数据捕获 |
+| 安全 | python-jose, passlib | JWT 认证、密码哈希 |
+| 监控 | prometheus-client, structlog, psutil | 可观测性 |
+| 任务队列 | celery, kombu | 后台任务 |
 
-**人员信息**:
-```toml
-authors = [
-    {name = "rUv", email = "ruv@ruv.net"}
-]
-maintainers = [
-    {name = "rUv", email = "ruv@ruv.net"}
-]
-```
-
-**关键词与分类**:
-```toml
-keywords = [
-    "wifi",
-    "csi",
-    "pose-estimation",
-    "densepose",
-    "neural-networks",
-    "computer-vision",
-    "machine-learning",
-    "iot",
-    "wireless-sensing"
-]
-
-classifiers = [
-    "Development Status :: 4 - Beta",
-    "Intended Audience :: Developers",
-    "Intended Audience :: Science/Research",
-    "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-    "Topic :: Scientific/Engineering :: Artificial Intelligence",
-    "Topic :: Scientific/Engineering :: Image Processing",
-    "Topic :: System :: Networking",
-    "Topic :: Software Development :: Libraries :: Python Modules",
-]
-```
-
-### 3.3 核心依赖分析 (`[project.dependencies]`)
-
-#### 3.3.1 依赖分类
-
-**Web 框架 (API 服务)**:
-```toml
-"fastapi>=0.104.0",           # 现代异步 Web 框架
-"uvicorn[standard]>=0.24.0",  # ASGI 服务器，带标准依赖
-"pydantic>=2.5.0",            # 数据验证 (v2 大版本)
-"pydantic-settings>=2.1.0",   # 配置管理
-```
-
-**数据库**:
-```toml
-"sqlalchemy>=2.0.0",          # ORM (v2 大版本)
-"alembic>=1.13.0",            # 数据库迁移
-"asyncpg>=0.29.0",            # 异步 PostgreSQL 驱动
-"psycopg2-binary>=2.9.0",     # 同步 PostgreSQL 驱动
-```
-
-**缓存**:
-```toml
-"redis>=5.0.0",               # Redis 客户端
-"aioredis>=2.0.0",            # 异步 Redis (已合并到 redis)
-```
-
-**神经网络与 ML**:
-```toml
-"torch>=2.1.0",               # PyTorch 深度学习框架
-"torchvision>=0.16.0",        # PyTorch 视觉工具
-"numpy>=1.24.0",              # 数值计算
-"opencv-python>=4.8.0",       # 计算机视觉
-"pillow>=10.0.0",             # 图像处理
-"scikit-learn>=1.3.0",        # 机器学习工具
-```
-
-**信号处理**:
-```toml
-"scipy>=1.11.0",              # 科学计算
-"matplotlib>=3.7.0",          # 绘图
-"pandas>=2.1.0",              # 数据处理
-```
-
-**网络与硬件**:
-```toml
-"scapy>=2.5.0",               # 网络包处理
-"pyserial>=3.5",              # 串口通信 (ESP32)
-"paramiko>=3.3.0",            # SSH 客户端
-```
-
-**工具与 CLI**:
-```toml
-"click>=8.1.0",               # CLI 框架
-"rich>=13.6.0",               # 终端富文本
-"typer>=0.9.0",               # 基于类型提示的 CLI
-```
-
-**认证与安全**:
-```toml
-"python-multipart>=0.0.6",    # 表单/文件上传解析
-"python-jose[cryptography]>=3.3.0",  # JWT 处理
-"passlib[bcrypt]>=1.7.4",     # 密码哈希
-```
-
-**监控与日志**:
-```toml
-"prometheus-client>=0.19.0",  # Prometheus 指标
-"structlog>=23.2.0",          # 结构化日志
-"psutil>=5.9.0",              # 系统监控
-```
-
-**异步与 HTTP**:
-```toml
-"httpx>=0.25.0",              # 现代 HTTP 客户端
-"aiofiles>=23.2.0",           # 异步文件操作
-```
-
-**任务队列**:
-```toml
-"celery>=5.3.0",              # 分布式任务队列
-"kombu>=5.3.0",               # 消息抽象层
-```
-
-**测试 (包含在核心依赖中)**:
-```toml
-"pytest>=7.4.0",
-"pytest-asyncio>=0.21.0",
-"pytest-cov>=4.1.0",
-"pytest-mock>=3.12.0",
-"pytest-xdist>=3.3.0",
-"pytest-bdd>=7.0.0",
-"black>=23.9.0",
-"isort>=5.12.0",
-"flake8>=6.1.0",
-"mypy>=1.6.0",
-```
-
-### 3.4 可选依赖组详解
-
-#### 3.4.1 开发依赖 (`[project.optional-dependencies].dev`)
+### 4. 可选依赖 (`[project.optional-dependencies]`)
+**目的：** 支持按需安装特定功能集
 
 ```toml
-dev = [
-    "pytest>=7.4.0",
-    "pytest-asyncio>=0.21.0",
-    "pytest-cov>=4.1.0",
-    "pytest-mock>=3.12.0",
-    "pytest-xdist>=3.3.0",
-    "pytest-bdd>=7.0.0",
-    "pytest-spec>=3.2.0",       # 规格化测试输出
-    "pytest-clarity>=1.0.1",    # 清晰的测试失败信息
-    "pytest-sugar>=0.9.7",      # 美观的测试进度
-    "coverage[toml]>=7.3.0",
-    "black>=23.9.0",
-    "isort>=5.12.0",
-    "flake8>=6.1.0",
-    "mypy>=1.6.0",
-    "pre-commit>=3.5.0",        # Git 钩子
-    "bandit>=1.7.0",            # 安全扫描
-    "safety>=2.3.0",            # 依赖安全检查
-    "factory-boy>=3.3.0",       # 测试数据工厂
-    "freezegun>=1.2.0",         # 时间冻结测试
-    "responses>=0.23.0",        # HTTP 请求 mock
-]
+[project.optional-dependencies]
+dev = [...]         # 开发工具（测试、lint、格式化）
+docs = [...]        # 文档构建（Sphinx）
+gpu = [...]         # GPU 支持（CUDA）
+monitoring = [...]  # 高级监控（Grafana API、InfluxDB、ES）
+deployment = [...]  # 部署工具（gunicorn、docker、k8s）
 ```
 
-#### 3.4.2 文档依赖 (`docs`)
-
-```toml
-docs = [
-    "sphinx>=7.2.0",            # 文档生成
-    "sphinx-rtd-theme>=1.3.0",  # Read the Docs 主题
-    "sphinx-autodoc-typehints>=1.25.0",  # 类型提示文档
-    "myst-parser>=2.0.0",       # Markdown 支持
-]
-```
-
-#### 3.4.3 GPU 依赖 (`gpu`)
-
-```toml
-gpu = [
-    "torch>=2.1.0",
-    "torchvision>=0.16.0",
-    "nvidia-ml-py>=12.535.0",   # NVIDIA 管理库 Python 绑定
-]
-```
-
-#### 3.4.4 监控依赖 (`monitoring`)
-
-```toml
-monitoring = [
-    "grafana-api>=1.0.3",       # Grafana API 客户端
-    "influxdb-client>=1.38.0",  # InfluxDB 客户端
-    "elasticsearch>=8.10.0",    # Elasticsearch 客户端
-]
-```
-
-#### 3.4.5 部署依赖 (`deployment`)
-
-```toml
-deployment = [
-    "gunicorn>=21.2.0",         # WSGI HTTP 服务器
-    "docker>=6.1.0",            # Docker SDK
-    "kubernetes>=28.1.0",       # Kubernetes Python 客户端
-]
-```
-
-### 3.5 入口点配置
-
-#### 3.5.1 CLI 命令 (`[project.scripts]`)
-
+### 5. 脚本入口点 (`[project.scripts]`)
+**目的：** 定义 CLI 命令
 ```toml
 [project.scripts]
 wifi-densepose = "src.cli:cli"
 wdp = "src.cli:cli"
 ```
+安装后可通过 `wifi-densepose` 或 `wdp` 调用 CLI。
 
-**效果**:
-- 安装后可在命令行使用 `wifi-densepose` 和 `wdp` 命令
-- 调用 `src/cli.py` 中的 `cli` 函数
-
-#### 3.5.2 插件入口 (`[project.entry-points]`)
-
-```toml
-[project.entry-points."wifi_densepose.plugins"]
-# Plugin entry points for extensibility
-```
-
-**设计意图**: 预留插件扩展机制，允许第三方扩展功能
-
-### 3.6 setuptools 配置 (`[tool.setuptools.*]`)
-
-#### 3.6.1 包发现
-
+### 6. 包发现配置 (`[tool.setuptools]`)
+**目的：** 控制 setuptools 的包发现和包含规则
 ```toml
 [tool.setuptools]
 package-dir = {"" = "."}
@@ -329,243 +79,115 @@ package-dir = {"" = "."}
 where = ["."]
 include = ["wifi_densepose*", "src*"]
 exclude = ["tests*", "docs*", "scripts*"]
-```
 
-**说明**:
-- 从当前目录 (`.`) 查找包
-- 包含 `wifi_densepose*` 和 `src*` 开头的包
-- 排除测试、文档和脚本目录
-
-#### 3.6.2 包数据文件
-
-```toml
 [tool.setuptools.package-data]
-"src" = [
-    "*.yaml",
-    "*.yml",
-    "*.json",
-    "*.toml",
-    "*.cfg",
-    "*.ini",
-]
-"src.models" = ["*.pth", "*.onnx", "*.pt"]  # 模型权重文件
-"src.config" = ["*.yaml", "*.yml", "*.json"]  # 配置文件
+"src" = ["*.yaml", "*.yml", "*.json", "*.toml", "*.cfg", "*.ini"]
+"src.models" = ["*.pth", "*.onnx", "*.pt"]
+"src.config" = ["*.yaml", "*.yml", "*.json"]
 ```
 
-### 3.7 代码质量工具配置
-
-#### 3.7.1 Black 配置 (`[tool.black]`)
-
+### 7. 代码格式化配置 (`[tool.black]`)
+**目的：** 配置 Black 代码格式化器
 ```toml
 [tool.black]
-line-length = 88                    # 行长度限制 (PEP 8 建议 79，Black 默认 88)
-target-version = ['py39', 'py310', 'py311', 'py312']  # 目标 Python 版本
-include = '\.pyi?$'                 # 包含 .py 和 .pyi 文件
+line-length = 88
+target-version = ['py39', 'py310', 'py311', 'py312']
+include = '\.pyi?$'
 extend-exclude = '''
-/(
-  \.eggs
-  | \.git
-  | \.hg
-  | \.mypy_cache
-  | \.tox
-  | \.venv
-  | build
-  | dist
-  | migrations
-)/
+/(\.eggs|\.git|\.hg|\.mypy_cache|\.tox|\.venv|build|dist|migrations)/
 '''
 ```
 
-#### 3.7.2 isort 配置 (`[tool.isort]`)
-
+### 8. 导入排序配置 (`[tool.isort]`)
+**目的：** 配置 isort 导入排序
 ```toml
 [tool.isort]
-profile = "black"                   # 与 Black 兼容的配置
-multi_line_output = 3               # 多行导入格式
+profile = "black"  # 与 Black 兼容
+multi_line_output = 3
 line_length = 88
-known_first_party = ["src"]         # 识别项目内部包
-known_third_party = [               # 已知第三方包列表
-    "fastapi",
-    "pydantic",
-    "sqlalchemy",
-    "torch",
-    "numpy",
-    "opencv",
-    "scipy",
-    "matplotlib",
-    "pandas",
-    "redis",
-    "celery",
-    "pytest",
-]
+known_first_party = ["src"]
+known_third_party = ["fastapi", "pydantic", "sqlalchemy", ...]
 ```
 
-#### 3.7.3 mypy 配置 (`[tool.mypy]`)
-
+### 9. 类型检查配置 (`[tool.mypy]`)
+**目的：** 配置 mypy 静态类型检查
 ```toml
 [tool.mypy]
 python_version = "3.9"
-warn_return_any = true              # 返回 Any 时警告
-disallow_untyped_defs = true        # 要求函数类型注解
-disallow_incomplete_defs = true     # 要求完整类型注解
-check_untyped_defs = true           # 检查未注解的函数
-disallow_untyped_decorators = true  # 装饰器要求类型注解
-no_implicit_optional = true         # 禁止隐式 Optional
-strict_equality = true              # 严格相等检查
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+# ... 严格的类型检查选项
 
-# 忽略缺失导入的模块 (C 扩展库)
 [[tool.mypy.overrides]]
-module = [
-    "scapy.*",
-    "cv2.*",
-    "torch.*",
-    "torchvision.*",
-    "matplotlib.*",
-    "scipy.*",
-    "sklearn.*",
-    "paramiko.*",
-    "serial.*",
-]
-ignore_missing_imports = true
+module = ["scapy.*", "cv2.*", "torch.*", ...]
+ignore_missing_imports = true  # 第三方库无类型存根
 ```
 
-#### 3.7.4 pytest 配置 (`[tool.pytest.ini_options]`)
-
+### 10. 测试配置 (`[tool.pytest.ini_options]`)
+**目的：** 配置 pytest 测试框架
 ```toml
 [tool.pytest.ini_options]
 minversion = "7.0"
 addopts = [
-    "-ra",                          # 显示所有非通过测试的摘要
-    "--strict-markers",             # 严格标记检查
-    "--strict-config",              # 严格配置检查
-    "--cov=src",                    # 覆盖率检测 src 目录
-    "--cov-report=term-missing",    # 终端显示缺失行
-    "--cov-report=html",            # HTML 覆盖率报告
-    "--cov-report=xml",             # XML 覆盖率报告
-    "--cov-fail-under=100",         # 覆盖率低于 100% 失败
-    "--cov-branch",                 # 分支覆盖率
-    "-v",                           # 详细输出
+    "-ra", "--strict-markers", "--strict-config",
+    "--cov=src", "--cov-report=term-missing",
+    "--cov-report=html", "--cov-report=xml",
+    "--cov-fail-under=100",  # 100% 覆盖率要求
+    "--cov-branch", "-v",
 ]
 testpaths = ["tests"]
-python_files = ["test_*.py", "*_test.py"]
-python_classes = ["Test*", "Describe*", "When*"]  # BDD 风格支持
-python_functions = ["test_*", "it_*", "should_*"]  # BDD 风格支持
 markers = [
-    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
-    "integration: marks tests as integration tests",
-    "unit: marks tests as unit tests",
-    "gpu: marks tests that require GPU",
-    "hardware: marks tests that require hardware",
-    "network: marks tests that require network access",
-    "tdd: marks tests following TDD approach",
-    "london: marks tests using London School TDD style",
+    "slow", "integration", "unit", "gpu", "hardware",
+    "network", "tdd", "london",
 ]
-asyncio_mode = "auto"               # 自动处理异步测试
+asyncio_mode = "auto"
 ```
 
-#### 3.7.5 coverage.py 配置 (`[tool.coverage.*]`)
-
+### 11. 覆盖率配置 (`[tool.coverage.*]`)
+**目的：** 配置 coverage.py 代码覆盖率
 ```toml
 [tool.coverage.run]
 source = ["src"]
 branch = true
-omit = [
-    "*/tests/*",
-    "*/test_*",
-    "*/__pycache__/*",
-    "*/migrations/*",
-    "*/venv/*",
-    "*/.venv/*",
-]
+omit = ["*/tests/*", "*/test_*", "*/__pycache__/*", ...]
 
 [tool.coverage.report]
 precision = 2
-show_missing = true                 # 显示未覆盖行号
-skip_covered = false                # 不跳过已覆盖文件
-exclude_lines = [                   # 排除不计入覆盖率的代码
-    "pragma: no cover",
-    "def __repr__",
-    "if self.debug:",
-    "if settings.DEBUG",
-    "raise AssertionError",
-    "raise NotImplementedError",
-    "if 0:",
-    "if __name__ == .__main__.:",
-    "class .*\\bProtocol\\):",
-    "@(abc\\.)?abstractmethod",
-]
-
-[tool.coverage.html]
-directory = "htmlcov"
-
-[tool.coverage.xml]
-output = "coverage.xml"
+show_missing = true
+exclude_lines = ["pragma: no cover", "def __repr__", ...]
 ```
 
-#### 3.7.6 bandit 配置 (`[tool.bandit]`)
-
+### 12. 安全扫描配置 (`[tool.bandit]`)
+**目的：** 配置 Bandit 安全扫描
 ```toml
 [tool.bandit]
 exclude_dirs = ["tests", "migrations"]
-skips = ["B101", "B601"]            # B101: assert_used, B601: paramiko_call
+skips = ["B101", "B601"]  # 跳过特定检查
 ```
 
-#### 3.7.7 flake8 配置 (`[tool.flake8]`)
-
+### 13. 代码风格配置 (`[tool.flake8]`)
+**目的：** 配置 Flake8 代码风格检查
 ```toml
 [tool.flake8]
 max-line-length = 88
-extend-ignore = [
-    "E203",  # whitespace before ':' (与 Black 冲突)
-    "E501",  # line too long (Black 处理)
-    "W503",  # line break before binary operator (与 Black 冲突)
-]
-exclude = [
-    ".git",
-    "__pycache__",
-    "build",
-    "dist",
-    ".venv",
-    "venv",
-    "migrations",
-]
-per-file-ignores = [
-    "__init__.py:F401",             # 允许未使用的导入
-    "tests/*:S101",                 # 允许测试中使用 assert
-]
+extend-ignore = ["E203", "E501", "W503"]
+exclude = [".git", "__pycache__", "build", "dist", ...]
+per-file-ignores = ["__init__.py:F401", "tests/*:S101"]
 ```
 
-#### 3.7.8 Ruff 配置 (`[tool.ruff]`)
-
+### 14. 现代 Linter 配置 (`[tool.ruff]`)
+**目的：** 配置 Ruff 高性能 Python linter
 ```toml
 [tool.ruff]
 line-length = 88
 target-version = "py39"
-select = [
-    "E",   # pycodestyle errors
-    "W",   # pycodestyle warnings
-    "F",   # pyflakes
-    "I",   # isort
-    "B",   # flake8-bugbear
-    "C4",  # flake8-comprehensions
-    "UP",  # pyupgrade
-]
-ignore = [
-    "E501",  # line too long, handled by black
-    "B008",  # do not perform function calls in argument defaults
-    "C901",  # too complex
-]
-
-[tool.ruff.per-file-ignores]
-"__init__.py" = ["F401"]
-"tests/*" = ["S101"]
-
-[tool.ruff.isort]
-known-first-party = ["src"]
+select = ["E", "W", "F", "I", "B", "C4", "UP"]
+ignore = ["E501", "B008", "C901"]
 ```
 
-#### 3.7.9 Alembic 配置 (`[tool.alembic]`)
-
+### 15. 数据库迁移配置 (`[tool.alembic]`)
+**目的：** 配置 Alembic 数据库迁移
 ```toml
 [tool.alembic]
 script_location = "src/database/migrations"
@@ -574,8 +196,8 @@ version_path_separator = "os"
 sqlalchemy.url = "postgresql://localhost/wifi_densepose"
 ```
 
-#### 3.7.10 semantic-release 配置 (`[tool.semantic_release]`)
-
+### 16. 语义化发布配置 (`[tool.semantic_release]`)
+**目的：** 配置 Python Semantic Release 自动化版本管理
 ```toml
 [tool.semantic_release]
 version_variable = "src/__init__.py:__version__"
@@ -583,270 +205,209 @@ version_pattern = "pyproject.toml:version = \"{version}\""
 build_command = "pip install build && python -m build"
 ```
 
----
+## 具体技术实现
 
-## 4. 关键代码路径与文件引用
+### 依赖版本策略
 
-### 4.1 配置文件结构
-
-```
-pyproject.toml (396 lines)
-├── [build-system] (行 1-3)
-├── [project] (行 5-118)
-│   ├── 元数据 (行 5-42)
-│   ├── dependencies (行 44-118)
-├── [project.optional-dependencies] (行 120-167)
-│   ├── dev (行 121-142)
-│   ├── docs (行 144-149)
-│   ├── gpu (行 151-155)
-│   ├── monitoring (行 157-161)
-│   └── deployment (行 163-167)
-├── [project.urls] (行 169-174)
-├── [project.scripts] (行 176-178)
-├── [project.entry-points] (行 180-181)
-├── [tool.setuptools.*] (行 183-202)
-├── [tool.black] (行 203-220)
-├── [tool.isort] (行 222-240)
-├── [tool.mypy] (行 242-269)
-├── [tool.pytest.ini_options] (行 271-299)
-├── [tool.coverage.*] (行 301-334)
-├── [tool.bandit] (行 336-338)
-├── [tool.flake8] (行 340-359)
-├── [tool.ruff] (行 361-381)
-├── [tool.alembic] (行 386-391)
-└── [tool.semantic_release] (行 393-396)
-```
-
-### 4.2 相关文件引用
-
-| 引用路径 | 用途 |
-|---------|------|
-| `README.md` | 项目说明文档 |
-| `src/cli.py` | CLI 入口点 |
-| `src/__init__.py:__version__` | 版本号变量 |
-| `src/database/migrations` | Alembic 迁移脚本目录 |
-
-### 4.3 版本号同步机制
-
+**核心依赖版本约束：**
 ```toml
-# pyproject.toml
-version = "1.2.0"
+# 使用 >= 允许小版本更新
+"fastapi>=0.104.0"
+"uvicorn[standard]>=0.24.0"
+"torch>=2.1.0"
 
-# semantic_release 配置
-version_variable = "src/__init__.py:__version__"
-version_pattern = "pyproject.toml:version = \"{version}\""
+# 开发依赖使用更宽松的约束
+"pytest>=7.4.0"
+"black>=23.9.0"
 ```
 
-**同步流程**:
-1. semantic-release 读取 `src/__init__.py` 中的 `__version__`
-2. 根据 commit message 计算新版本号
-3. 更新 `src/__init__.py` 中的 `__version__`
-4. 更新 `pyproject.toml` 中的 `version`
+**版本兼容性考虑：**
+- Python 3.9-3.12 支持
+- PyTorch 2.1+（支持 CUDA 12.x）
+- FastAPI 0.104+（Pydantic v2 支持）
+- SQLAlchemy 2.0+（现代 ORM API）
 
----
+### 包结构映射
 
-## 5. 依赖与外部交互
-
-### 5.1 构建系统依赖
-
-| 包 | 版本要求 | 用途 |
-|---|---------|------|
-| setuptools | >=61.0 | 构建后端 |
-| wheel | 任意 | Wheel 格式构建 |
-
-### 5.2 核心运行时依赖统计
-
-| 类别 | 数量 | 主要包 |
-|------|------|--------|
-| Web 框架 | 4 | fastapi, uvicorn, pydantic, pydantic-settings |
-| 数据库 | 4 | sqlalchemy, alembic, asyncpg, psycopg2-binary |
-| 缓存 | 2 | redis, aioredis |
-| ML/DL | 5 | torch, torchvision, numpy, opencv-python, scikit-learn |
-| 信号处理 | 3 | scipy, matplotlib, pandas |
-| 网络/硬件 | 3 | scapy, pyserial, paramiko |
-| 工具/CLI | 3 | click, rich, typer |
-| 安全 | 3 | python-multipart, python-jose, passlib |
-| 监控 | 3 | prometheus-client, structlog, psutil |
-| 异步 | 2 | httpx, aiofiles |
-| 任务队列 | 2 | celery, kombu |
-| 测试/质量 | 10 | pytest 系列, black, isort, flake8, mypy |
-| **总计** | **~44** | |
-
-### 5.3 可选依赖统计
-
-| 组 | 包数量 | 总包数 (含传递依赖) |
-|---|-------|-------------------|
-| dev | 20 | ~50+ |
-| docs | 4 | ~15+ |
-| gpu | 3 | ~5+ |
-| monitoring | 3 | ~10+ |
-| deployment | 3 | ~15+ |
-
----
-
-## 6. 风险、边界与改进建议
-
-### 6.1 已知风险
-
-#### 风险 1: 依赖版本冲突
-**描述**: PyTorch 和 CUDA 版本需要严格匹配
-**影响**: GPU 功能可能无法正常工作
-**缓解措施**: 
-- 添加 `constraints.txt` 锁定 CUDA 兼容版本
-- 在文档中明确 CUDA 版本要求
-
-#### 风险 2: 核心依赖包含测试工具
-**描述**: pytest, black, mypy 等在核心依赖中，生产环境不需要
-**影响**: 生产镜像体积增大
-**缓解措施**:
-- 将测试工具移至 `dev` 组
-- 使用 `pip install --no-deps` 在生产环境安装
-
-#### 风险 3: 100% 覆盖率要求过于严格
-**描述**: `cov-fail-under=100` 可能导致开发效率降低
-**影响**: 开发者可能编写无意义的测试来满足覆盖率
-**缓解措施**:
-- 降低至 80-90%
-- 允许特定文件豁免
-
-#### 风险 4: aioredis 已弃用
-**描述**: `aioredis>=2.0.0` 已合并到 `redis` 主包
-**影响**: 冗余依赖
-**缓解措施**: 移除 aioredis，仅保留 redis
-
-#### 风险 5: 版本号硬编码
-**描述**: `version = "1.2.0"` 需要手动维护
-**影响**: 容易忘记更新
-**缓解措施**: 完全依赖 semantic-release 自动生成
-
-### 6.2 边界条件
-
-| 边界条件 | 当前处理 | 潜在问题 |
-|---------|---------|---------|
-| Python < 3.9 | 拒绝安装 | 无 |
-| 缺少可选依赖组 | 跳过相关功能 | 用户可能困惑 |
-| 平台特定依赖 | 未区分 | Windows 安装可能失败 |
-| GPU 不可用 | 无检查 | torch 会安装 CPU 版本 |
-
-### 6.3 改进建议
-
-#### 建议 1: 分离测试依赖
-```toml
-[project.dependencies]
-# 移除所有测试相关包
-
-[project.optional-dependencies]
-test = [
-    "pytest>=7.4.0",
-    # ... 测试包
-]
-dev = [
-    "wifi-densepose[test]",  # 引用 test 组
-    "black>=23.9.0",
-    # ... 其他开发工具
-]
+```
+wifi-densepose (包名)
+├── src/                    # 主代码目录
+│   ├── cli.py             # CLI 入口
+│   ├── api/               # FastAPI 应用
+│   ├── core/              # 核心逻辑
+│   ├── hardware/          # 硬件接口
+│   └── models/            # ML 模型文件
+├── tests/                 # 测试目录（被排除）
+└── docs/                  # 文档（被排除）
 ```
 
-#### 建议 2: 添加平台特定依赖
-```toml
-[project.dependencies]
-# 通用依赖
+### 构建流程
 
-[project.optional-dependencies]
-windows = [
-    "pywin32>=306",
-]
-linux = [
-    "python-prctl>=1.8",  # Linux 特定功能
-]
+```
+pip install build
+python -m build
+├── 生成 sdist (.tar.gz)
+└── 生成 wheel (.whl)
 ```
 
-#### 建议 3: 使用依赖组引用
-```toml
-[project.optional-dependencies]
-dev = [
-    "wifi-densepose[test,lint,docs]",  # 组合引用
-]
-lint = [
-    "black>=23.9.0",
-    "isort>=5.12.0",
-    "flake8>=6.1.0",
-    "mypy>=1.6.0",
-    "ruff>=0.1.0",
-]
+## 关键代码路径与文件引用
+
+### 配置文件引用关系
+| 配置项 | 引用的文件/目录 |
+|--------|-----------------|
+| `package-data` | `src/**/*.yaml`, `src/models/*.pth` |
+| `alembic.script_location` | `src/database/migrations/` |
+| `semantic_release.version_variable` | `src/__init__.py` |
+| `pytest.testpaths` | `tests/` |
+
+### 相关文件清单
+```
+/home/sansha/Github/RuView/
+├── pyproject.toml              # 本配置文件
+├── requirements.txt            # 备用依赖文件（用于旧版 pip）
+├── src/                        # Python 源代码
+│   ├── __init__.py            # 版本号定义
+│   ├── cli.py                 # CLI 入口点
+│   ├── api/                   # FastAPI 应用
+│   ├── core/                  # 核心处理逻辑
+│   ├── hardware/              # CSI 提取器
+│   ├── models/                # 神经网络模型
+│   └── database/migrations/   # Alembic 迁移
+├── tests/                     # 测试目录
+└── v1/                        # v1 版本代码（与 src 关系待明确）
 ```
 
-#### 建议 4: 添加依赖验证脚本
-```bash
-# scripts/verify-deps.sh
-#!/bin/bash
-# 验证关键依赖的兼容性
+## 依赖与外部交互
 
-# 检查 PyTorch CUDA 版本
-python -c "import torch; print(f'PyTorch: {torch.__version__}')"
-python -c "import torch; print(f'CUDA available: {torch.cuda.is_available()}')"
+### PyPI 依赖生态
 
-# 检查 OpenCV 编译选项
-python -c "import cv2; print(f'OpenCV: {cv2.__version__}')"
-```
+**核心框架：**
+| 包 | 版本 | 用途 |
+|----|------|------|
+| fastapi | >=0.104.0 | 现代 Web 框架 |
+| uvicorn | >=0.24.0 | ASGI 服务器 |
+| pydantic | >=2.5.0 | 数据验证 |
+| pydantic-settings | >=2.1.0 | 配置管理 |
 
-#### 建议 5: 锁定文件策略
-```toml
-# 开发使用 requirements-dev.txt (完整锁定)
-# 生产使用 pyproject.toml (宽松约束)
+**数据科学：**
+| 包 | 版本 | 用途 |
+|----|------|------|
+| torch | >=2.1.0 | 深度学习框架 |
+| torchvision | >=0.16.0 | 计算机视觉 |
+| numpy | >=1.24.0 | 数值计算 |
+| scipy | >=1.11.0 | 科学计算 |
+| scikit-learn | >=1.3.0 | 机器学习工具 |
 
-# 生成锁定文件
-# pip-compile pyproject.toml -o requirements.txt
-# pip-compile --extra dev pyproject.toml -o requirements-dev.txt
-```
+**数据库：**
+| 包 | 版本 | 用途 |
+|----|------|------|
+| sqlalchemy | >=2.0.0 | ORM |
+| alembic | >=1.13.0 | 数据库迁移 |
+| asyncpg | >=0.29.0 | 异步 PostgreSQL |
+| redis | >=5.0.0 | 缓存 |
 
-#### 建议 6: 优化覆盖率配置
-```toml
-[tool.pytest.ini_options]
-addopts = [
-    "--cov-fail-under=85",  # 降低至 85%
-    # ...
-]
+### 开发工具链
 
-[tool.coverage.report]
-# 添加豁免文件
-omit = [
-    "*/migrations/*",
-    "*/tests/*",
-    "src/cli.py",  # CLI 主要调用外部代码
-]
-```
+| 工具 | 用途 | 配置位置 |
+|------|------|----------|
+| Black | 代码格式化 | `[tool.black]` |
+| isort | 导入排序 | `[tool.isort]` |
+| mypy | 类型检查 | `[tool.mypy]` |
+| pytest | 测试框架 | `[tool.pytest.ini_options]` |
+| coverage.py | 覆盖率 | `[tool.coverage.*]` |
+| flake8 | 代码风格 | `[tool.flake8]` |
+| ruff | 快速 linter | `[tool.ruff]` |
+| bandit | 安全扫描 | `[tool.bandit]` |
 
-### 6.4 安全建议
+## 风险、边界与改进建议
 
-1. **依赖扫描**: 在 CI 中运行 `safety check` 和 `bandit`
-2. **最小依赖**: 审查核心依赖，移除未使用的包
-3. **版本锁定**: 生产环境使用 `requirements-lock.txt`
-4. **私有依赖**: 如有私有包，使用 `--index-url` 配置
+### 已知风险
 
----
+1. **100% 覆盖率要求过于严格**
+   ```toml
+   "--cov-fail-under=100"
+   ```
+   - 可能导致开发人员编写无意义的测试以满足要求
+   - 某些代码路径（如错误处理）难以覆盖
+   - **建议：** 降低到 80-90%，或允许特定模块豁免
 
-## 7. 相关文件索引
+2. **依赖版本冲突风险**
+   - PyTorch 和 CUDA 版本需要严格匹配
+   - `requirements.txt` 和 `pyproject.toml` 可能不同步
+   - **建议：** 使用 `pip-compile` 生成锁定文件
 
-### 7.1 调用方
-- `pip` - 包安装器读取
-- `python -m build` - 构建工具读取
-- `pytest` - 测试框架读取
-- `black`, `isort`, `mypy` 等 - 代码工具读取
-- `install.sh` - 安装脚本引用
+3. **类型检查严格性**
+   ```toml
+   disallow_untyped_defs = true
+   ```
+   - 第三方库（scapy, torch, cv2）缺乏类型存根
+   - 需要大量 `# type: ignore` 注释
+   - **建议：** 为核心模块添加类型存根
 
-### 7.2 被调用方/依赖
-- `src/cli.py` - CLI 入口
-- `src/__init__.py` - 版本号定义
-- `src/database/migrations/` - Alembic 迁移目录
-- `README.md` - 项目说明
+4. **包发现配置潜在问题**
+   ```toml
+   include = ["wifi_densepose*", "src*"]
+   ```
+   - `wifi_densepose` 和 `src` 同时存在可能导致命名冲突
+   - **建议：** 统一包结构，使用单一入口
 
-### 7.3 相关文件
-- `requirements.txt` - 备用依赖文件
-- `v1/requirements-lock.txt` - 锁定依赖版本
-- `setup.py` (v1 目录) - 旧版配置 (应迁移到 pyproject.toml)
+### 边界条件
 
----
+1. **Python 版本边界**
+   - 最低要求 Python 3.9（2020-10 发布）
+   - 不支持 Python 3.8 及更早版本
+   - 某些企业环境可能仍在使用旧版本
 
-*文档生成时间: 2026-04-05*
-*研究对象版本: pyproject.toml (8640 bytes)*
+2. **平台边界**
+   - `pyserial`、`scapy` 在 Windows 上可能需要额外驱动
+   - `psycopg2-binary` 在某些 ARM 平台不可用
+
+3. **硬件边界**
+   - `torch` 需要 CPU 或 CUDA 支持
+   - `opencv-python` 在 headless 环境需要 `opencv-python-headless`
+
+### 改进建议
+
+1. **添加依赖组细分**
+   ```toml
+   [project.optional-dependencies]
+   sensing = ["scapy", "pyserial"]      # 仅数据采集
+   inference = ["torch", "torchvision"]  # 仅推理
+   server = ["fastapi", "uvicorn"]       # 仅 API 服务
+   ```
+
+2. **改进版本约束**
+   ```toml
+   # 使用 ~= 允许兼容更新
+   "fastapi~=0.104.0"  # >=0.104.0,<0.105.0
+   "pydantic~=2.5.0"   # >=2.5.0,<2.6.0
+   ```
+
+3. **添加环境标记**
+   ```toml
+   dependencies = [
+       "uvloop>=0.19.0; sys_platform != 'win32'",
+       "pywin32>=306; sys_platform == 'win32'",
+   ]
+   ```
+
+4. **统一包结构**
+   - 将 `src/` 重命名为 `wifi_densepose/`
+   - 更新所有导入语句
+   - 移除 `package-dir` 配置
+
+5. **添加预提交钩子配置**
+   ```toml
+   [tool.pre-commit]
+   repos = [
+       { repo = "https://github.com/psf/black", rev = "23.9.0", hooks = [{ id = "black" }] },
+       { repo = "https://github.com/charliermarsh/ruff-pre-commit", rev = "v0.1.0", hooks = [{ id = "ruff" }] },
+   ]
+   ```
+
+6. **文档构建优化**
+   ```toml
+   [tool.sphinx]
+   source-dir = "docs"
+   build-dir = "docs/_build"
+   ```
