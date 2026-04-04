@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:01:57 +0800
+Generated at: 2026-04-05 06:02:02 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -344,7 +344,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/mock_csi.h
 - [x] [FILE] firmware/esp32-csi-node/main/nvs_config.c
 - [x] [FILE] firmware/esp32-csi-node/main/nvs_config.h
-- [ ] [FILE] firmware/esp32-csi-node/main/ota_update.c
+- [x] [FILE] firmware/esp32-csi-node/main/ota_update.c
 - [ ] [FILE] firmware/esp32-csi-node/main/ota_update.h
 - [ ] [FILE] firmware/esp32-csi-node/main/power_mgmt.c
 - [ ] [FILE] firmware/esp32-csi-node/main/power_mgmt.h
@@ -356,7 +356,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/swarm_bridge.h
 - [x] [FILE] firmware/esp32-csi-node/main/wasm_runtime.c
 - [x] [FILE] firmware/esp32-csi-node/main/wasm_runtime.h
-- [ ] [FILE] firmware/esp32-csi-node/main/wasm_upload.c
+- [x] [FILE] firmware/esp32-csi-node/main/wasm_upload.c
 - [ ] [FILE] firmware/esp32-csi-node/main/wasm_upload.h
 - [x] [FILE] firmware/esp32-csi-node/provision.py
 - [x] [FILE] firmware/esp32-csi-node/read_serial.ps1
@@ -370,7 +370,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_stubs.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_timer.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_wifi.h
-- [ ] [FILE] firmware/esp32-csi-node/test/stubs/esp_wifi_types.h
+- [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_wifi_types.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/freertos/FreeRTOS.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/freertos/task.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/nvs.h
@@ -385,7 +385,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] pyproject.toml
 - [x] [FILE] references/app.js
 - [x] [FILE] references/chart_script.py
-- [ ] [FILE] references/script.py
+- [x] [FILE] references/script.py
 - [ ] [FILE] references/script_1.py
 - [ ] [FILE] references/script_2.py
 - [ ] [FILE] references/script_3.py
