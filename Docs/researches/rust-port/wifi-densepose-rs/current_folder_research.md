@@ -1,8 +1,8 @@
 # WiFi-DensePose Rust Port 深度研究文档
 
-**研究范围**: `rust-port/wifi-densepose-rs`  
-**研究执行器**: kimi (k2p5)  
-**生成时间**: 2026-04-05  
+> **研究范围**: `rust-port/wifi-densepose-rs`  
+> **研究执行器**: kimi (k2p5)  
+> **生成时间**: 2026-04-05
 
 ---
 
@@ -10,49 +10,55 @@
 
 ### 1.1 项目定位
 
-WiFi-DensePose Rust Port 是一个基于WiFi信道状态信息(CSI)的人体姿态估计与感知系统，将原始的Python实现迁移到Rust生态系统，以获得更好的性能、内存安全和部署灵活性。
+WiFi-DensePose Rust Port 是一个基于 WiFi 信道状态信息 (CSI) 的人体姿态估计系统的 Rust 实现。该系统利用 WiFi 信号在 2.4GHz/5GHz/6GHz 频段的信道状态变化来推断人体位置、姿态和生命体征，无需专用摄像头或传感器。
 
-### 1.2 核心场景
+### 1.2 核心职责
 
-| 场景 | 描述 | 关键能力 |
-|------|------|----------|
-| **人体姿态估计** | 通过WiFi CSI信号推断人体17个关键点的2D/3D坐标 | DensePose神经网络推理 |
-| **灾难救援(MAT)** | 检测废墟中幸存者的生命体征(呼吸、心跳、运动) | 多传感器融合、三角定位 |
-| **实时感知服务** | 接收ESP32 CSI数据流，实时广播感知结果 | WebSocket、UDP、信号处理 |
-| **边缘计算** | 在ESP32-S3上运行WASM模块进行本地推理 | WASM3运行时、no_std |
-| **模型训练** | 在MM-Fi/Wi-Pose数据集上训练姿态估计模型 | PyTorch(tch-rs)、数据增强 |
+| 职责域 | 描述 |
+|--------|------|
+| **信号处理** | CSI 数据预处理、噪声过滤、相位解缠绕、特征提取 |
+| **姿态估计** | 基于神经网络的 DensePose 风格人体姿态推断 |
+| **生命体征** | 呼吸率、心率检测，异常状况识别 |
+| **多节点融合** | 多 ESP32 节点的 CSI 数据融合与定位 |
+| **边缘计算** | ESP32-S3 上的 WASM 边缘推理支持 |
+| **灾难救援** | MAT (Mass Casualty Assessment Tool) 幸存者检测 |
 
-### 1.3 架构分层
+### 1.3 架构层级
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                      应用层 (Applications)                       │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────┐   │
-│  │ sensing-server│  │ wifi-densepose-cli│  │ wifi-densepose-desktop│   │
-│  └──────────────┘  └──────────────┘  └──────────────────────┘   │
-├─────────────────────────────────────────────────────────────────┤
-│                      领域层 (Domain)                             │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────┐   │
-│  │ wifi-densepose-mat│  │ wifi-densepose-train│  │ wifi-densepose-vitals │   │
-│  └──────────────┘  └──────────────┘  └──────────────────────┘   │
-├─────────────────────────────────────────────────────────────────┤
-│                      基础设施层 (Infrastructure)                 │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐          │
-│  │ wifi-densepose-signal│  │ wifi-densepose-nn   │  │ wifi-densepose-hardware│  │
-│  └──────────────┘  └──────────────┘  └──────────────┘          │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐          │
-│  │ wifi-densepose-wifiscan│  │ wifi-densepose-wasm │  │ wifi-densepose-wasm-edge│ │
-│  └──────────────┘  └──────────────┘  └──────────────┘          │
-├─────────────────────────────────────────────────────────────────┤
-│                      核心层 (Core)                               │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐          │
-│  │ wifi-densepose-core  │  │ wifi-densepose-ruvector│  │ wifi-densepose-db    │  │
-│  └──────────────┘  └──────────────┘  └──────────────┘          │
-├─────────────────────────────────────────────────────────────────┤
-│                      神经网络层 (Neural)                         │
-│  ┌──────────────────────────────────────────────────────────┐   │
-│  │ ruv-neural (15个子crate: core, graph, mincut, memory等)   │   │
+│                    Application Layer                             │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────────┐  │
+│  │ Sensing     │  │ Desktop App │  │ Training Pipeline       │  │
+│  │ Server      │  │ (Tauri)     │  │ (PyTorch/tch)           │  │
+│  └──────┬──────┘  └──────┬──────┘  └───────────┬─────────────┘  │
+├─────────┼────────────────┼─────────────────────┼────────────────┤
+│         │                │                     │                │
+│  ┌──────▼────────────────▼─────────────────────▼────────────┐   │
+│  │                 Domain Layer (MAT/Detection)              │   │
+│  │  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐  │   │
+│  │  │ Survivor │  │ Triage   │  │ Alerting │  │ Tracking │  │   │
+│  │  │ Detection│  │ Service  │  │ Dispatcher│  │ (Kalman) │  │   │
+│  │  └──────────┘  └──────────┘  └──────────┘  └──────────┘  │   │
 │  └──────────────────────────────────────────────────────────┘   │
+├─────────────────────────────────────────────────────────────────┤
+│                    Inference Layer                               │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────────┐  │
+│  │ ONNX Runtime│  │ Candle      │  │ tch (PyTorch)           │  │
+│  │ Backend     │  │ Backend     │  │ Backend                 │  │
+│  └─────────────┘  └─────────────┘  └─────────────────────────┘  │
+├─────────────────────────────────────────────────────────────────┤
+│                    Signal Processing Layer                       │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────────┐  │
+│  │ CSI         │  │ Feature     │  │ Motion Detection        │  │
+│  │ Processor   │  │ Extractor   │  │ (Human Presence)        │  │
+│  └─────────────┘  └─────────────┘  └─────────────────────────┘  │
+├─────────────────────────────────────────────────────────────────┤
+│                    Hardware Interface Layer                      │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────────┐  │
+│  │ ESP32 Parser│  │ UDP Aggregator│  │ WiFi Scanner (BSSID)  │  │
+│  │ (ADR-018)   │  │ (TDM/QUIC)   │  │ Pipeline               │  │
+│  └─────────────┘  └─────────────┘  └─────────────────────────┘  │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -62,179 +68,160 @@ WiFi-DensePose Rust Port 是一个基于WiFi信道状态信息(CSI)的人体姿�
 
 ### 2.1 核心功能模块
 
-#### 2.1.1 CSI信号处理 (wifi-densepose-signal)
+#### 2.1.1 CSI 信号处理 (`wifi-densepose-signal`)
 
-**目的**: 将原始WiFi CSI数据转换为可用于神经网络输入的特征表示
+| 功能 | 目的 | 关键算法 |
+|------|------|----------|
+| `CsiProcessor` | 原始 CSI 数据预处理 | 噪声过滤、Hamming 窗、归一化 |
+| `PhaseSanitizer` | 相位数据清洗 | 相位解缠绕、异常值移除 |
+| `FeatureExtractor` | 特征提取 | 振幅/相位/相关性/多普勒/PSD |
+| `MotionDetector` | 人体存在检测 | 方差/相关性/相位多维度评分 |
+| `subcarrier_selection` | 子载波选择 | 基于方差的敏感子载波筛选 |
 
-**关键功能**:
-- **CSI预处理**: 噪声过滤、Hamming窗、幅度归一化 (`csi_processor.rs`)
-- **相位消毒**: 相位展开、异常值移除、平滑处理 (`phase_sanitizer.rs`)
-- **特征提取**: 幅度特征、相位特征、相关性特征、多普勒特征、功率谱密度 (`features.rs`)
-- **运动检测**: 基于方差和能量阈值的人体存在检测 (`motion.rs`)
-- **RuVector集成**: 高级信号处理算法，包括Fresnel模型、BVP(血容量脉搏)提取、频谱图分析
+#### 2.1.2 神经网络推理 (`wifi-densepose-nn`)
 
-**数据流**:
-```
-Raw CSI (I/Q samples) → Amplitude/Phase extraction → Preprocessing → 
-Feature extraction → ProcessedSignal → Neural Network Input
-```
+| 功能 | 目的 | 技术要点 |
+|------|------|----------|
+| `InferenceEngine` | 统一推理引擎 | 支持 ONNX/Candle/tch 多后端 |
+| `DensePoseHead` | 身体部位分割 | UV 坐标回归 (24 个身体部位) |
+| `ModalityTranslator` | CSI 到视觉特征转换 | 跨模态特征映射 |
+| `Tensor` | 张量抽象 | 多后端张量统一接口 |
 
-#### 2.1.2 神经网络推理 (wifi-densepose-nn)
+#### 2.1.3 生命体征检测 (`wifi-densepose-vitals`)
 
-**目的**: 从处理后的CSI信号中估计人体姿态
+| 功能 | 目的 | 技术要点 |
+|------|------|----------|
+| `CsiVitalPreprocessor` | 静态成分抑制 | EMA 滤波 |
+| `BreathingExtractor` | 呼吸率提取 | 0.1-0.5 Hz 带通滤波 + 过零检测 |
+| `HeartRateExtractor` | 心率提取 | 0.8-2.0 Hz 带通 + 自相关峰值检测 |
+| `VitalAnomalyDetector` | 异常检测 | Z-score + Welford 运行统计 |
 
-**关键功能**:
-- **多后端支持**: ONNX Runtime、PyTorch(tch-rs)、Candle
-- **DensePose头部**: 身体部位分割(24个部位) + UV坐标回归
-- **模态转换器**: CSI特征空间到视觉特征空间的映射
-- **推理引擎**: 批处理、GPU加速、模型缓存
+#### 2.1.4 灾难救援 MAT (`wifi-densepose-mat`)
 
-**模型结构**:
-```
-Input: [batch, time_steps, spatial_streams, subcarriers]
-  ↓
-Modality Translator (CSI → Visual features)
-  ↓
-DensePose Head
-  ├─ Segmentation Branch: [batch, 25, H, W] (24 parts + background)
-  └─ UV Regression Branch: [batch, 2, H, W]
-  ↓
-Output: Body part labels + UV coordinates per pixel
-```
+| 功能 | 目的 | 技术要点 |
+|------|------|----------|
+| `DisasterResponse` | 灾难响应协调 | 多区域扫描、事件存储 |
+| `VitalSignsDetector` | 生命体征检测 | 呼吸/心跳/运动集成检测 |
+| `Triangulator` | 幸存者定位 | 三角测量 + 深度估计 |
+| `AlertDispatcher` | 告警分发 | 优先级计算、多渠道通知 |
+| `SurvivorTracker` | 幸存者跟踪 | Kalman 滤波、CSI 指纹 |
 
-#### 2.1.3 灾难救援MAT (wifi-densepose-mat)
+#### 2.1.5 感知服务器 (`wifi-densepose-sensing-server`)
 
-**目的**: 在灾难场景下检测和定位幸存者
+| 功能 | 目的 | 技术要点 |
+|------|------|----------|
+| UDP 接收器 | ESP32 CSI 数据接收 | 端口 5005，ADR-018 二进制协议 |
+| WebSocket 广播 | 实时数据推送 | 端口 8765，JSON 格式 |
+| HTTP API | RESTful 接口 | 端口 8080，UI 静态文件服务 |
+| `VitalSignDetector` | 实时生命体征 | Goertzel 算法呼吸检测 |
+| `PoseTracker` | 姿态跟踪 | Kalman 滤波多节点融合 |
 
-**关键功能**:
-- **生命体征检测**: 呼吸检测(0.1-0.5Hz)、心跳检测、运动分类
-- **幸存者定位**: 三角测量、深度估计、位置融合
-- **分类分级**: START协议兼容的分诊系统(Immediate/Delayed/Minor/Deceased)
-- **警报系统**: 基于优先级的警报生成和分发
-- **跟踪系统**: 基于Kalman滤波和CSI指纹的幸存者跟踪
+#### 2.1.6 WASM 边缘计算 (`wifi-densepose-wasm-edge`)
 
-**检测管道**:
-```
-CSI Data Buffer (30s window)
-  ↓
-Breathing Detector → BreathingPattern (rate, depth, confidence)
-Heartbeat Detector → HeartbeatSignature (rate, confidence)
-Movement Classifier → MovementProfile (type, intensity)
-  ↓
-Ensemble Classifier → VitalSignsReading
-  ↓
-Localization Service → Coordinates3D
-  ↓
-Triage Calculator → TriageStatus
-  ↓
-Alert Dispatcher → Alert
-```
-
-#### 2.1.4 感知服务器 (wifi-densepose-sensing-server)
-
-**目的**: 提供实时CSI数据接收、处理和广播服务
-
-**关键功能**:
-- **多数据源**: ESP32 UDP流、WiFi扫描、模拟数据
-- **实时处理**: 信号场生成、呼吸率估计、运动检测
-- **WebSocket广播**: 10fps感知更新推送
-- **多节点支持**: 每个ESP32节点独立状态管理
-- **RVF容器**: 模型加载/保存、渐进式加载
-- **现场模型**: SVD特征值计数、多静态融合
-
-**协议支持**:
-- ESP32 CSI帧格式 (magic: 0xC511_0001)
-- ESP32生命体征包 (magic: 0xC511_0002)
-- ESP32 WASM输出包 (magic: 0xC511_0004)
-
-#### 2.1.5 边缘WASM模块 (wifi-densepose-wasm-edge)
-
-**目的**: 在ESP32-S3上运行轻量级感知算法
-
-**关键功能**:
-- **手势检测**: 基于DTW模板匹配的手势识别
-- **相干性监控**: 相位相干性评分
-- **异常检测**: 信号一致性检查
-- **50+专业模块**: 医疗、安全、智能建筑、零售、工业等场景
-
-**Host API** (从CSI命名空间导入):
-```rust
-// 数据获取
-fn csi_get_phase(subcarrier: i32) -> f32;
-fn csi_get_amplitude(subcarrier: i32) -> f32;
-fn csi_get_bpm_breathing() -> f32;
-fn csi_get_bpm_heartrate() -> f32;
-fn csi_get_presence() -> i32;
-fn csi_get_motion_energy() -> f32;
-
-// 事件输出
-fn csi_emit_event(event_type: i32, value: f32);
-fn csi_log(ptr: i32, len: i32);
-```
-
-#### 2.1.6 训练基础设施 (wifi-densepose-train)
-
-**目的**: 在真实数据集上训练WiFi-DensePose模型
-
-**关键功能**:
-- **数据集支持**: MM-Fi、Wi-Pose、合成数据
-- **子载波插值**: 处理不同硬件的子载波数量差异
-- **MERIDIAN域适应**: 跨环境迁移学习
-- **损失函数**: 关键点损失、DensePose损失、迁移损失
-- **评估指标**: PCK@0.2、OKS、mAP
-
-**训练流程**:
-```
-TrainingConfig → Trainer
-  ↓
-DataLoader → CsiDataset (MmFiDataset | SyntheticCsiDataset)
-  ↓
-Subcarrier Interpolation → [B, T*n_tx*n_rx, n_sub]
-  ↓
-Model Forward (tch-rs) → Keypoint Heatmaps
-  ↓
-Loss Computation → AdamW Optimizer
-  ↓
-Validation (PCK/OKS) → Checkpoint Saving
-```
-
-#### 2.1.7 RuVector神经网络 (ruv-neural)
-
-**目的**: 提供大脑拓扑分析和神经信号处理的基础设施
-
-**核心子crate**:
-- **ruv-neural-core**: 基础类型(Atlas、BrainRegion、BrainGraph、NeuralEmbedding)
-- **ruv-neural-graph**: 图构造、谱分析、PageRank影响分析
-- **ruv-neural-mincut**: 动态最小割、多路分割、Stoer-Wagner算法
-- **ruv-neural-memory**: HNSW索引、纵向记忆、会话存储
-- **ruv-neural-embed**: Node2Vec、谱嵌入、时序嵌入
-- **ruv-neural-signal**: 滤波、希尔伯特变换、频谱分析、连通性度量
-- **ruv-neural-decoder**: KNN解码器、阈值解码器、临床状态解码
-- **ruv-neural-wasm**: WASM绑定用于浏览器可视化
+| 功能 | 目的 | 技术要点 |
+|------|------|----------|
+| 手势检测 | 边缘手势识别 | DTW 模板匹配 |
+| 一致性监控 | 信号质量评估 | 相位相量分析 |
+| 异常检测 | 信号一致性检查 | 实时异常识别 |
+| 医疗模块 | 健康监测 | 睡眠呼吸暂停、心律失常检测 |
+| 安全模块 | 安防监控 | 入侵检测、尾随检测 |
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 关键数据类型
+### 3.1 关键数据流
 
-#### 3.1.1 CSI数据类型 (wifi-densepose-core)
+#### 3.1.1 CSI 数据处理流程
+
+```
+ESP32 CSI Frame (UDP)
+    │
+    ▼
+┌─────────────────┐
+│ parse_esp32_frame│  解析 ADR-018 二进制协议 (magic: 0xC511_0001)
+│ (20 bytes header)│  node_id, n_antennas, n_subcarriers, I/Q data
+└────────┬────────┘
+         │
+         ▼
+┌─────────────────┐
+│ CsiPreprocessor │  1. 噪声过滤 (dB 阈值)
+│                 │  2. Hamming 窗应用
+│                 │  3. 振幅归一化 (单位方差)
+└────────┬────────┘
+         │
+         ▼
+┌─────────────────┐
+│ FeatureExtractor│  提取 5 类特征:
+│                 │  - AmplitudeFeatures: mean, variance, peak, RMS
+│                 │  - PhaseFeatures: difference, variance, gradient, coherence
+│                 │  - CorrelationFeatures: 天线间相关矩阵
+│                 │  - DopplerFeatures: FFT 频移分析
+│                 │  - PSD: 功率谱密度
+└────────┬────────┘
+         │
+         ▼
+┌─────────────────┐
+│ MotionDetector  │  运动评分计算:
+│                 │  score = 0.4*variance + 0.3*correlation + 0.3*phase
+│                 │  (带多普勒时: 0.3*var + 0.2*corr + 0.2*phase + 0.3*doppler)
+└────────┬────────┘
+         │
+         ▼
+┌─────────────────┐
+│ HumanDetection  │  人体存在判定 + 时序平滑 (EMA)
+└─────────────────┘
+```
+
+#### 3.1.2 生命体征检测流程
+
+```
+CSI Frame History (100 frames)
+    │
+    ▼
+┌─────────────────────┐
+│ CsiVitalPreprocessor │  EMA 静态抑制: residual = raw - ema_mean
+│ (α = 0.05)          │
+└──────────┬──────────┘
+           │
+     ┌─────┴─────┐
+     ▼           ▼
+┌──────────┐ ┌──────────┐
+│ Breathing│ │ HeartRate│
+│ Extractor│ │ Extractor│
+│          │ │          │
+│ 0.1-0.5Hz│ │ 0.8-2.0Hz│
+│ 带通滤波  │ │ 带通滤波  │
+│ 过零检测  │ │ 自相关峰值│
+└────┬─────┘ └────┬─────┘
+     │            │
+     ▼            ▼
+┌─────────────────────┐
+│ VitalAnomalyDetector│  Z-score 异常检测
+│                     │  - 呼吸暂停 (apnea)
+│                     │  - 心动过速/过缓 (tachycardia/bradycardia)
+└─────────────────────┘
+```
+
+### 3.2 关键数据结构
+
+#### 3.2.1 核心类型定义 (`wifi-densepose-core/src/types.rs`)
 
 ```rust
-/// CSI帧 - 原始信道测量
+/// CSI 帧数据
 pub struct CsiFrame {
-    pub id: FrameId,                    // UUID
+    pub id: FrameId,                    // UUID v4
     pub metadata: CsiMetadata,          // 时间戳、设备ID、频段等
-    pub data: Array2<Complex64>,        // [spatial_streams, subcarriers]
-    pub amplitude: Array2<f64>,         // 幅度
-    pub phase: Array2<f64>,             // 相位(弧度)
+    pub data: Array2<Complex64>,        // 复数 CSI 数据 [spatial_streams, subcarriers]
+    pub amplitude: Array2<f64>,         // 振幅 (data.norm())
+    pub phase: Array2<f64>,            // 相位 (data.arg())
 }
 
-/// 处理后的信号 - 神经网络输入
+/// 处理后的信号 (神经网络输入)
 pub struct ProcessedSignal {
     pub source_frame_ids: Vec<FrameId>,
     pub timestamp: Timestamp,
-    pub amplitude_tensor: Array3<f32>,  // [time_steps, streams, subcarriers]
+    pub amplitude_tensor: Array3<f32>,  // [time_steps, spatial_streams, subcarriers]
     pub phase_tensor: Array3<f32>,
     pub features: SignalFeatures,
     pub device_id: DeviceId,
@@ -244,113 +231,87 @@ pub struct ProcessedSignal {
 pub struct PoseEstimate {
     pub id: FrameId,
     pub timestamp: Timestamp,
-    pub persons: Vec<PersonPose>,       // 多个人体
-    pub confidence: Confidence,
+    pub persons: Vec<PersonPose>,       // 多人支持
+    pub confidence: Confidence,         // [0.0, 1.0]
     pub latency_ms: f32,
     pub model_version: String,
 }
 
-/// 人体姿态 (COCO格式: 17个关键点)
+/// 人体姿态 (COCO 17 关键点)
 pub struct PersonPose {
     pub id: Option<u32>,
-    pub keypoints: [Option<Keypoint>; 17],  // Nose, Eyes, Ears, Shoulders...
+    pub keypoints: [Option<Keypoint>; MAX_KEYPOINTS],  // MAX_KEYPOINTS = 17
     pub bounding_box: Option<BoundingBox>,
     pub confidence: Confidence,
 }
-```
 
-#### 3.1.2 MAT领域类型 (wifi-densepose-mat)
-
-```rust
-/// 幸存者实体
-pub struct Survivor {
-    id: SurvivorId,
-    metadata: SurvivorMetadata,
-    status: SurvivorStatus,
-    vital_signs_history: Vec<VitalSignsReading>,
-    location_history: Vec<(Coordinates3D, LocationUncertainty)>,
-    triage_status: TriageStatus,
-}
-
-/// 生命体征读数
-pub struct VitalSignsReading {
-    timestamp: Timestamp,
-    breathing: Option<BreathingPattern>,    // 呼吸模式
-    heartbeat: Option<HeartbeatSignature>,  // 心跳特征
-    movement: MovementProfile,              // 运动特征
-    confidence: Confidence,
-}
-
-/// 灾难事件聚合根
-pub struct DisasterEvent {
-    id: DisasterEventId,
-    disaster_type: DisasterType,  // Earthquake, Flood, Collapse...
-    location: geo::Point<f64>,
-    zones: Vec<ScanZone>,
-    survivors: Vec<Survivor>,
-    status: EventStatus,
+/// 关键点类型 (COCO 格式)
+pub enum KeypointType {
+    Nose = 0, LeftEye = 1, RightEye = 2, LeftEar = 3, RightEar = 4,
+    LeftShoulder = 5, RightShoulder = 6, LeftElbow = 7, RightElbow = 8,
+    LeftWrist = 9, RightWrist = 10, LeftHip = 11, RightHip = 12,
+    LeftKnee = 13, RightKnee = 14, LeftAnkle = 15, RightAnkle = 16,
 }
 ```
 
-#### 3.1.3 神经网络类型 (wifi-densepose-nn)
+#### 3.2.2 信号特征结构 (`wifi-densepose-signal/src/features.rs`)
 
 ```rust
-/// 推理引擎
-pub struct InferenceEngine<B: Backend> {
-    backend: B,
-    options: InferenceOptions,
-    stats: Arc<RwLock<InferenceStats>>,
+/// 完整 CSI 特征集合
+pub struct CsiFeatures {
+    pub amplitude: AmplitudeFeatures,       // 振幅特征
+    pub phase: PhaseFeatures,              // 相位特征
+    pub correlation: CorrelationFeatures,  // 相关性特征
+    pub doppler: Option<DopplerFeatures>,  // 多普勒特征 (需时序数据)
+    pub psd: PowerSpectralDensity,         // 功率谱密度
+    pub timestamp: DateTime<Utc>,
+    pub metadata: FeatureMetadata,
 }
 
-/// DensePose输出
-pub struct DensePoseOutput {
-    pub segmentation: Tensor,      // [batch, 25, H, W]
-    pub uv_coordinates: Tensor,    // [batch, 2, H, W]
-    pub confidence: Option<ConfidenceScores>,
+/// 振幅特征
+pub struct AmplitudeFeatures {
+    pub mean: Array1<f64>,         // 每子载波均值
+    pub variance: Array1<f64>,     // 每子载波方差
+    pub peak: f64,                 // 全局峰值
+    pub rms: f64,                  // 均方根
+    pub dynamic_range: f64,        // 动态范围 (max - min)
 }
 
-/// 推理选项
-pub struct InferenceOptions {
-    pub batch_size: usize,
-    pub use_gpu: bool,
-    pub gpu_device_id: usize,
-    pub num_threads: usize,
-    pub optimize: bool,
-    pub memory_limit: usize,
-    pub profiling: bool,
+/// 运动评分
+pub struct MotionScore {
+    pub total: f64,                // 综合评分 [0, 1]
+    pub variance_component: f64,   // 方差分量
+    pub correlation_component: f64,// 相关性分量
+    pub phase_component: f64,      // 相位分量
+    pub doppler_component: Option<f64>, // 多普勒分量
 }
 ```
 
-### 3.2 关键算法实现
+### 3.3 关键算法实现
 
-#### 3.2.1 呼吸率估计 (Goertzel算法)
+#### 3.3.1 呼吸率检测 (Goertzel 算法)
 
 ```rust
-/// 从CSI帧历史估计呼吸率(0.1-0.5Hz)
-fn estimate_breathing_rate_hz(
-    frame_history: &VecDeque<Vec<f64>>, 
-    sample_rate_hz: f64
-) -> f64 {
-    // 1. 构建标量时间序列: 每帧的平均幅度
+// wifi-densepose-sensing-server/src/main.rs
+fn estimate_breathing_rate_hz(frame_history: &VecDeque<Vec<f64>>, sample_rate_hz: f64) -> f64 {
+    // 构建标量时间序列: 每帧振幅均值
     let series: Vec<f64> = frame_history.iter()
         .map(|amps| amps.iter().sum::<f64>() / amps.len() as f64)
         .collect();
     
-    // 2. 去均值
-    let mean_s = series.iter().sum::<f64>() / series.len() as f64;
+    // 去均值
+    let mean_s = series.iter().sum::<f64>() / n as f64;
     let detrended: Vec<f64> = series.iter().map(|x| x - mean_s).collect();
     
-    // 3. Goertzel算法在9个候选频率上计算功率
-    let n_candidates = 9;
-    let f_low = 0.1f64;  // 6 breaths/min
+    // Goertzel 算法在 0.1-0.5 Hz 频段搜索峰值
+    let f_low = 0.1f64;  // 6  breaths/min
     let f_high = 0.5f64; // 30 breaths/min
     
-    for i in 0..n_candidates {
-        let freq = f_low + (f_high - f_low) * i as f64 / (n_candidates - 1) as f64;
+    for candidate_freq in f_low..f_high {
         let omega = 2.0 * PI * freq / sample_rate_hz;
         let coeff = 2.0 * omega.cos();
         
-        // Goertzel递归
+        // Goertzel 递归
         let mut s_prev2 = 0.0f64;
         let mut s_prev1 = 0.0f64;
         for &x in &detrended {
@@ -359,208 +320,130 @@ fn estimate_breathing_rate_hz(
             s_prev1 = s;
         }
         
-        // 计算功率
+        // 功率 = s_prev2² + s_prev1² - coeff*s_prev1*s_prev2
         let power = s_prev2 * s_prev2 + s_prev1 * s_prev1 - coeff * s_prev1 * s_prev2;
-        // 选择最大功率的频率...
+        // 选择最大功率频率
     }
 }
 ```
 
-#### 3.2.2 多普勒特征提取
+#### 3.3.2 时序平滑 (EMA)
 
 ```rust
-impl DopplerFeatures {
-    pub fn from_csi_history(history: &[CsiData], sampling_rate: f64) -> Self {
-        let num_samples = history.len();
-        let num_subcarriers = history[0].num_subcarriers;
-        
-        let mut fft_planner = FftPlanner::new();
-        let fft = fft_planner.plan_fft_forward(num_samples);
-        
-        // 对每个子载波计算FFT
-        for j in 0..num_subcarriers {
-            let mut buffer: Vec<Complex64> = history
-                .iter()
-                .map(|csi| Complex64::new(csi.amplitude[[0, j]], 0.0))
-                .collect();
-            
-            fft.process(&mut buffer);
-            
-            // 寻找峰值频率(跳过DC分量)
-            let (max_idx, max_mag) = find_peak_except_dc(&buffer);
-            
-            // 转换为频率
-            let freq_resolution = sampling_rate / num_samples as f64;
-            let doppler_freq = if max_idx <= num_samples / 2 {
-                max_idx as f64 * freq_resolution
-            } else {
-                (max_idx as i64 - num_samples as i64) as f64 * freq_resolution
-            };
-            
-            shifts[j] = doppler_freq;
-        }
-        
-        // 计算统计量...
+// wifi-densepose-sensing-server/src/main.rs
+const TEMPORAL_EMA_ALPHA_DEFAULT: f64 = 0.15;
+const TEMPORAL_EMA_ALPHA_LOW_COHERENCE: f64 = 0.05;
+
+fn apply_temporal_smoothing(&mut self, raw_confidence: f64) -> f64 {
+    let smoothed = self.config.smoothing_factor * self.previous_confidence
+        + (1.0 - self.config.smoothing_factor) * raw_confidence;
+    self.previous_confidence = smoothed;
+    smoothed
+}
+```
+
+#### 3.3.3 一致性评分 (Coherence Score)
+
+```rust
+// 基于 motion_energy 方差计算信号一致性
+fn update_coherence(&mut self, motion_energy: f64) {
+    if self.motion_energy_history.len() >= COHERENCE_WINDOW {
+        self.motion_energy_history.pop_front();
     }
+    self.motion_energy_history.push_back(motion_energy);
+    
+    let mean: f64 = self.motion_energy_history.iter().sum::<f64>() / n as f64;
+    let variance: f64 = self.motion_energy_history.iter()
+        .map(|v| (v - mean) * (v - mean))
+        .sum::<f64>() / (n - 1) as f64;
+    
+    // 高方差 = 低一致性
+    self.coherence_score = (1.0 / (1.0 + variance)).clamp(0.0, 1.0);
 }
 ```
 
-#### 3.2.3 信号场生成
+### 3.4 协议与通信
 
-```rust
-/// 生成反映运动和信号变化的信号场
-fn generate_signal_field(
-    motion_score: f64,
-    breathing_rate_hz: f64,
-    signal_quality: f64,
-    subcarrier_variances: &[f64],
-) -> SignalField {
-    let grid = 20usize;
-    let mut values = vec![0.0f64; grid * grid];
-    let center = (grid as f64 - 1.0) / 2.0;
-    
-    // 1. 归一化子载波方差
-    let max_var = subcarrier_variances.iter().cloned().fold(0.0f64, f64::max);
-    let norm_factor = if max_var > 1e-9 { max_var } else { 1.0 };
-    
-    // 2. 每个子载波对网格的贡献
-    let n_sub = subcarrier_variances.len();
-    for (k, &var) in subcarrier_variances.iter().enumerate() {
-        let weight = (var / norm_factor) * motion_score;
-        
-        // 子载波索引映射到角度
-        let angle = (k as f64 / n_sub as f64) * 2.0 * PI;
-        let radius = center * 0.8 * weight.sqrt();
-        let hx = center + radius * angle.cos();
-        let hz = center + radius * angle.sin();
-        
-        // 高斯斑点贡献
-        for z in 0..grid {
-            for x in 0..grid {
-                let dist2 = (x as f64 - hx).powi(2) + (z as f64 - hz).powi(2);
-                let spread = (0.5 + weight * 2.0).max(0.5);
-                values[z * grid + x] += weight * (-dist2 / (2.0 * spread.powi(2))).exp();
-            }
-        }
-    }
-    
-    // 3. 添加呼吸环
-    if breathing_rate_hz > 0.05 {
-        let ring_r = center * 0.55;
-        // ...
-    }
-    
-    // 4. 归一化到[0, 1]
-    let field_max = values.iter().cloned().fold(0.0f64, f64::max);
-    for v in &mut values {
-        *v = (*v / field_max).clamp(0.0, 1.0);
-    }
-    
-    SignalField { grid_size: [grid, 1, grid], values }
-}
-```
-
-### 3.3 协议与通信
-
-#### 3.3.1 ESP32 CSI帧格式 (ADR-018)
+#### 3.4.1 ADR-018 ESP32 CSI 二进制协议
 
 ```
-[0..3]   magic (u32 LE)          = 0xC511_0001
-[4]      node_id (u8)
-[5]      n_antennas (u8)
-[6]      n_subcarriers (u8)
-[8..9]   freq_mhz (u16 LE)
-[10..13] sequence (u32 LE)
-[14]     rssi (i8)
-[15]     noise_floor (i8)
-[16..19] reserved
-[20..]   I/Q data (i8 pairs)
+Frame Layout (20 bytes header + I/Q data):
+┌──────────┬────────┬─────────────────────────────────────┐
+│ Offset   │ Type   │ Description                         │
+├──────────┼────────┼─────────────────────────────────────┤
+│ 0-3      │ u32 LE │ Magic: 0xC511_0001                  │
+│ 4        │ u8     │ node_id                             │
+│ 5        │ u8     │ n_antennas                          │
+│ 6        │ u8     │ n_subcarriers                       │
+│ 8-9      │ u16 LE │ freq_mhz                            │
+│ 10-13    │ u32 LE │ sequence                            │
+│ 14       │ i8     │ rssi (dBm)                          │
+│ 15       │ i8     │ noise_floor (dBm)                   │
+│ 16-19    │ u8[4]  │ reserved                            │
+│ 20+      │ i8[]   │ I/Q pairs (n_antennas * n_subcarriers * 2) │
+└──────────┴────────┴─────────────────────────────────────┘
 ```
 
-#### 3.3.2 QUIC传输层 (ADR-032a)
+#### 3.4.2 ADR-039 ESP32 边缘生命体征协议
 
-```rust
-/// 流映射
-const STREAM_BEACON: u64 = 0;    // 同步信标 (Coordinator -> Nodes)
-const STREAM_CSI: u64 = 1;       // CSI帧 (Nodes -> Aggregator)
-const STREAM_CONTROL: u64 = 2;   // 控制平面 (双向)
-
-/// 安全模式
-enum SecurityMode {
-    ManualCrypto,      // UDP + HMAC-SHA256 + SipHash-2-4
-    QuicTransport,     // QUIC + TLS 1.3
-}
-
-/// 消息类型
-enum MessageType {
-    Beacon = 0x01,
-    CsiFrame = 0x02,
-    Control = 0x03,
-    Heartbeat = 0x04,
-    KeyRotation = 0x05,
-}
-
-/// 帧格式
-/// [0]      message_type (u8)
-/// [1..5]   payload_len  (LE u32)
-/// [5..5+N] payload      (N bytes)
+```
+Edge Vitals Packet (32 bytes, magic: 0xC511_0002):
+┌──────────┬────────┬─────────────────────────────────────┐
+│ Offset   │ Type   │ Description                         │
+├──────────┼────────┼─────────────────────────────────────┤
+│ 0-3      │ u32 LE │ Magic: 0xC511_0002                  │
+│ 4        │ u8     │ node_id                             │
+│ 5        │ u8     │ flags (presence, fall, motion)      │
+│ 6-7      │ u16 LE │ breathing_raw (BPM * 100)           │
+│ 8-11     │ u32 LE │ heartrate_raw (BPM * 10000)         │
+│ 12       │ i8     │ rssi                                │
+│ 13       │ u8     │ n_persons                           │
+│ 16-19    │ f32 LE │ motion_energy                       │
+│ 20-23    │ f32 LE │ presence_score                      │
+│ 24-27    │ u32 LE │ timestamp_ms                        │
+└──────────┴────────┴─────────────────────────────────────┘
 ```
 
-#### 3.3.3 WebSocket感知更新
+#### 3.4.3 WebSocket 更新消息格式
 
-```rust
-#[derive(Serialize, Deserialize)]
-struct SensingUpdate {
-    msg_type: String,           // "sensing"
-    timestamp: f64,
-    source: String,             // "esp32", "wifi", "simulate"
-    tick: u64,
-    nodes: Vec<NodeInfo>,
-    features: FeatureInfo,      // mean_rssi, variance, motion_band_power...
-    classification: ClassificationInfo,  // motion_level, presence, confidence
-    signal_field: SignalField,
-    vital_signs: Option<VitalSigns>,     // breathing_rate, heart_rate
-    persons: Option<Vec<PersonDetection>>, // 多人检测
-    estimated_persons: Option<usize>,
-}
-```
-
-### 3.4 训练配置
-
-```rust
-pub struct TrainingConfig {
-    // 数据参数
-    pub num_subcarriers: usize,      // 子载波数量 (默认: 64)
-    pub window_frames: usize,        // 时间窗口 (默认: 10)
-    pub num_antennas_tx: usize,      // 发射天线数
-    pub num_antennas_rx: usize,      // 接收天线数
-    
-    // 模型参数
-    pub backbone_channels: usize,    // 主干通道数 (默认: 256)
-    pub heatmap_size: usize,         // 热力图尺寸 (默认: 64)
-    
-    // 训练参数
-    pub num_epochs: usize,           // 训练轮数 (默认: 100)
-    pub batch_size: usize,           // 批大小 (默认: 16)
-    pub learning_rate: f64,          // 学习率 (默认: 1e-3)
-    pub weight_decay: f64,           // 权重衰减 (默认: 1e-4)
-    pub grad_clip_norm: f64,         // 梯度裁剪 (默认: 1.0)
-    
-    // 损失权重
-    pub lambda_kp: f32,              // 关键点损失权重
-    pub lambda_dp: f32,              // DensePose损失权重
-    pub lambda_tr: f32,              // 迁移损失权重
-    
-    // 调度参数
-    pub warmup_epochs: usize,        // 预热轮数
-    pub lr_milestones: Vec<usize>,   // 学习率衰减点
-    pub lr_gamma: f64,               // 学习率衰减因子
-    pub early_stopping_patience: usize, // 早停耐心值
-    
-    // 硬件参数
-    pub use_gpu: bool,
-    pub gpu_device_id: u32,
-    pub seed: u64,                   // 随机种子
+```json
+{
+  "type": "sensing_update",
+  "timestamp": 1712345678.9,
+  "source": "esp32",
+  "tick": 1234,
+  "nodes": [{
+    "node_id": 1,
+    "rssi_dbm": -45.5,
+    "position": [0.0, 1.0, 0.0],
+    "amplitude": [...],
+    "subcarrier_count": 56
+  }],
+  "features": {
+    "mean_rssi": -46.2,
+    "variance": 0.15,
+    "motion_band_power": 0.32,
+    "breathing_band_power": 0.18,
+    "dominant_freq_hz": 0.25,
+    "change_points": 3,
+    "spectral_power": 12.5
+  },
+  "classification": {
+    "motion_level": "moderate",
+    "presence": true,
+    "confidence": 0.87
+  },
+  "signal_field": {
+    "grid_size": [20, 1, 20],
+    "values": [0.0, 0.12, 0.35, ...]
+  },
+  "vital_signs": {
+    "breathing_rate_bpm": 15.2,
+    "heart_rate_bpm": 72.5,
+    "confidence": 0.82
+  },
+  "pose_keypoints": [[x, y, z, conf], ...],
+  "persons": [...]
 }
 ```
 
@@ -568,238 +451,361 @@ pub struct TrainingConfig {
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 核心类型定义
+### 4.1 Workspace 结构
 
-| 文件 | 内容 |
-|------|------|
-| `crates/wifi-densepose-core/src/types.rs` | CsiFrame, ProcessedSignal, PoseEstimate, PersonPose, Keypoint |
-| `crates/wifi-densepose-core/src/traits.rs` | SignalProcessor, NeuralInference, DataStore traits |
-| `crates/wifi-densepose-core/src/error.rs` | CoreError, SignalError, InferenceError, StorageError |
+```
+rust-port/wifi-densepose-rs/
+├── Cargo.toml                    # Workspace 定义
+├── Cargo.lock                    # 依赖锁定
+├── crates/
+│   ├── wifi-densepose-core/      # 核心类型与 trait
+│   │   ├── src/
+│   │   │   ├── lib.rs           #  crate 入口
+│   │   │   ├── types.rs         # CsiFrame, PoseEstimate, PersonPose, Keypoint
+│   │   │   ├── traits.rs        # SignalProcessor, NeuralInference, DataStore
+│   │   │   ├── error.rs         # CoreError, SignalError, InferenceError
+│   │   │   └── utils.rs         # 工具函数 (unwrap_phase, normalize)
+│   │   └── Cargo.toml
+│   │
+│   ├── wifi-densepose-signal/    # 信号处理
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   ├── csi_processor.rs # CsiData, CsiPreprocessor, CsiProcessor
+│   │   │   ├── features.rs      # FeatureExtractor, CsiFeatures
+│   │   │   ├── motion.rs        # MotionDetector, MotionScore
+│   │   │   ├── phase_sanitizer.rs
+│   │   │   ├── subcarrier_selection.rs
+│   │   │   └── ruvsense/        # RuVector 感知模块
+│   │   │       ├── mod.rs
+│   │   │       ├── pose_tracker.rs
+│   │   │       ├── multistatic.rs
+│   │   │       ├── field_model.rs
+│   │   │       └── coherence_gate.rs
+│   │   └── Cargo.toml
+│   │
+│   ├── wifi-densepose-nn/        # 神经网络推理
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   ├── inference.rs     # InferenceEngine, Backend trait
+│   │   │   ├── densepose.rs     # DensePoseHead, DensePoseOutput
+│   │   │   ├── translator.rs    # ModalityTranslator
+│   │   │   ├── tensor.rs        # Tensor, TensorShape
+│   │   │   ├── onnx.rs          # OnnxBackend (feature-gated)
+│   │   │   └── error.rs         # NnError
+│   │   └── Cargo.toml
+│   │
+│   ├── wifi-densepose-mat/       # 灾难救援 MAT
+│   │   ├── src/
+│   │   │   ├── lib.rs           # DisasterResponse, DisasterConfig
+│   │   │   ├── domain/          # DDD 领域层
+│   │   │   │   ├── survivor.rs
+│   │   │   │   ├── vital_signs.rs
+│   │   │   │   ├── triage.rs
+│   │   │   │   ├── alert.rs
+│   │   │   │   └── events.rs
+│   │   │   ├── detection/       # 检测管道
+│   │   │   │   ├── pipeline.rs
+│   │   │   │   ├── breathing.rs
+│   │   │   │   ├── heartbeat.rs
+│   │   │   │   └── movement.rs
+│   │   │   ├── localization/    # 定位
+│   │   │   │   ├── triangulation.rs
+│   │   │   │   ├── depth.rs
+│   │   │   │   └── fusion.rs
+│   │   │   ├── tracking/        # 跟踪
+│   │   │   │   ├── tracker.rs
+│   │   │   │   ├── kalman.rs
+│   │   │   │   └── fingerprint.rs
+│   │   │   └── api/             # REST API
+│   │   │       ├── handlers.rs
+│   │   │       ├── websocket.rs
+│   │   │       └── state.rs
+│   │   └── Cargo.toml
+│   │
+│   ├── wifi-densepose-sensing-server/  # 感知服务器
+│   │   ├── src/
+│   │   │   ├── main.rs          # 主入口 (Axum server)
+│   │   │   ├── lib.rs           # 库导出
+│   │   │   ├── vital_signs.rs   # VitalSignDetector
+│   │   │   ├── rvf_container.rs # RVF 模型容器
+│   │   │   ├── rvf_pipeline.rs  # 渐进式加载
+│   │   │   ├── tracker_bridge.rs
+│   │   │   ├── field_bridge.rs
+│   │   │   ├── multistatic_bridge.rs
+│   │   │   └── adaptive_classifier.rs
+│   │   └── Cargo.toml
+│   │
+│   ├── wifi-densepose-vitals/    # 生命体征 (ESP32 级)
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   ├── preprocessor.rs  # CsiVitalPreprocessor
+│   │   │   ├── breathing.rs     # BreathingExtractor
+│   │   │   ├── heartrate.rs     # HeartRateExtractor
+│   │   │   ├── anomaly.rs       # VitalAnomalyDetector
+│   │   │   ├── store.rs         # VitalSignStore
+│   │   │   └── types.rs         # CsiFrame, VitalReading
+│   │   └── Cargo.toml
+│   │
+│   ├── wifi-densepose-wasm-edge/ # WASM 边缘模块
+│   │   ├── src/
+│   │   │   ├── lib.rs           # WASM 模块入口
+│   │   │   ├── gesture.rs       # 手势检测
+│   │   │   ├── coherence.rs     # 一致性监控
+│   │   │   ├── adversarial.rs   # 异常检测
+│   │   │   ├── rvf.rs           # RVF 推理
+│   │   │   ├── occupancy.rs     #  occupancy 检测
+│   │   │   ├── med_*.rs         # 医疗模块
+│   │   │   ├── sec_*.rs         # 安全模块
+│   │   │   ├── bld_*.rs         # 智能建筑模块
+│   │   │   ├── ret_*.rs         # 零售模块
+│   │   │   ├── ind_*.rs         # 工业模块
+│   │   │   ├── exo_*.rs         # 实验性模块
+│   │   │   └── sig_*.rs         # 信号处理模块
+│   │   └── Cargo.toml
+│   │
+│   ├── wifi-densepose-train/     # 训练管道
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   ├── config.rs        # TrainingConfig
+│   │   │   ├── dataset.rs       # MmFiDataset, SyntheticCsiDataset
+│   │   │   ├── trainer.rs       # Trainer (tch-backend)
+│   │   │   ├── losses.rs        # 损失函数
+│   │   │   ├── metrics.rs       # 评估指标
+│   │   │   ├── subcarrier.rs    # 子载波插值
+│   │   │   ├── geometry.rs      # 几何编码 (MERIDIAN)
+│   │   │   └── domain.rs        # 域适应
+│   │   └── Cargo.toml
+│   │
+│   ├── wifi-densepose-hardware/  # 硬件接口
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   ├── csi_frame.rs     # CsiFrame 定义
+│   │   │   ├── esp32_parser.rs  # ESP32 CSI 解析
+│   │   │   ├── esp32/           # ESP32 特定
+│   │   │   │   ├── quic_transport.rs
+│   │   │   │   ├── tdm.rs       # TDM 调度
+│   │   │   │   └── secure_tdm.rs
+│   │   │   ├── aggregator/      # UDP 聚合器
+│   │   │   └── bridge.rs        # CsiData 桥接
+│   │   └── Cargo.toml
+│   │
+│   ├── wifi-densepose-wifiscan/  # WiFi 扫描 (多 BSSID)
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   ├── adapter/         # 平台适配器
+│   │   │   │   ├── windows_scanner.rs
+│   │   │   │   ├── linux_scanner.rs
+│   │   │   │   ├── macos_scanner.rs
+│   │   │   │   └── netsh_scanner.rs
+│   │   │   ├── pipeline/        # 处理管道
+│   │   │   │   ├── orchestrator.rs
+│   │   │   │   ├── quality_gate.rs
+│   │   │   │   ├── correlator.rs
+│   │   │   │   └── motion_estimator.rs
+│   │   │   └── domain/          # 领域模型
+│   │   │       ├── bssid.rs
+│   │   │       ├── frame.rs
+│   │   │       └── registry.rs
+│   │   └── Cargo.toml
+│   │
+│   └── ... (其他 crates)
+│
+├── patches/                      # 本地补丁
+│   └── ruvector-crv/            # ruvector-crv 覆盖
+│
+└── data/                         # 数据目录
+    ├── models/                  # RVF 模型
+    └── recordings/              # CSI 记录
+```
 
-### 4.2 信号处理
+### 4.2 关键 Trait 定义
 
-| 文件 | 内容 |
-|------|------|
-| `crates/wifi-densepose-signal/src/csi_processor.rs` | CsiData, CsiProcessor, CsiPreprocessor |
-| `crates/wifi-densepose-signal/src/features.rs` | AmplitudeFeatures, PhaseFeatures, DopplerFeatures, PowerSpectralDensity |
-| `crates/wifi-densepose-signal/src/motion.rs` | MotionDetector, HumanDetectionResult |
-| `crates/wifi-densepose-signal/src/phase_sanitizer.rs` | PhaseSanitizer, UnwrappingMethod |
+```rust
+// wifi-densepose-core/src/traits.rs
 
-### 4.3 神经网络
+/// 信号处理器 trait
+pub trait SignalProcessor: Send + Sync {
+    fn config(&self) -> &SignalProcessorConfig;
+    fn set_config(&mut self, config: SignalProcessorConfig) -> Result<(), SignalError>;
+    fn push_frame(&mut self, frame: CsiFrame) -> Result<(), SignalError>;
+    fn try_process(&mut self) -> Result<Option<ProcessedSignal>, SignalError>;
+    fn force_process(&mut self) -> Result<ProcessedSignal, SignalError>;
+    fn buffered_frame_count(&self) -> usize;
+    fn clear_buffer(&mut self);
+    fn reset(&mut self);
+}
 
-| 文件 | 内容 |
-|------|------|
-| `crates/wifi-densepose-nn/src/inference.rs` | InferenceEngine, Backend trait, InferenceOptions |
-| `crates/wifi-densepose-nn/src/densepose.rs` | DensePoseHead, DensePoseConfig, DensePoseOutput |
-| `crates/wifi-densepose-nn/src/translator.rs` | ModalityTranslator, TranslatorConfig |
-| `crates/wifi-densepose-nn/src/tensor.rs` | Tensor, TensorShape |
+/// 神经网络推理 trait
+pub trait NeuralInference: Send + Sync {
+    fn config(&self) -> &InferenceConfig;
+    fn is_ready(&self) -> bool;
+    fn model_version(&self) -> &str;
+    fn load_model(&mut self) -> Result<(), InferenceError>;
+    fn unload_model(&mut self);
+    fn infer(&self, signal: &ProcessedSignal) -> Result<PoseEstimate, InferenceError>;
+    fn infer_batch(&self, signals: &[ProcessedSignal]) -> Result<Vec<PoseEstimate>, InferenceError>;
+    fn warmup(&mut self) -> Result<(), InferenceError>;
+    fn stats(&self) -> InferenceStats;
+}
 
-### 4.4 MAT灾难救援
-
-| 文件 | 内容 |
-|------|------|
-| `crates/wifi-densepose-mat/src/lib.rs` | DisasterResponse, DisasterConfig, MatError |
-| `crates/wifi-densepose-mat/src/detection/pipeline.rs` | DetectionPipeline, VitalSignsDetector |
-| `crates/wifi-densepose-mat/src/detection/breathing.rs` | BreathingDetector |
-| `crates/wifi-densepose-mat/src/detection/heartbeat.rs` | HeartbeatDetector |
-| `crates/wifi-densepose-mat/src/domain/survivor.rs` | Survivor, SurvivorId, SurvivorStatus |
-| `crates/wifi-densepose-mat/src/domain/vital_signs.rs` | VitalSignsReading, BreathingPattern, HeartbeatSignature |
-| `crates/wifi-densepose-mat/src/tracking/tracker.rs` | SurvivorTracker, TrackId |
-
-### 4.5 感知服务器
-
-| 文件 | 内容 |
-|------|------|
-| `crates/wifi-densepose-sensing-server/src/main.rs` | Axum服务器、UDP接收、WebSocket广播 |
-| `crates/wifi-densepose-sensing-server/src/vital_signs.rs` | VitalSignDetector, VitalSigns |
-| `crates/wifi-densepose-sensing-server/src/rvf_container.rs` | RvfBuilder, RvfReader, RvfContainerInfo |
-
-### 4.6 硬件接口
-
-| 文件 | 内容 |
-|------|------|
-| `crates/wifi-densepose-hardware/src/lib.rs` | CsiFrame, CsiMetadata, Esp32CsiParser |
-| `crates/wifi-densepose-hardware/src/esp32/quic_transport.rs` | QuicTransportHandle, QuicTransportConfig |
-| `crates/wifi-densepose-hardware/src/esp32/tdm.rs` | TdmSchedule, TdmCoordinator |
-
-### 4.7 WASM边缘
-
-| 文件 | 内容 |
-|------|------|
-| `crates/wifi-densepose-wasm-edge/src/lib.rs` | Host API FFI、事件类型常量、默认入口点 |
-| `crates/wifi-densepose-wasm-edge/src/gesture.rs` | GestureDetector |
-| `crates/wifi-densepose-wasm-edge/src/coherence.rs` | CoherenceMonitor |
-
-### 4.8 训练
-
-| 文件 | 内容 |
-|------|------|
-| `crates/wifi-densepose-train/src/trainer.rs` | Trainer, TrainResult, EpochLog |
-| `crates/wifi-densepose-train/src/config.rs` | TrainingConfig |
-| `crates/wifi-densepose-train/src/dataset.rs` | CsiDataset, MmFiDataset, SyntheticCsiDataset |
-| `crates/wifi-densepose-train/src/subcarrier.rs` | interpolate_subcarriers, select_subcarriers_by_variance |
-| `crates/wifi-densepose-train/src/losses.rs` | WiFiDensePoseLoss, LossWeights |
-| `crates/wifi-densepose-train/src/metrics.rs` | MetricsAccumulator, MetricsResult |
-
-### 4.9 RuVector神经网络
-
-| 文件 | 内容 |
-|------|------|
-| `crates/ruv-neural/ruv-neural-core/src/lib.rs` | 核心类型导出 |
-| `crates/ruv-neural/ruv-neural-core/src/brain.rs` | Atlas, BrainRegion, Parcellation |
-| `crates/ruv-neural/ruv-neural-core/src/graph.rs` | BrainGraph, BrainEdge, ConnectivityMetric |
-| `crates/ruv-neural/ruv-neural-core/src/topology.rs` | MincutResult, CognitiveState, TopologyMetrics |
-| `crates/ruv-neural/ruv-neural-mincut/src/lib.rs` | DynamicMinCut, multiway_partition |
-| `crates/ruv-neural/ruv-neural-memory/src/hnsw.rs` | HnswIndex, 近似最近邻搜索 |
+/// 数据存储 trait
+pub trait DataStore: Send + Sync {
+    fn is_connected(&self) -> bool;
+    fn store_csi_frame(&self, frame: &CsiFrame) -> Result<(), StorageError>;
+    fn get_csi_frame(&self, id: &FrameId) -> Result<CsiFrame, StorageError>;
+    fn query_csi_frames(&self, options: &QueryOptions) -> Result<Vec<CsiFrame>, StorageError>;
+    fn store_pose_estimate(&self, estimate: &PoseEstimate) -> Result<(), StorageError>;
+    fn get_recent_estimates(&self, count: usize) -> Result<Vec<PoseEstimate>, StorageError>;
+}
+```
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 外部依赖
+### 5.1 外部依赖分析
 
-| Crate | 用途 |
-|-------|------|
-| `ndarray` | 多维数组、矩阵运算 |
-| `ndarray-linalg` | 线性代数运算(OpenBLAS后端) |
-| `rustfft` | 快速傅里叶变换 |
-| `num-complex` | 复数运算 |
-| `tch` | PyTorch Rust绑定(训练) |
-| `ort` | ONNX Runtime推理 |
-| `candle-core` | HuggingFace Candle推理框架 |
-| `axum` | HTTP/WebSocket服务器 |
-| `tokio` | 异步运行时 |
-| `serde`/`serde_json` | 序列化/反序列化 |
-| `sqlx` | 数据库访问(PostgreSQL/SQLite) |
-| `redis` | 缓存 |
-| `petgraph` | 图算法 |
-| `midstreamer-quic` | QUIC传输层 |
-| `ruvector-*` | RuVector神经网络库 |
+| 依赖 | 版本 | 用途 | 关键特性 |
+|------|------|------|----------|
+| `ndarray` | 0.15 | 多维数组 | CSI 数据存储、矩阵运算 |
+| `ndarray-linalg` | 0.16 | 线性代数 | SVD、特征值分解 (可选) |
+| `rustfft` | 6.1 | FFT 变换 | 多普勒分析、PSD 计算 |
+| `num-complex` | 0.4 | 复数运算 | CSI 复数数据处理 |
+| `ort` | 2.0.0-rc.11 | ONNX Runtime | 神经网络推理 (可选) |
+| `tch` | 0.14 | PyTorch Rust | 训练与推理 (可选) |
+| `candle-core` | 0.4 | Candle ML | 轻量级推理 (可选) |
+| `axum` | 0.7 | Web 框架 | HTTP API、WebSocket |
+| `tokio` | 1.35 | 异步运行时 | UDP 接收、并发处理 |
+| `serde` | 1.0 | 序列化 | JSON 配置、协议解析 |
+| `chrono` | 0.4 | 时间处理 | 时间戳、持续时间 |
+| `uuid` | 1.6 | UUID 生成 | FrameId、唯一标识 |
+| `ruvector-*` | 2.0.x | 图算法 | mincut、注意力、求解器 |
+| `midstreamer-*` | 0.1.0 | QUIC/TDM | 实时流传输 |
+| `petgraph` | 0.6 | 图数据结构 | 拓扑分析 |
+| `geo` | 0.27 | 地理计算 | MAT 位置计算 |
 
-### 5.2 内部依赖关系
+### 5.2 硬件交互
+
+| 硬件 | 接口 | 协议 | 数据格式 |
+|------|------|------|----------|
+| ESP32/ESP32-S3 | UDP | ADR-018 | 二进制 CSI 帧 |
+| ESP32-S3 (Tier 3) | WASM3 | ADR-040 | WASM 模块调用 |
+| Intel 5300 | 文件解析 | CSI Tool | 日志文件 |
+| Atheros | 内核接口 | Linux CSI | Netlink |
+| 通用 WiFi | 系统 API | Netsh/iwlist | 扫描结果 |
+
+### 5.3 跨 Crate 依赖图
 
 ```
 wifi-densepose-core (基础类型)
-  ↑
-  ├── wifi-densepose-signal (信号处理)
-  ├── wifi-densepose-nn (神经网络)
-  ├── wifi-densepose-hardware (硬件接口)
-  ├── wifi-densepose-db (数据存储)
-  └── wifi-densepose-config (配置)
-        ↑
-        ├── wifi-densepose-mat (MAT救援)
-        ├── wifi-densepose-vitals (生命体征)
-        ├── wifi-densepose-train (训练)
-        ├── wifi-densepose-sensing-server (感知服务)
-        ├── wifi-densepose-wasm (WASM绑定)
-        └── wifi-densepose-cli (CLI工具)
+    │
+    ├──► wifi-densepose-signal (信号处理)
+    │       └──► ruvector-mincut, ruvector-attention
+    │       └──► midstreamer-temporal-compare
+    │
+    ├──► wifi-densepose-nn (神经网络)
+    │       └──► ort (ONNX), tch, candle-core
+    │
+    ├──► wifi-densepose-vitals (生命体征)
+    │
+    ├──► wifi-densepose-hardware (硬件接口)
+    │       └──► midstreamer-quic, midstreamer-scheduler
+    │
+    └──► wifi-densepose-mat (灾难救援)
+            └──► wifi-densepose-signal
+            └──► wifi-densepose-nn
+            └──► geo
 
-ruv-neural-core (神经网络基础)
-  ↑
-  ├── ruv-neural-graph (图算法)
-  ├── ruv-neural-mincut (最小割)
-  ├── ruv-neural-memory (记忆存储)
-  ├── ruv-neural-embed (嵌入学习)
-  ├── ruv-neural-signal (信号处理)
-  └── ...
-```
+wifi-densepose-sensing-server (主服务器)
+    ├──► wifi-densepose-signal
+    ├──► wifi-densepose-wifiscan
+    ├──► axum, tokio
+    └──► ruvector-mincut
 
-### 5.3 硬件交互
-
-| 硬件 | 接口 | 协议 |
-|------|------|------|
-| ESP32/ESP32-S3 | UDP (port 5005) | ADR-018二进制帧 |
-| ESP32-S3 (WASM) | WASM3运行时 | ADR-040 Tier 3 |
-| Intel 5300 | pcap/libpcap | 自定义CSI头 |
-| WiFi网卡(Windows) | netsh wlan | 文本解析 |
-| WiFi网卡(macOS) | CoreWLAN | Swift桥接 |
-| WiFi网卡(Linux) | iw/iwlist | 文本解析 |
-
-### 5.4 数据流
-
-```
-┌─────────────┐    UDP/QUIC    ┌──────────────────┐    WebSocket    ┌─────────┐
-│ ESP32 Nodes │ ─────────────→ │ sensing-server   │ ──────────────→ │   UI    │
-└─────────────┘                └──────────────────┘                 └─────────┘
-                                      │
-                                      ↓
-                              ┌───────────────┐
-                              │ Signal Proc.  │
-                              │ (breathing,   │
-                              │  motion, HR)  │
-                              └───────────────┘
-                                      │
-                                      ↓
-                              ┌───────────────┐
-                              │ Model Infer.  │
-                              │ (if loaded)   │
-                              └───────────────┘
+wifi-densepose-wasm-edge (WASM 模块)
+    └──► no_std (独立编译)
 ```
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 技术风险
+### 6.1 已知风险
 
-| 风险 | 描述 | 缓解措施 |
-|------|------|----------|
-| **内存安全** | tch-rs依赖内部使用unsafe FFI | 隔离在独立crate，使用feature gate |
-| **实时性** | 信号处理延迟可能影响响应 | 使用tokio::time，设置deadline |
-| **模型兼容性** | ONNX模型版本不匹配 | 使用ort 2.0+，验证模型版本 |
-| **硬件多样性** | 不同WiFi芯片CSI格式差异 | 子载波插值，硬件抽象层 |
-| **WASM限制** | no_std环境功能受限 | 条件编译，host API扩展 |
+| 风险类别 | 具体风险 | 影响 | 缓解措施 |
+|----------|----------|------|----------|
+| **数值稳定性** | 相位解缠绕在噪声环境下可能产生 2π 跳跃 | 姿态估计漂移 | Hampel 滤波器、异常值检测 |
+| **实时性** | 多节点数据同步延迟可能导致融合误差 | 定位精度下降 | TDM 调度、时间戳对齐 |
+| **内存安全** | `tch` 依赖包含 unsafe FFI 代码 | 潜在内存问题 | 隔离在独立 crate，feature-gated |
+| **模型兼容性** | ONNX 模型版本与 `ort` 运行时版本不匹配 | 推理失败 | 版本锁定、模型验证 |
+| **硬件依赖** | ESP32 CSI 数据格式因固件版本变化 | 解析失败 | 协议版本检查、向后兼容 |
+| **WASM 限制** | `no_std` 环境缺少标准库功能 | 开发受限 |  careful alloc 使用、自定义 panic handler |
 
 ### 6.2 边界条件
 
-| 边界 | 限制 | 处理策略 |
-|------|------|----------|
-| **最小数据量** | 呼吸检测需至少5秒数据 | 返回None，等待累积 |
-| **最大深度** | 废墟穿透深度有限(<10m) | 多节点部署，信号增强 |
-| **多人检测** | 单ESP32最多3人 | 多节点融合，Eigenvalue计数 |
-| **帧率** | ESP32约20Hz | 时间戳同步，插值补偿 |
-| **子载波数** | 不同芯片差异大(52-256) | 插值到统一维度 |
+| 边界 | 限制 | 说明 |
+|------|------|------|
+| 最大子载波数 | 256 | `MAX_SUBCARRIERS` 常量定义 |
+| 关键点数量 | 17 | COCO 格式人体姿态 |
+| CSI 帧历史 | 100 帧 | `FRAME_HISTORY_CAPACITY` |
+| 呼吸率范围 | 6-30 BPM | 0.1-0.5 Hz 频段限制 |
+| 心率范围 | 48-120 BPM | 0.8-2.0 Hz 频段限制 |
+| 多人检测 | 1-3 人 | 单 ESP32 硬件限制 |
+| 最大批次大小 | 8 | 推理配置默认值 |
 
 ### 6.3 改进建议
 
 #### 6.3.1 性能优化
 
-1. **SIMD加速**: 对信号处理中的FFT、卷积使用SIMD指令
-2. **批处理推理**: 积累多帧后批量推理，提高GPU利用率
-3. **内存池**: 避免CSI帧频繁分配/释放
-4. **零拷贝**: UDP接收后直接解析，减少数据拷贝
+1. **SIMD 加速**: 当前信号处理使用纯 Rust 实现，可考虑 `packed_simd` 或 `std::simd` 加速 FFT 和矩阵运算
+2. **零拷贝解析**: ESP32 CSI 帧解析目前涉及多次内存拷贝，可实现 `zerocopy` 解析
+3. **批处理优化**: 当前 `infer_batch` 是顺序执行，可实现真正的并行批处理
+4. **内存池**: 高频 CSI 帧处理可受益于对象池，减少分配开销
 
-#### 6.3.2 功能扩展
+#### 6.3.2 可靠性增强
 
-1. **多模态融合**: 集成雷达、红外传感器数据
-2. **联邦学习**: 边缘设备本地训练，聚合更新
-3. **数字孪生**: 3D场景重建，可视化信号传播
-4. **自适应阈值**: 根据环境噪声自动调整检测阈值
+1. **协议版本协商**: ADR-018 协议应增加版本字段，支持向后兼容
+2. **数据校验**: CSI 帧应包含 CRC 或校验和，检测传输错误
+3. **降级策略**: 当神经网络推理失败时，应回退到基于规则的检测
+4. **监控指标**: 增加 Prometheus 风格的指标导出，便于运维监控
 
-#### 6.3.3 代码质量
+#### 6.3.3 功能扩展
 
-1. **测试覆盖**: 当前测试主要集中在单元测试，需增加集成测试
-2. **文档完善**: 部分模块缺少示例代码
-3. **错误处理**: 统一错误类型，提供更好的上下文
-4. **性能基准**: 建立持续的性能基准测试
+1. **多模态融合**: 当前 CSI 与视觉特征转换较简单，可引入注意力机制
+2. **在线学习**: 支持运行时模型微调，适应特定环境
+3. **联邦学习**: 多节点间共享模型更新，保护隐私
+4. **3D 姿态**: 当前主要是 2D 姿态，可扩展完整 3D 骨架
 
-#### 6.3.4 部署优化
+#### 6.3.4 代码质量
 
-1. **容器化**: 提供Docker镜像，简化部署
-2. **配置管理**: 支持热更新配置，无需重启
-3. **监控指标**: 集成Prometheus指标导出
-4. **日志聚合**: 结构化日志，支持ELK/Loki
+1. **unsafe 代码审计**: `tch` 依赖外的 unsafe 代码应最小化并审计
+2. **文档完善**: 部分模块缺少文档示例，需补充
+3. **测试覆盖**: 增加集成测试，特别是硬件交互部分
+4. **错误处理**: 统一错误类型，减少 `String` 错误消息
+
+### 6.4 技术债务
+
+| 位置 | 问题 | 优先级 |
+|------|------|--------|
+| `wifi-densepose-api` | 仅为 stub 实现 | 高 |
+| `wifi-densepose-db` | 未完整实现 | 中 |
+| `wifi-densepose-desktop` | UI 未完成 | 中 |
+| `wifi-densepose-nn/src/onnx.rs` | 条件编译复杂 | 低 |
+| `wifi-densepose-wasm-edge` | 部分模块未实现 | 中 |
 
 ---
 
 ## 7. 总结
 
-WiFi-DensePose Rust Port是一个功能完善的CSI-based感知系统，涵盖了从硬件接口、信号处理、神经网络推理到应用层的完整技术栈。其核心优势包括：
+WiFi-DensePose Rust Port 是一个架构清晰、模块化的 WiFi 感知系统。其核心优势包括：
 
-1. **性能**: Rust的零成本抽象和内存安全保证
-2. **模块化**: 清晰的crate分层，便于维护和扩展
-3. **多平台**: 支持桌面、服务器、边缘设备(ESP32)
-4. **多场景**: 姿态估计、灾难救援、智能建筑等
-5. **生态集成**: 与PyTorch、ONNX、RuVector等生态无缝集成
+1. **多后端支持**: ONNX/Candle/tch 灵活切换
+2. **边缘-云协同**: ESP32 WASM 边缘计算 + 服务器端融合
+3. **领域驱动设计**: MAT 模块清晰的 DDD 分层
+4. **实时处理**: 基于 Tokio 的异步架构，支持高吞吐 CSI 数据
 
-关键改进方向应聚焦于性能优化、测试覆盖和部署便利性。
+主要改进空间在于完善测试覆盖、优化数值稳定性、以及完成部分 stub 模块的实现。
+
+---
+
+*文档结束*
