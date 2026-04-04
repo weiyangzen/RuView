@@ -2,45 +2,50 @@
 
 ## 场景与职责
 
-本模块实现** livestock（牲畜）监控**，属于 ADR-041 Category 5 Industrial（工业与专业应用）模块。主要用于农业环境中使用 WiFi CSI 感应监控动物的存在和健康状态。
+本模块实现** livestock（牲畜）监控**功能，属于 ADR-041 Category 5 Industrial 模块（Event IDs 530-533）。主要用于农业环境中（牛棚、羊圈、禽舍）的动物健康监控，通过WiFi CSI传感技术实现非接触式监测。
 
-### 核心应用场景
-- **智能牧场**：牛群/羊群健康监控和位置跟踪
-- **家禽养殖**：鸡舍环境监控和异常行为检测
-- **养猪场**：猪只健康状态监控
-- **兽医研究**：动物行为模式分析
+### 核心监控目标
+1. **动物存在检测**：检测动物是否在围栏/畜棚内
+2. **异常静止检测**：识别可能疾病的长时间静止（动物通常不会完全静止超过5分钟）
+3. **呼吸困难检测**：监测呼吸频率是否超出物种正常范围
+4. **逃逸警报**：检测动物突然离开（在确认占用后突然失去存在信号）
 
-### 监控目标
-- **存在检测**：确认动物在围栏/畜舍内
-- **健康预警**：通过呼吸频率和运动模式识别异常
-- **逃逸检测**：动物突然离开监控区域
-- **疾病早期发现**：异常静止或呼吸困难可能是疾病征兆
+### 支持的物种
+
+| 物种 | 正常呼吸范围（BPM） | 检测阈值 |
+|------|---------------------|----------|
+| 牛 (Cattle) | 12-30 | < 8.4 或 > 39 为异常 |
+| 羊 (Sheep) | 12-20 | < 8.4 或 > 26 为异常 |
+| 禽类 (Poultry) | 15-30 | < 10.5 或 > 39 为异常 |
+| 自定义 | 用户指定 | 用户指定范围的70%-130% |
+
+### 性能预算
+- **预算等级**：L (< 2 ms per frame)
+- **帧率**：20 Hz
 
 ---
 
 ## 功能点目的
 
-### 1. 动物存在检测（Animal Presence Detection）
-- **目的**：确认动物在监控区域内
-- **机制**：presence 标志或运动能量超过阈值持续 10 帧
-- **报告频率**：每 200 帧（约 10 秒）发送一次存在确认
+### 1. 动物存在报告 (EVENT_ANIMAL_PRESENT = 530)
+- 每200帧（约10秒）周期性报告
+- 携带当前呼吸频率值
+- 用于确认监控对象在场
 
-### 2. 异常静止检测（Abnormal Stillness Detection）
-- **目的**：检测动物长时间静止（可能生病或死亡）
-- **阈值**：5 分钟（6000 帧 @ 20Hz）无运动
-- **原理**：健康动物很少完全静止超过 5 分钟
+### 2. 异常静止警报 (EVENT_ABNORMAL_STILLNESS = 531)
+- 当动物静止超过5分钟（6000帧@20Hz）时触发
+- 可能表示疾病、受伤或死亡
+- 触发后进入冷却期（6000帧），防止重复警报
 
-### 3. 呼吸困难检测（Labored Breathing Detection）
-- **目的**：检测呼吸频率异常（过快或过慢）
-- **物种特定阈值**：
-  - 牛：12-30 BPM，异常阈值 < 8.4 或 > 39 BPM
-  - 羊：12-20 BPM，异常阈值 < 8.4 或 > 26 BPM
-  - 家禽：15-30 BPM，异常阈值 < 10.5 或 > 39 BPM
+### 3. 呼吸困难警报 (EVENT_LABORED_BREATHING = 532)
+- 当呼吸频率超出正常范围的70%-130%时触发
+- 防抖20帧（1秒）避免瞬时波动误报
+- 重置后允许重复警报（持续监控）
 
-### 4. 逃逸检测（Escape Alert）
-- **目的**：动物突然离开监控区域时发出告警
-- **触发条件**：持续存在 200 帧（10 秒）后突然消失
-- **冷却期**：400 帧（20 秒）内不重复告警
+### 4. 逃逸警报 (EVENT_ESCAPE_ALERT = 533)
+- 当动物在确认占用超过10秒后突然消失时触发
+- 需要至少200帧（10秒）确认占用
+- 冷却期400帧（20秒）防止重复警报
 
 ---
 
@@ -49,38 +54,30 @@
 ### 关键常量定义
 
 ```rust
-const MIN_MOTION_ACTIVE: f32 = 0.03;           // 最小活动运动能量
-const STILLNESS_FRAMES: u32 = 6000;            // 静止阈值（5分钟 @ 20Hz）
-const MIN_PRESENCE_FOR_ESCAPE: u32 = 200;      // 逃逸检测最小存在帧数
+const MIN_MOTION_ACTIVE: f32 = 0.03;           // 活跃运动能量阈值
+const STILLNESS_FRAMES: u32 = 6000;            // 静止阈值（5分钟@20Hz）
+const MIN_PRESENCE_FOR_ESCAPE: u32 = 200;      // 逃逸检测最小占用帧数（10秒）
 const ESCAPE_ABSENCE_FRAMES: u32 = 20;         // 逃逸确认缺席帧数（1秒）
 const LABORED_DEBOUNCE: u8 = 20;               // 呼吸困难防抖帧数
-const STILLNESS_COOLDOWN: u32 = 6000;          // 静止告警冷却
-const ESCAPE_COOLDOWN: u16 = 400;              // 逃逸告警冷却（20秒）
-const PRESENCE_REPORT_INTERVAL: u32 = 200;     // 存在报告间隔（~10秒）
+const STILLNESS_COOLDOWN: u32 = 6000;          // 静止警报冷却期
+const ESCAPE_COOLDOWN: u16 = 400;              // 逃逸警报冷却期
+const PRESENCE_REPORT_INTERVAL: u32 = 200;     // 存在报告间隔（10秒）
 ```
-
-### Event ID 分配（530-533 系列）
-
-| Event ID | 常量名 | 含义 | 值编码 |
-|----------|--------|------|--------|
-| 530 | `EVENT_ANIMAL_PRESENT` | 动物存在 | 呼吸频率 BPM |
-| 531 | `EVENT_ABNORMAL_STILLNESS` | 异常静止 | 静止时间（分钟） |
-| 532 | `EVENT_LABORED_BREATHING` | 呼吸困难 | 当前呼吸频率 |
-| 533 | `EVENT_ESCAPE_ALERT` | 逃逸告警 | 存在时间（分钟） |
 
 ### 核心数据结构
 
-#### Species 枚举
 ```rust
+/// 物种类型枚举
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Species {
-    Cattle,                           // 牛
-    Sheep,                            // 羊
-    Poultry,                          // 家禽
-    Custom { min_bpm: f32, max_bpm: f32 },  // 自定义物种
+    Cattle,
+    Sheep,
+    Poultry,
+    Custom { min_bpm: f32, max_bpm: f32 },
 }
 
 impl Species {
+    /// 获取正常呼吸范围
     pub const fn breathing_range(&self) -> (f32, f32) {
         match self {
             Species::Cattle => (12.0, 30.0),
@@ -90,156 +87,222 @@ impl Species {
         }
     }
 }
-```
 
-#### LivestockMonitor 结构
-```rust
 pub struct LivestockMonitor {
     species: Species,                 // 配置的物种类型
-    animal_present: bool,             // 动物当前是否存在（防抖后）
+    animal_present: bool,             // 动物是否在场（防抖后）
     presence_frames: u32,             // 连续存在帧计数
     absence_frames: u32,              // 连续缺席帧计数
     still_frames: u32,                // 连续静止帧计数
     labored_debounce: u8,             // 呼吸困难防抖计数
-    stillness_alerted: bool,          // 静止告警已触发标志
-    escape_cooldown: u16,             // 逃逸冷却计时
+    stillness_alerted: bool,          // 已触发静止警报标志
+    escape_cooldown: u16,             // 逃逸冷却计数
     frame_count: u32,                 // 帧计数器
-    last_bpm: f32,                    // 上次报告的呼吸频率
+    last_bpm: f32,                    // 最后记录的呼吸频率
 }
+```
+
+### 存在检测状态机
+
+```
+┌─────────────┐     presence > 10帧      ┌─────────────┐
+│   Absent    │─────────────────────────►│   Present   │
+│  (缺席)      │◄─────────────────────────│   (在场)    │
+└─────────────┘   absence >= 20帧        └──────┬──────┘
+                                                │
+                    ┌───────────────────────────┼───────────┐
+                    │                           │           │
+                    ▼                           ▼           ▼
+            ┌──────────────┐          ┌──────────────┐ ┌──────────┐
+            │  Escape Alert │          │ Stillness    │ │ Labored  │
+            │   (逃逸警报)   │          │ Alert (静止)  │ │ Breathing│
+            └──────────────┘          └──────────────┘ └──────────┘
 ```
 
 ### 关键处理流程
 
-#### `process_frame()` 主处理流程
+#### process_frame 主流程
 
 ```rust
 pub fn process_frame(
     &mut self,
     presence: i32,           // 主机报告的存在标志
     breathing_bpm: f32,      // 主机报告的呼吸频率
-    motion_energy: f32,     // 主机报告的运动能量
-    _variance: f32,         // CSI 平均方差（当前未使用）
+    motion_energy: f32,      // 主机报告的运动能量
+    _variance: f32,          // 平均CSI方差（预留）
 ) -> &[(i32, f32)]
 ```
 
-**处理步骤详解：**
+**处理步骤**：
 
-##### Step 1: 存在状态更新
+1. **原始存在检测**
+   ```rust
+   let raw_present = presence > 0 || motion_energy > MIN_MOTION_ACTIVE;
+   ```
+
+2. **存在状态跟踪**
+   ```rust
+   if raw_present {
+       self.presence_frames += 1;
+       self.absence_frames = 0;
+       if !self.animal_present && self.presence_frames >= 10 {
+           self.animal_present = true;
+           self.still_frames = 0;
+           self.stillness_alerted = false;
+       }
+   } else {
+       self.absence_frames += 1;
+       if self.absence_frames >= ESCAPE_ABSENCE_FRAMES {
+           // 检查是否需要触发逃逸警报
+           let was_present = self.animal_present;
+           let had_enough_presence = self.presence_frames >= MIN_PRESENCE_FOR_ESCAPE;
+           self.animal_present = false;
+           
+           if was_present && had_enough_presence && self.escape_cooldown == 0 {
+               self.escape_cooldown = ESCAPE_COOLDOWN;
+               emit EVENT_ESCAPE_ALERT(minutes_present);
+           }
+           self.presence_frames = 0;
+       }
+   }
+   ```
+
+3. **周期性存在报告**
+   ```rust
+   if self.animal_present
+       && self.frame_count % PRESENCE_REPORT_INTERVAL == 0
+   {
+       emit EVENT_ANIMAL_PRESENT(breathing_bpm);
+   }
+   ```
+
+4. **静止检测**
+   ```rust
+   if self.animal_present {
+       if motion_energy < MIN_MOTION_ACTIVE {
+           self.still_frames += 1;
+       } else {
+           self.still_frames = 0;
+           self.stillness_alerted = false;  // 运动恢复，重置警报
+       }
+       
+       if self.still_frames >= STILLNESS_FRAMES
+           && !self.stillness_alerted
+       {
+           self.stillness_alerted = true;
+           emit EVENT_ABNORMAL_STILLNESS(minutes_still);
+       }
+   }
+   ```
+
+5. **呼吸困难检测**
+   ```rust
+   if self.animal_present && breathing_bpm > 0.5 {
+       self.last_bpm = breathing_bpm;
+       let (min_bpm, max_bpm) = self.species.breathing_range();
+       
+       // 异常：低于70%或高于130%正常范围
+       let is_labored = breathing_bpm < min_bpm * 0.7
+           || breathing_bpm > max_bpm * 1.3;
+       
+       if is_labored {
+           self.labored_debounce = self.labored_debounce.saturating_add(1);
+           if self.labored_debounce >= LABORED_DEBOUNCE {
+               emit EVENT_LABORED_BREATHING(breathing_bpm);
+               self.labored_debounce = 0;  // 重置允许重复警报
+           }
+       } else {
+           self.labored_debounce = 0;
+       }
+   }
+   ```
+
+### 物种配置示例
+
 ```rust
-let raw_present = presence > 0 || motion_energy > MIN_MOTION_ACTIVE;
+// 默认使用牛
+let monitor = LivestockMonitor::new();
 
-if raw_present {
-    self.presence_frames += 1;
-    self.absence_frames = 0;
-    
-    // 确认存在（防抖 10 帧）
-    if !self.animal_present && self.presence_frames >= 10 {
-        self.animal_present = true;
-        self.still_frames = 0;
-        self.stillness_alerted = false;
-    }
-} else {
-    self.absence_frames += 1;
-    
-    // 确认缺席（1 秒后）
-    if self.absence_frames >= ESCAPE_ABSENCE_FRAMES {
-        let was_present = self.animal_present;
-        let had_enough_presence = self.presence_frames >= MIN_PRESENCE_FOR_ESCAPE;
-        self.animal_present = false;
-        
-        // 逃逸检测
-        if was_present && had_enough_presence && self.escape_cooldown == 0 {
-            self.escape_cooldown = ESCAPE_COOLDOWN;
-            let minutes_present = self.presence_frames as f32 / (20.0 * 60.0);
-            emit EVENT_ESCAPE_ALERT(minutes_present);
-        }
-        
-        self.presence_frames = 0;
-    }
-}
+// 指定物种
+let sheep_monitor = LivestockMonitor::with_species(Species::Sheep);
+
+// 自定义物种
+let custom_monitor = LivestockMonitor::with_species(
+    Species::Custom { min_bpm: 10.0, max_bpm: 25.0 }
+);
 ```
-
-##### Step 2: 周期性存在报告
-```rust
-if self.animal_present
-    && self.frame_count % PRESENCE_REPORT_INTERVAL == 0
-{
-    emit EVENT_ANIMAL_PRESENT(breathing_bpm);
-}
-```
-
-##### Step 3: 静止检测
-```rust
-if self.animal_present {
-    if motion_energy < MIN_MOTION_ACTIVE {
-        self.still_frames += 1;
-    } else {
-        self.still_frames = 0;
-        self.stillness_alerted = false;  // 运动恢复，重置告警
-    }
-    
-    // 异常静止告警
-    if self.still_frames >= STILLNESS_FRAMES
-        && !self.stillness_alerted
-    {
-        self.stillness_alerted = true;
-        let minutes_still = self.still_frames as f32 / (20.0 * 60.0);
-        emit EVENT_ABNORMAL_STILLNESS(minutes_still);
-    }
-}
-```
-
-##### Step 4: 呼吸困难检测
-```rust
-if self.animal_present && breathing_bpm > 0.5 {
-    self.last_bpm = breathing_bpm;
-    let (min_bpm, max_bpm) = self.species.breathing_range();
-    
-    // 异常呼吸：低于 70% 下限或高于 130% 上限
-    let is_labored = breathing_bpm < min_bpm * 0.7
-        || breathing_bpm > max_bpm * 1.3;
-    
-    if is_labored {
-        self.labored_debounce = self.labored_debounce.saturating_add(1);
-        if self.labored_debounce >= LABORED_DEBOUNCE {
-            emit EVENT_LABORED_BREATHING(breathing_bpm);
-            self.labored_debounce = 0;  // 重置以允许重复告警
-        }
-    } else {
-        self.labored_debounce = 0;
-    }
-}
-```
-
-### 物种特定参数
-
-| 物种 | 正常呼吸范围 (BPM) | 异常下限 (70%) | 异常上限 (130%) |
-|------|-------------------|----------------|-----------------|
-| 牛 (Cattle) | 12-30 | < 8.4 | > 39 |
-| 羊 (Sheep) | 12-20 | < 8.4 | > 26 |
-| 家禽 (Poultry) | 15-30 | < 10.5 | > 39 |
-| 自定义 | 可配置 | 可配置 | 可配置 |
 
 ---
 
 ## 关键代码路径与文件引用
 
-### 文件位置
-```
-rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ind_livestock_monitor.rs
+### 本文件内关键路径
+
+| 功能 | 行号范围 | 说明 |
+|------|----------|------|
+| 常量定义 | 19-50 | 所有阈值和事件ID |
+| Species 枚举 | 53-71 | 物种类型定义 |
+| 结构体定义 | 74-95 | LivestockMonitor |
+| new() | 97-111 | 默认构造函数（牛） |
+| with_species() | 113-127 | 指定物种构造函数 |
+| process_frame() | 138-239 | 主处理逻辑 |
+| 辅助方法 | 241-259 | 状态查询方法 |
+| 单元测试 | 262-403 | 10个测试用例 |
+
+### 事件ID定义
+
+```rust
+pub const EVENT_ANIMAL_PRESENT: i32 = 530;
+pub const EVENT_ABNORMAL_STILLNESS: i32 = 531;
+pub const EVENT_LABORED_BREATHING: i32 = 532;
+pub const EVENT_ESCAPE_ALERT: i32 = 533;
 ```
 
-### 模块导出
-在 `lib.rs` 中导出：
+### 测试覆盖
+
+| 测试用例 | 行号 | 验证功能 |
+|----------|------|----------|
+| test_init_state | 266-272 | 初始状态 |
+| test_species_breathing_ranges | 274-281 | 物种呼吸范围 |
+| test_animal_presence_detection | 284-294 | 存在检测 |
+| test_labored_breathing_cattle | 296-318 | 牛呼吸困难检测 |
+| test_normal_breathing_no_alert | 320-331 | 正常呼吸无警报 |
+| test_escape_alert | 333-355 | 逃逸检测 |
+| test_sheep_low_breathing_labored | 357-378 | 羊低呼吸检测 |
+| test_abnormal_stillness | 380-402 | 静止检测 |
+
+---
+
+## 依赖与外部交互
+
+### 输入依赖（Host API）
+
+| 参数 | 类型 | 来源 | 说明 |
+|------|------|------|------|
+| presence | i32 | csi_get_presence() | 存在标志（0/1） |
+| breathing_bpm | f32 | csi_get_bpm_breathing() | 呼吸频率（BPM） |
+| motion_energy | f32 | csi_get_motion_energy() | 运动能量 |
+| variance | f32 | csi_get_variance() | CSI方差（预留） |
+
+### 输出事件
+
+通过 `process_frame` 返回 `&[(i32, f32)]` 事件数组。
+
+### 模块依赖
+
+- **无外部模块依赖**：纯自包含实现
+- **no_std 兼容**：使用 `core` 标准库
+
+### 与 lib.rs 的关系
+
 ```rust
-// Category 5: Industrial & Specialized (ADR-041, event IDs 500-599)
+// lib.rs 第80行
 pub mod ind_livestock_monitor;
 ```
 
-### Event Type 注册
-在 `lib.rs` 的 `event_types` 模块中：
+事件ID在 `lib.rs` 的 `event_types` 模块中定义：
 ```rust
-// ind_livestock_monitor (530-533)
+// lib.rs 第335-339行
 pub const ANIMAL_PRESENT: i32 = 530;
 pub const ABNORMAL_STILLNESS: i32 = 531;
 pub const LABORED_BREATHING: i32 = 532;
@@ -248,127 +311,82 @@ pub const ESCAPE_ALERT: i32 = 533;
 
 ---
 
-## 依赖与外部交互
-
-### 外部依赖
-- **libm**: 无（本模块仅使用基本数值运算）
-
-### 主机 API 输入
-
-| 参数 | 类型 | 来源 | 说明 |
-|------|------|------|------|
-| `presence` | `i32` | 主机存在检测 | 0/1 存在标志 |
-| `breathing_bpm` | `f32` | 主机呼吸检测 | 呼吸频率（次/分钟） |
-| `motion_energy` | `f32` | 主机运动分析 | 归一化运动能量 |
-| `_variance` | `f32` | 主机 CSI 处理 | 当前未使用 |
-
-### 输入数据质量要求
-- **呼吸检测**：需要能够区分动物呼吸频率（12-30 BPM）
-- **运动检测**：需要能够检测动物的微小运动（如咀嚼、尾巴摆动）
-- **存在检测**：需要能够在动物静止时通过呼吸检测维持存在状态
-
-### 输出事件
-通过 `process_frame()` 返回的事件数组，由主机通过 `csi_emit_event()` 发送。
-
-### 模块间依赖
-- **无直接依赖**：本模块为独立监控器
-
----
-
 ## 风险、边界与改进建议
 
 ### 潜在风险
 
-#### 1. 多动物场景
-- **风险**：当前设计假设监控单只动物或动物群体作为一个整体
-- **影响**：无法区分群体中的个体异常
+1. **多动物干扰**
+   - 当前设计假设监控单只动物
+   - 多只动物同时存在时，呼吸和运动信号会混合
+   - 建议：添加多目标分离或区域划分
 
-#### 2. 呼吸检测在大型动物上的挑战
-- **风险**：牛的呼吸引起的胸部运动可能难以与整体身体运动区分
-- **影响**：可能导致呼吸频率检测不准确
+2. **物种特异性限制**
+   - 预定义物种可能不覆盖所有养殖动物
+   - 自定义物种需要硬编码或外部配置
+   - 建议：支持运行时动态配置物种参数
 
-#### 3. 环境干扰
-- **风险**：农场环境（如风、机械振动）可能干扰 CSI 信号
-- **影响**：可能导致误报或漏报
+3. **呼吸检测依赖**
+   - 依赖主机提供的 `breathing_bpm` 数据
+   - 动物体型、毛发可能影响检测精度
+   - 建议：添加信号质量评估和备用检测方法
 
-#### 4. 物种参数准确性
-- **风险**：呼吸频率范围基于一般数据，特定品种可能有差异
-- **影响**：可能导致对正常动物的误报或对异常动物的漏报
-
-#### 5. 使用 `unsafe` 的静态事件数组
-```rust
-static mut EVENTS: [(i32, f32); 4] = [(0, 0.0); 4];
-```
+4. **逃逸检测局限**
+   - 需要10秒确认占用后才能检测逃逸
+   - 快速进出（<10秒）不会触发逃逸警报
+   - 建议：添加快速进出检测模式
 
 ### 边界条件
 
-| 场景 | 行为 |
-|------|------|
-| `breathing_bpm <= 0.5` | 不检测呼吸困难（视为无效数据） |
-| 存在 < 10 帧 | 不确认存在 |
-| 缺席 < 20 帧 | 不确认缺席，不触发逃逸 |
-| 静止告警后运动恢复 | 重置告警标志，可再次触发 |
-| 呼吸困难告警后 | 防抖计数器重置，允许重复告警 |
-
-### 性能预算
-- **目标**：< 2ms 每帧（ADR-041 Category 5 要求）
-- **实际**：纯数值运算，预计 < 0.1ms
+| 边界条件 | 当前行为 | 建议 |
+|----------|----------|------|
+| breathing_bpm <= 0.5 | 跳过呼吸困难检测 | 合理（视为无效数据） |
+| 运动能量恰好为0.03 | 视为活跃 | 边界值处理清晰 |
+| 静止后运动恢复 | 重置静止计数和警报 | 合理 |
+| 帧计数器溢出 | 未处理 | 建议添加处理 |
 
 ### 改进建议
 
-#### 1. 多动物个体识别
-```rust
-pub struct MultiAnimalMonitor {
-    animals: [AnimalState; MAX_ANIMALS],
-    // 基于位置或特征区分个体
-}
-```
+1. **多动物追踪**
+   - 支持同时监控多只动物
+   - 基于子载波分组或空间位置分离
 
-#### 2. 机器学习辅助分类
-- 训练模型区分不同物种的 CSI 特征
-- 自动识别未知物种的呼吸模式
+2. **行为模式学习**
+   - 学习每只动物的正常行为模式
+   - 个体化异常检测（而非固定阈值）
 
-#### 3. 环境自适应
-```rust
-pub fn adapt_to_environment(&mut self, baseline_motion: f32) {
-    // 基于环境噪声调整阈值
-}
-```
+3. **健康趋势分析**
+   - 记录呼吸频率历史
+   - 检测逐渐恶化的健康趋势
 
-#### 4. 健康趋势分析
-- 记录呼吸频率和运动模式的历史数据
-- 检测渐进性变化（如呼吸频率逐渐升高可能预示疾病）
+4. **环境补偿**
+   - 温度、湿度对动物呼吸的影响
+   - 自适应调整阈值
 
-#### 5. 集成温度监控
-- 结合环境温度数据（如果可用）
-- 高温环境下调整呼吸频率预期（动物可能呼吸加快以散热）
+5. **繁殖期特殊处理**
+   - 怀孕、哺乳期动物呼吸模式不同
+   - 添加特殊监控模式
 
-#### 6. 消除 `unsafe` 代码
-使用返回固定数组的方式。
+6. **夜间模式**
+   - 动物夜间行为模式不同
+   - 不同时间段使用不同阈值
 
-#### 7. 扩展物种支持
-添加更多预设物种：
-```rust
-pub enum Species {
-    // ... 现有物种 ...
-    Pig,           // 猪：10-20 BPM
-    Horse,         // 马：8-16 BPM
-    Goat,          // 山羊：15-30 BPM
-}
-```
+### 农业集成
 
-### 测试覆盖
-当前测试包含：
-- 初始化状态验证
-- 物种呼吸范围验证
-- 动物存在检测
-- 呼吸困难检测（牛、羊）
-- 正常呼吸无告警
-- 逃逸检测
-- 异常静止检测
+1. **农场管理系统接口**
+   - 与现有农场管理软件集成
+   - 自动记录和报告生成
 
-**建议补充**：
-- 多动物场景测试
-- 环境干扰测试
-- 长时间运行稳定性测试
-- 物种切换测试
+2. **兽医警报**
+   - 直接通知兽医紧急情况
+   - 提供历史数据辅助诊断
+
+3. **饲料/环境关联**
+   - 关联饲料变化与健康指标
+   - 优化养殖环境
+
+### 性能优化
+
+- 当前实现满足 <2ms 预算
+- 可优化：
+  - 使用查找表加速物种范围检查
+  - 预计算70%/130%阈值
