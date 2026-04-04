@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:38:05 +0800
+Generated at: 2026-04-05 07:38:15 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -955,7 +955,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/app.json
 - [x] [FILE] ui/mobile/babel.config.js
 - [x] [FILE] ui/mobile/e2e/.maestro/config.yaml
-- [ ] [FILE] ui/mobile/e2e/live_screen.yaml
+- [x] [FILE] ui/mobile/e2e/live_screen.yaml
 - [ ] [FILE] ui/mobile/e2e/mat_screen.yaml
 - [ ] [FILE] ui/mobile/e2e/offline_fallback.yaml
 - [ ] [FILE] ui/mobile/e2e/settings_screen.yaml
