@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:35:34 +0800
+Generated at: 2026-04-05 06:35:39 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -557,7 +557,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/_metadata.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/chunk-BUSYA2B4.js
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/chunk-JCH2SJW3.js
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/chunk-YQTFE5VL.js
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/chunk-YQTFE5VL.js
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/package.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/react-dom_client.js
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/react.js
