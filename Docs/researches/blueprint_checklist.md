@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:53:05 +0800
+Generated at: 2026-04-05 05:53:10 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -274,7 +274,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/metrics-db.mjs
 - [x] [FILE] .claude/helpers/pattern-consolidator.sh
 - [x] [FILE] .claude/helpers/perf-worker.sh
-- [ ] [FILE] .claude/helpers/quick-start.sh
+- [x] [FILE] .claude/helpers/quick-start.sh
 - [x] [FILE] .claude/helpers/router.js
 - [x] [FILE] .claude/helpers/security-scanner.sh
 - [x] [FILE] .claude/helpers/session.js
@@ -302,8 +302,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .github/workflows/desktop-release.yml
 - [x] [FILE] .github/workflows/firmware-ci.yml
 - [x] [FILE] .github/workflows/firmware-qemu.yml
-- [ ] [FILE] .github/workflows/security-scan.yml
-- [ ] [FILE] .github/workflows/update-submodules.yml
+- [x] [FILE] .github/workflows/security-scan.yml
+- [x] [FILE] .github/workflows/update-submodules.yml
 - [ ] [FILE] .github/workflows/verify-pipeline.yml
 - [x] [FILE] .mcp.json
 - [x] [FILE] .swarm/schema.sql
@@ -313,9 +313,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] benchmark_baseline.json
 - [ ] [FILE] data/recordings/pretrain-1775182186.csi.meta.json
 - [x] [FILE] deploy.sh
-- [ ] [FILE] docker/docker-compose.yml
+- [x] [FILE] docker/docker-compose.yml
 - [ ] [FILE] examples/environment/room_monitor.py
-- [ ] [FILE] examples/happiness-vector/happiness_vector_schema.json
+- [x] [FILE] examples/happiness-vector/happiness_vector_schema.json
 - [ ] [FILE] examples/happiness-vector/provision_swarm.sh
 - [ ] [FILE] examples/happiness-vector/seed_query.py
 - [ ] [FILE] examples/medical/bp_estimator.py
@@ -377,7 +377,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/nvs_flash.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/sdkconfig.h
 - [ ] [FILE] firmware/esp32-hello-world/main/main.c
-- [ ] [FILE] install.sh
+- [x] [FILE] install.sh
 - [ ] [FILE] logging/fluentd-config.yml
 - [ ] [FILE] monitoring/alerting-rules.yml
 - [ ] [FILE] monitoring/grafana-dashboard.json
