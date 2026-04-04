@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:21:06 +0800
+Generated at: 2026-04-05 06:21:12 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -489,7 +489,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-signal/src/filter.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-signal/src/hilbert.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-signal/src/lib.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-signal/src/preprocessing.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-signal/src/preprocessing.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-signal/src/spectral.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-viz/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-viz/src/animation.rs
@@ -506,9 +506,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/tests/integration.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-api/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-api/src/lib.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-cli/Cargo.toml
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-cli/Cargo.toml
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-cli/src/lib.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-cli/src/main.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-cli/src/main.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-cli/src/mat.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-config/Cargo.toml
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-config/src/lib.rs
