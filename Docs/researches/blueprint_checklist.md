@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:48:05 +0800
+Generated at: 2026-04-05 05:48:14 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -285,7 +285,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/statusline.js
 - [x] [FILE] .claude/helpers/swarm-comms.sh
 - [x] [FILE] .claude/helpers/swarm-hooks.sh
-- [ ] [FILE] .claude/helpers/swarm-monitor.sh
+- [x] [FILE] .claude/helpers/swarm-monitor.sh
 - [ ] [FILE] .claude/helpers/sync-v3-metrics.sh
 - [ ] [FILE] .claude/helpers/update-v3-progress.sh
 - [ ] [FILE] .claude/helpers/v3-quick-status.sh
