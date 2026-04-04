@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:29:44 +0800
+Generated at: 2026-04-05 06:29:49 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -549,7 +549,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/state.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/tauri.conf.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/tests/api_integration.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.claude-flow/daemon-state.json
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.claude-flow/daemon-state.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.claude-flow/sessions/current.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/@tauri-apps_api_core.js
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/@tauri-apps_api_event.js
@@ -560,7 +560,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/chunk-YQTFE5VL.js
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/package.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/react-dom_client.js
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/react.js
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/react.js
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/react_jsx-dev-runtime.js
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/package-lock.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/package.json
