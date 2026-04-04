@@ -1,117 +1,148 @@
-# power_mgmt.c 研究报告
+# power_mgmt.c 深度研究文档
 
-## 场景与职责
+## 文件信息
+- **路径**: `firmware/esp32-csi-node/main/power_mgmt.c`
+- **大小**: 2,440 bytes
+- **功能**: 电池供电 CSI 节点的电源管理
 
-`power_mgmt.c` 实现 ESP32-S3 CSI Node 的电源管理功能，核心场景包括：
+---
 
-1. **电池供电优化**：降低功耗延长电池寿命
-2. **WiFi 调制解调器睡眠**：在保持连接的同时降低射频功耗
-3. **自动轻睡眠**：CPU 空闲时自动进入低功耗状态
-4. **占空比控制**：根据应用需求调整活跃/睡眠比例
-5. **功耗统计**：监控和报告电源使用模式
+## 一、场景与职责
 
-该模块作为系统的"节能管家"，在保持功能的前提下最小化功耗。
+### 1.1 定位
+`power_mgmt.c` 实现 ESP32-S3 CSI 节点的电源管理功能，通过 WiFi 调制解调器睡眠和自动轻睡眠降低功耗，适用于电池供电部署。
 
-## 功能点目的
+### 1.2 核心职责
+1. **WiFi 省电模式**: 配置调制解调器睡眠
+2. **自动轻睡眠**: 利用 ESP-IDF 电源管理
+3. **占空比控制**: 支持 10%-100% 活动周期
+4. **统计收集**: 记录活动时间、睡眠时间和唤醒次数
 
-### 1. WiFi 调制解调器睡眠 (`WIFI_PS_MIN_MODEM`)
-- **目的**：在保持 WiFi 连接的同时关闭射频电路
-- **机制**：DTIM 间隔期间关闭调制解调器
-- **功耗降低**：约 30-50%（取决于流量模式）
-- **兼容性**：与 CSI 采集冲突，需要协调
+### 1.3 运行场景
+| 场景 | 占空比 | 说明 |
+|------|--------|------|
+| 市电供电 | 100% | 禁用电源管理 |
+| 电池常规 | 50% | 平衡功耗与性能 |
+| 电池节能 | 10% | 最大化续航 |
+| 太阳能 | 动态 | 根据电量调整 |
 
-### 2. 自动轻睡眠 (`CONFIG_PM_ENABLE`)
-- **目的**：CPU 空闲时自动进入轻睡眠状态
-- **配置**：
-  ```c
-  esp_pm_config_t pm_config = {
-      .max_freq_mhz = 240,      /* 活跃时 240MHz */
-      .min_freq_mhz = 80,       /* 空闲时 80MHz */
-      .light_sleep_enable = true,
-  };
-  ```
-- **唤醒源**：WiFi 中断、定时器中断、GPIO 中断
-- **恢复时间**：约 1-2ms
+---
 
-### 3. 占空比控制
-- **参数**：`duty_cycle_pct` (10-100%)
-- **100%**：始终活跃，禁用电源管理
-- **<100%**：启用轻睡眠和调制解调器睡眠
-- **<10%**：钳制到 10% 最小值
+## 二、功能点目的
 
-### 4. 统计监控
-- **活跃时间**：`s_active_ms`
-- **睡眠时间**：`s_sleep_ms`
-- **唤醒次数**：`s_wake_count`
-- **用途**：功耗分析和优化
-
-## 具体技术实现
-
-### 初始化流程
-
+### 2.1 电源管理初始化
 ```c
 esp_err_t power_mgmt_init(uint8_t duty_cycle_pct)
-{
-    /* 100% 占空比：禁用电源管理 */
-    if (duty_cycle_pct >= 100) {
-        ESP_LOGI(TAG, "Power management disabled (duty_cycle=100%%)");
-        return ESP_OK;
-    }
-    
-    /* 最小占空比保护 */
-    if (duty_cycle_pct < 10) {
-        duty_cycle_pct = 10;
-        ESP_LOGW(TAG, "Duty cycle clamped to 10%% minimum");
-    }
-    
-    ESP_LOGI(TAG, "Initializing power management (duty_cycle=%u%%)", 
-             duty_cycle_pct);
-    
-    /* 1. 启用 WiFi 调制解调器睡眠 */
-    esp_err_t err = esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "WiFi power save failed: %s", esp_err_to_name(err));
-        return err;
-    }
-    
-    /* 2. 配置自动轻睡眠 */
-#if CONFIG_PM_ENABLE
-    esp_pm_config_t pm_config = {
-        .max_freq_mhz = 240,
-        .min_freq_mhz = 80,
-        .light_sleep_enable = true,
-    };
-    
-    err = esp_pm_configure(&pm_config);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "PM configure failed: %s", esp_err_to_name(err));
-        return err;
-    }
-    
-    ESP_LOGI(TAG, "Light sleep enabled: max=%dMHz, min=%dMHz",
-             pm_config.max_freq_mhz, pm_config.min_freq_mhz);
-#else
-    ESP_LOGW(TAG, "CONFIG_PM_ENABLE not set — light sleep unavailable");
-#endif
-    
-    /* 3. 初始化统计 */
-    s_last_wake = esp_timer_get_time();
-    s_wake_count = 1;
-    
+```
+
+**参数**:
+- `duty_cycle_pct`: 活动占空比百分比 (10-100)
+
+**处理逻辑**:
+```c
+if (duty_cycle_pct >= 100) {
+    // 禁用电源管理
     return ESP_OK;
+}
+
+if (duty_cycle_pct < 10) {
+    duty_cycle_pct = 10;  // 最低 10%
+    ESP_LOGW(TAG, "Duty cycle clamped to 10%% minimum");
+}
+
+// 启用 WiFi 调制解调器睡眠
+esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+
+// 配置自动轻睡眠
+esp_pm_configure(&pm_config);
+```
+
+### 2.2 WiFi 省电模式
+```c
+// 行 40-45
+esp_err_t err = esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+```
+
+**模式说明**:
+- `WIFI_PS_NONE`: 无省电，始终活动
+- `WIFI_PS_MIN_MODEM`: 最小调制解调器睡眠，DTIM 前唤醒
+- `WIFI_PS_MAX_MODEM`: 最大调制解调器睡眠，更多睡眠
+
+**选择理由**:
+- `MIN_MODEM` 在功耗和响应性之间平衡
+- 保持 WiFi 关联，支持 CSI 采集突发
+
+### 2.3 自动轻睡眠
+```c
+// 行 49-67
+#if CONFIG_PM_ENABLE
+esp_pm_config_t pm_config = {
+    .max_freq_mhz = 240,       // 最高 240MHz
+    .min_freq_mhz = 80,        // 最低 80MHz
+    .light_sleep_enable = true,// 启用轻睡眠
+};
+
+esp_pm_configure(&pm_config);
+#endif
+```
+
+**轻睡眠特性**:
+- CPU 暂停，外设保持状态
+- WiFi 保持关联
+- 自动在进入空闲时触发
+- 唤醒延迟 < 1ms
+
+### 2.4 统计收集
+```c
+// 行 20-23
+static uint32_t s_active_ms  = 0;    // 活动时间
+static uint32_t s_sleep_ms   = 0;    // 睡眠时间
+static uint32_t s_wake_count = 0;    // 唤醒次数
+static int64_t  s_last_wake  = 0;    // 上次唤醒时间
+```
+
+**用途**:
+- 功耗分析
+- 电池寿命估算
+- 调试睡眠问题
+
+---
+
+## 三、具体技术实现
+
+### 3.1 配置常量
+```c
+// 无显式常量，依赖 Kconfig
+// CONFIG_PM_ENABLE - 启用电源管理支持
+```
+
+### 3.2 统计更新逻辑
+```c
+// 行 69-70: 初始化时记录
+s_last_wake = esp_timer_get_time();
+s_wake_count = 1;
+```
+
+**完整统计实现需要**:
+```c
+// 建议在每次唤醒/睡眠时更新
+void power_mgmt_record_sleep(int64_t sleep_start_us) {
+    int64_t now = esp_timer_get_time();
+    s_sleep_ms += (now - sleep_start_us) / 1000;
+    s_wake_count++;
+    s_last_wake = now;
+}
+
+void power_mgmt_record_active(int64_t active_start_us) {
+    int64_t now = esp_timer_get_time();
+    s_active_ms += (now - active_start_us) / 1000;
 }
 ```
 
-### 统计实现
-
+### 3.3 统计查询
 ```c
-static uint32_t s_active_ms  = 0;
-static uint32_t s_sleep_ms   = 0;
-static uint32_t s_wake_count = 0;
-static int64_t  s_last_wake  = 0;
-
-void power_mgmt_stats(uint32_t *active_ms, uint32_t *sleep_ms, 
-                      uint32_t *wake_count)
+// 行 76-81
+void power_mgmt_stats(uint32_t *active_ms, uint32_t *sleep_ms, uint32_t *wake_count)
 {
     if (active_ms)  *active_ms  = s_active_ms;
     if (sleep_ms)   *sleep_ms   = s_sleep_ms;
@@ -119,208 +150,198 @@ void power_mgmt_stats(uint32_t *active_ms, uint32_t *sleep_ms,
 }
 ```
 
-**统计更新机制**（当前实现为简化版）：
-- 初始化时记录首次唤醒时间
-- 完整实现需要在每次唤醒/睡眠时更新统计
+---
 
-## 关键代码路径与文件引用
+## 四、关键代码路径与文件引用
 
-### 文件依赖
-
+### 4.1 文件依赖
 ```
 power_mgmt.c
-├── power_mgmt.h         /* 公共 API */
-├── esp_log.h            /* 日志 */
-├── esp_pm.h             /* 电源管理 */
-├── esp_wifi.h           /* WiFi 睡眠 */
-├── esp_sleep.h          /* 睡眠模式 */
-└── esp_timer.h          /* 时间戳 */
+├── power_mgmt.h       // 公共接口
+├── esp_log.h          // 日志
+├── esp_pm.h           // 电源管理 API
+├── esp_wifi.h         // WiFi 省电设置
+├── esp_sleep.h        // 睡眠 API
+└── esp_timer.h        // 时间戳
 ```
 
-### 调用关系
+### 4.2 调用链
+```
+main.c
+└── power_mgmt_init(g_nvs_config.power_duty)
+    ├── [duty_cycle >= 100] 禁用并返回
+    ├── [duty_cycle < 10] 限制到 10
+    ├── esp_wifi_set_ps(WIFI_PS_MIN_MODEM)
+    └── [CONFIG_PM_ENABLE] esp_pm_configure()
+```
 
-**被调用**（由 main.c）：
+### 4.3 与 NVS 配置的关联
 ```c
-/* 从 NVS 配置读取占空比 */
+// nvs_config.h
+uint8_t power_duty;  // 10-100%
+
+// main.c 行 279
 power_mgmt_init(g_nvs_config.power_duty);
 ```
 
-**调用外部**（到 ESP-IDF）：
-```c
-esp_wifi_set_ps(WIFI_PS_MIN_MODEM);  /* WiFi 调制解调器睡眠 */
-esp_pm_configure(&pm_config);        /* 自动轻睡眠配置 */
-esp_timer_get_time();                /* 微秒时间戳 */
+---
+
+## 五、依赖与外部交互
+
+### 5.1 ESP-IDF 组件
+| 组件 | 用途 |
+|------|------|
+| `esp_pm` | 电源管理配置 |
+| `esp_wifi` | WiFi 省电模式 |
+| `esp_timer` | 时间戳获取 |
+
+### 5.2 Kconfig 依赖
+```
+CONFIG_PM_ENABLE=y  # 启用电源管理
 ```
 
-### 模块交互
-
+### 5.3 外部系统交互
 ```
 ┌─────────────────┐
-│   main.c        │
-│  (初始化协调)    │
-└────────┬────────┘
-         │ power_mgmt_init(duty_cycle)
-         ↓
-┌─────────────────┐
-│  power_mgmt.c   │
-│  (电源管理)      │
+│  Battery / PSU  │
 └────────┬────────┘
          │
-    ┌────┴────┐
-    ↓         ↓
-┌───────┐ ┌───────────┐
-│esp_wifi│ │  esp_pm   │
-│(调制解调器│ │(轻睡眠)   │
-│ 睡眠)  │ │           │
-└───────┘ └───────────┘
+         ▼
+┌─────────────────┐
+│  power_mgmt.c   │
+│  (duty cycle)   │
+└────────┬────────┘
+         │
+         ▼
+┌─────────────────┐
+│  ESP32-S3 PM    │
+│  (light sleep)  │
+└────────┬────────┘
+         │
+         ▼
+┌─────────────────┐
+│  WiFi Modem     │
+│  (sleep/wake)   │
+└─────────────────┘
 ```
 
-## 依赖与外部交互
+---
 
-### ESP-IDF 依赖
+## 六、风险、边界与改进建议
 
-| 组件 | 用途 |
-|---|---|
-| `esp_pm` | 电源管理和自动轻睡眠 |
-| `esp_wifi` | WiFi 省电模式配置 |
-| `esp_timer` | 高精度时间戳 |
+### 6.1 已知风险
 
-### 配置依赖
+#### R1: 统计不完整
+**问题**: 当前仅记录初始化时间，无运行时统计  
+**影响**: `power_mgmt_stats()` 返回不准确数据  
+**建议**: 完善统计实现
 
-| 配置项 | 来源 | 用途 |
-|---|---|---|
-| `CONFIG_PM_ENABLE` | sdkconfig | 启用轻睡眠支持 |
-| `power_duty` | NVS/Kconfig | 占空比百分比 |
+#### R2: 固定频率配置
+**问题**: 80-240MHz 范围硬编码  
+**影响**: 不支持 ESP32-S3 的 160MHz 中间档  
+**建议**: 根据占空比动态调整
 
-### 与其他模块的交互
+#### R3: 无动态调整
+**问题**: 占空比初始化后固定  
+**影响**: 无法根据电池电量调整  
+**建议**: 添加运行时调整接口
 
-**与 CSI 采集的协调**（当前未实现）：
-- 问题：调制解调器睡眠会中断 CSI 采集
-- 建议：在 CSI 采集期间临时禁用睡眠
+#### R4: CSI 采集影响
+**问题**: 轻睡眠期间 CSI 采集暂停  
+**影响**: 低占空比降低检测灵敏度  
+**权衡**: 功耗与检测精度的平衡
 
-**与边缘处理的协调**（当前未实现）：
-- 问题：轻睡眠可能影响 DSP 任务实时性
-- 建议：DSP 任务使用 `ESP_PM_CPU_FREQ_MAX` 锁
-
-## 风险、边界与改进建议
-
-### 已知风险
-
-1. **CSI 采集冲突**
-   - 风险：调制解调器睡眠会错过 CSI 帧
-   - 现状：未协调，可能导致数据丢失
-   - 建议：CSI 采集期间临时禁用调制解调器睡眠
-
-2. **实时性影响**
-   - 风险：轻睡眠唤醒延迟影响 DSP 任务
-   - 现状：未使用频率锁保护关键任务
-   - 建议：DSP 任务使用 `esp_pm_acquire_lock()`
-
-3. **统计不完整**
-   - 风险：当前统计仅在初始化时设置
-   - 现状：未实现运行时统计更新
-   - 建议：添加睡眠/唤醒钩子更新统计
-
-4. **编译时依赖**
-   - 风险：`CONFIG_PM_ENABLE` 未设置时轻睡眠不可用
-   - 现状：仅记录警告，功能降级
-   - 建议：默认启用 CONFIG_PM_ENABLE
-
-### 边界条件
+### 6.2 边界条件
 
 | 边界 | 处理 |
-|---|---|
-| duty_cycle >= 100 | 禁用电源管理，返回 ESP_OK |
-| duty_cycle < 10 | 钳制到 10%，记录警告 |
-| WiFi 睡眠失败 | 记录警告，返回错误 |
-| PM 配置失败 | 记录警告，返回错误 |
-| CONFIG_PM_ENABLE 未设置 | 记录警告，仅启用 WiFi 睡眠 |
+|------|------|
+| duty_cycle = 100 | 禁用电源管理 |
+| duty_cycle = 0 | 限制到 10% |
+| duty_cycle < 10 | 警告并限制到 10% |
+| CONFIG_PM_ENABLE 未设置 | 仅 WiFi 省电，无轻睡眠 |
 
-### 改进建议
+### 6.3 改进建议
 
-1. **CSI 感知电源管理**
-   ```c
-   /* 在 CSI 采集期间临时禁用睡眠 */
-   void power_mgmt_suspend_sleep(void);
-   void power_mgmt_resume_sleep(void);
-   
-   /* CSI 回调中使用 */
-   void wifi_csi_cb(...) {
-       power_mgmt_suspend_sleep();
-       /* 处理 CSI */
-       power_mgmt_resume_sleep();
-   }
-   ```
+#### I1: 完善统计实现
+```c
+// 建议添加
+void power_mgmt_record_state_change(power_state_t new_state);
 
-2. **DSP 任务保护**
-   ```c
-   /* DSP 任务入口 */
-   void dsp_task(void *arg) {
-       esp_pm_lock_handle_t pm_lock;
-       esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "dsp", &pm_lock);
-       
-       while (1) {
-           esp_pm_lock_acquire(pm_lock);  /* 确保最高频率 */
-           process_csi_frame();
-           esp_pm_lock_release(pm_lock);
-       }
-   }
-   ```
+// 在任务切换时调用
+void vApplicationIdleHook(void) {
+    // 记录空闲开始
+}
+```
 
-3. **完整统计实现**
-   ```c
-   /* 使用 ESP-IDF 电源管理钩子 */
-   static void pm_sleep_hook(void) {
-       int64_t now = esp_timer_get_time();
-       s_active_ms += (now - s_last_wake) / 1000;
-       s_last_sleep = now;
-   }
-   
-   static void pm_wake_hook(void) {
-       int64_t now = esp_timer_get_time();
-       s_sleep_ms += (now - s_last_sleep) / 1000;
-       s_wake_count++;
-       s_last_wake = now;
-   }
-   ```
+#### I2: 动态占空比调整
+```c
+// 建议添加
+esp_err_t power_mgmt_set_duty_cycle(uint8_t new_duty);
 
-4. **自适应占空比**
-   ```c
-   /* 根据活动水平动态调整占空比 */
-   void power_mgmt_adaptive_duty(uint32_t activity_level);
-   
-   /* 高活动水平：增加占空比 */
-   /* 低活动水平：降低占空比 */
-   ```
+// 根据电池电压自动调整
+esp_err_t power_mgmt_auto_adjust(float battery_voltage);
+```
 
-5. **深度睡眠支持**
-   ```c
-   /* 长时间无活动时进入深度睡眠 */
-   esp_err_t power_mgmt_enter_deep_sleep(uint32_t sleep_duration_ms);
-   
-   /* 配置唤醒源 */
-   void power_mgmt_set_wake_source(wake_source_t source);
-   ```
+#### I3: 电池监控集成
+```c
+// 建议添加
+typedef struct {
+    float voltage;
+    float percentage;
+    uint32_t estimated_minutes;
+} battery_status_t;
 
-6. **功耗估算**
-   ```c
-   /* 基于统计估算平均功耗 */
-   float power_mgmt_estimate_consumption(void);
-   
-   /* 返回 mAh/天 或类似单位 */
-   ```
+esp_err_t power_mgmt_get_battery_status(battery_status_t *status);
+```
 
-### 测试建议
+#### I4: 自适应占空比
+```c
+// 建议添加
+// 根据活动检测动态调整
+// 无活动时降低占空比，有活动时提高
+typedef struct {
+    uint8_t idle_duty;      // 无活动时
+    uint8_t active_duty;    // 有活动时
+    uint32_t transition_ms; // 切换延迟
+} adaptive_config_t;
+```
 
-1. **功耗测量**：使用电流表验证实际功耗降低
-2. **功能测试**：验证电源管理下 CSI 采集正常
-3. **稳定性测试**：长时间运行验证无死锁
-4. **恢复测试**：验证从睡眠状态正确恢复
-5. **边界测试**：测试占空比边界值
+#### I5: 深度睡眠支持
+```c
+// 建议添加
+esp_err_t power_mgmt_enter_deep_sleep(uint32_t sleep_duration_ms);
+// 完全关闭，定时唤醒
+```
 
-### 代码质量建议
+### 6.4 测试建议
+1. **功耗测量**: 使用电流表验证不同占空比功耗
+2. **WiFi 稳定性**: 验证睡眠期间保持关联
+3. **CSI 连续性**: 验证占空比不影响关键检测
+4. **长时间测试**: 24 小时电池寿命验证
 
-1. **完善统计**：实现完整的活跃/睡眠统计
-2. **错误处理**：更详细的错误码和恢复建议
-3. **文档**：添加功耗优化最佳实践指南
-4. **配置验证**：验证占空比与功能需求的匹配
+---
+
+## 七、性能特征
+
+| 指标 | 值 | 说明 |
+|------|-----|------|
+| 占空比范围 | 10-100% | 低于 10% 限制到 10% |
+| CPU 频率范围 | 80-240 MHz | 轻睡眠时降至 80MHz |
+| 唤醒延迟 | < 1 ms | 轻睡眠唤醒 |
+| WiFi 模式 | MIN_MODEM | 平衡功耗与响应 |
+
+---
+
+## 八、功耗估算
+
+| 模式 | 电流 (典型) | 说明 |
+|------|-------------|------|
+| 活动 (240MHz) | ~240 mA | CPU + WiFi 全速 |
+| 调制解调器睡眠 | ~20 mA | CPU 运行，WiFi 睡眠 |
+| 轻睡眠 | ~0.8 mA | CPU 暂停，RAM 保持 |
+| 深度睡眠 | ~10 μA | 仅 RTC 运行 |
+
+**电池寿命估算** (2000mAh 电池):
+- 100% 占空比: ~8 小时
+- 50% 占空比: ~16 小时
+- 10% 占空比: ~80 小时

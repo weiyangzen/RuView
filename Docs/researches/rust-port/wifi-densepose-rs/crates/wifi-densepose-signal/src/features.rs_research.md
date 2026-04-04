@@ -1,146 +1,105 @@
 # Features (特征提取) 模块研究文档
 
-## 场景与职责
+## 1. 场景与职责
 
-Features 模块是 WiFi-DensePose 信号处理库的核心特征工程组件，负责从 CSI (Channel State Information) 数据中提取多维度、多尺度的特征表示。这些特征是后续机器学习模型（如人体姿态估计、动作识别）的输入。
+### 1.1 使用场景
+Features 模块是 WiFi-DensePose 信号处理系统的特征工程核心，负责从原始 CSI 数据中提取机器学习可用的特征向量。主要应用于：
 
-### 核心职责
-1. **幅度特征提取**：统计幅度分布、动态范围、RMS 等
-2. **相位特征提取**：相位差、梯度、相干性等
-3. **相关性特征**：天线间相关性矩阵及其统计量
-4. **多普勒特征**：基于时序历史的频移估计
-5. **功率谱密度**：频域能量分布特征
-6. **特征聚合**：整合多种特征为统一的特征向量
+- **人体姿态估计**：为 DensePose 模型提供输入特征
+- **动作识别**：提取时频域特征用于分类任务
+- **运动检测**：生成运动分数和置信度指标
+- **异常检测**：通过特征统计识别异常模式
 
-### 应用场景
-- 人体存在检测
-- 动作/手势识别
-- 呼吸/心率监测
-- 室内定位
-- 行为分析
+### 1.2 核心职责
+1. **幅度特征提取**：均值、方差、峰值、RMS、动态范围
+2. **相位特征提取**：相位差、方差、梯度、相干性
+3. **相关性特征**：天线间相关性矩阵及统计
+4. **多普勒特征**：频移估计、峰值频率、扩展
+5. **功率谱密度**：PSD 计算及频谱统计
 
----
+## 2. 功能点目的
 
-## 功能点目的
-
-### 1. `AmplitudeFeatures` - 幅度特征
-**目的**：描述 CSI 幅度的统计特性
+### 2.1 `AmplitudeFeatures` - 幅度特征
+**目的**：提取 CSI 幅度数据的统计特征
 
 **特征列表**：
-| 特征 | 计算方式 | 用途 |
-|------|----------|------|
-| `mean` | 天线间平均 | 信号强度基准 |
-| `variance` | 天线间方差 | 空间多样性 |
-| `peak` | 全局最大值 | 峰值信号强度 |
-| `rms` | 均方根 | 信号能量 |
-| `dynamic_range` | max - min | 信号动态范围 |
+| 特征 | 计算方式 | 维度 |
+|------|---------|------|
+| mean | 每子载波跨天线平均 | n_subcarriers |
+| variance | 每子载波跨天线方差 | n_subcarriers |
+| peak | 全局最大值 | 1 |
+| rms | 全局均方根 | 1 |
+| dynamic_range | max - min | 1 |
 
-**计算维度**：(n_subcarriers,) 或标量
-
-### 2. `PhaseFeatures` - 相位特征
-**目的**：描述 CSI 相位的变化特性
+### 2.2 `PhaseFeatures` - 相位特征
+**目的**：提取 CSI 相位数据的结构和变化特征
 
 **特征列表**：
-| 特征 | 计算方式 | 用途 |
-|------|----------|------|
-| `difference` | 相邻子载波相位差 | 线性相位趋势 |
-| `variance` | 天线间相位方差 | 相位稳定性 |
-| `gradient` | 二阶差分 | 相位变化率 |
-| `coherence` | 天线间相关系数 | 信号相干性 |
+| 特征 | 计算方式 | 维度 |
+|------|---------|------|
+| difference | 相邻子载波相位差 | n_subcarriers-1 |
+| variance | 每子载波跨天线方差 | n_subcarriers |
+| gradient | 二阶差分（变化率） | n_subcarriers-2 |
+| coherence | 天线间相位相关性 | 1 |
 
-### 3. `CorrelationFeatures` - 相关性特征
-**目的**：描述多天线间的信号相关性
+### 2.3 `CorrelationFeatures` - 相关性特征
+**目的**：量化天线间的信号相关性
 
 **特征列表**：
-| 特征 | 计算方式 | 用途 |
-|------|----------|------|
-| `matrix` | 天线间相关系数矩阵 | 完整相关性 |
-| `mean_correlation` | 非对角线元素均值 | 平均相关性 |
-| `max_correlation` | 非对角线最大值 | 最强相关性 |
-| `correlation_spread` | 非对角线标准差 | 相关性分散度 |
+| 特征 | 计算方式 |
+|------|---------|
+| matrix | 天线间皮尔逊相关系数矩阵 |
+| mean_correlation | 非对角线元素均值 |
+| max_correlation | 非对角线元素最大值 |
+| correlation_spread | 非对角线元素标准差 |
 
-### 4. `DopplerFeatures` - 多普勒特征
+### 2.4 `DopplerFeatures` - 多普勒特征
 **目的**：从时序 CSI 数据中提取运动引起的频移
 
-**特征列表**：
-| 特征 | 计算方式 | 用途 |
-|------|----------|------|
-| `shifts` | 每子载波峰值频率 | 速度分布 |
-| `peak_frequency` | 最大频移 | 最快速度 |
-| `mean_magnitude` | 平均频移幅度 | 整体运动强度 |
-| `spread` | 频移标准差 | 速度分散度 |
-
-**依赖**：需要时序历史数据（`Vec<CsiData>`）
-
-### 5. `PowerSpectralDensity` - 功率谱密度
-**目的**：描述 CSI 信号的频域能量分布
+**算法**：
+1. 对每个子载波的时间序列应用 FFT
+2. 跳过 DC 分量，寻找峰值频率
+3. 处理正负频率（FFT 对称性）
 
 **特征列表**：
-| 特征 | 计算方式 | 用途 |
-|------|----------|------|
-| `values` | FFT 功率谱 | 频域能量 |
-| `frequencies` | 频率分箱 | 频率轴 |
-| `total_power` | 总功率 | 信号能量 |
-| `peak_power` | 峰值功率 | 主导频率能量 |
-| `peak_frequency` | 峰值频率 | 主导频率 |
-| `centroid` | 质心频率 | 频谱重心 |
-| `bandwidth` | 有效带宽 | 频谱分散度 |
+| 特征 | 说明 |
+|------|------|
+| shifts | 每子载波的多普勒频移 |
+| peak_frequency | 最大频移幅度 |
+| mean_magnitude | 平均频移幅度 |
+| spread | 频移标准差 |
 
-### 6. `FeatureExtractor` - 特征提取器
-**目的**：提供统一的特征提取接口
+### 2.5 `PowerSpectralDensity` - 功率谱密度
+**目的**：分析 CSI 数据的频域功率分布
 
-**主要方法**：
-- `extract()`: 从单帧 CSI 提取所有非时序特征
-- `extract_with_history()`: 包含多普勒特征的完整提取
-- `extract_amplitude()`: 仅提取幅度特征
-- `extract_phase()`: 仅提取相位特征
-- `extract_correlation()`: 仅提取相关性特征
-- `extract_psd()`: 仅提取 PSD 特征
-- `extract_doppler()`: 仅提取多普勒特征
+**统计量**：
+| 统计量 | 计算方式 |
+|--------|---------|
+| total_power | PSD 求和 |
+| peak_power | PSD 最大值 |
+| peak_frequency | 峰值对应频率 |
+| centroid | 频谱质心（加权平均） |
+| bandwidth | 频谱带宽（标准差） |
 
----
+### 2.6 `FeatureExtractor` - 特征提取器
+**目的**：协调所有特征提取流程
 
-## 具体技术实现
+**方法**：
+- `extract()`: 提取所有非时序特征
+- `extract_with_history()`: 包含多普勒特征（需要历史数据）
+- `extract_amplitude/phase/correlation/psd/doppler()`: 单独提取
 
-### 关键流程：完整特征提取
+## 3. 具体技术实现
 
-```rust
-pub fn extract_with_history(&self, csi_data: &CsiData, history: &[CsiData]) -> CsiFeatures {
-    // 1. 基础特征（无时序依赖）
-    let amplitude = AmplitudeFeatures::from_csi_data(csi_data);
-    let phase = PhaseFeatures::from_csi_data(csi_data);
-    let correlation = CorrelationFeatures::from_csi_data(csi_data);
-    let psd = PowerSpectralDensity::from_csi_data(csi_data, self.config.fft_size);
-    
-    // 2. 时序特征（多普勒）
-    let doppler = if self.config.enable_doppler && 
-                     history.len() >= self.config.min_doppler_history {
-        Some(DopplerFeatures::from_csi_history(history, self.config.sampling_rate))
-    } else {
-        None
-    };
-    
-    CsiFeatures {
-        amplitude,
-        phase,
-        correlation,
-        doppler,
-        psd,
-        timestamp: Utc::now(),
-        metadata: FeatureMetadata { ... },
-    }
-}
-```
+### 3.1 幅度特征计算
 
-### 技术细节
-
-#### 1. 幅度特征计算
 ```rust
 impl AmplitudeFeatures {
     pub fn from_csi_data(csi_data: &CsiData) -> Self {
+        let amplitude = &csi_data.amplitude;
         let (nrows, ncols) = amplitude.dim();
-        
-        // 天线间均值
+
+        // 1. 每子载波跨天线平均
         let mut mean = Array1::zeros(ncols);
         for j in 0..ncols {
             let mut sum = 0.0;
@@ -149,8 +108,8 @@ impl AmplitudeFeatures {
             }
             mean[j] = sum / nrows as f64;
         }
-        
-        // 天线间方差
+
+        // 2. 每子载波跨天线方差
         let mut variance = Array1::zeros(ncols);
         for j in 0..ncols {
             let mut var_sum = 0.0;
@@ -159,39 +118,44 @@ impl AmplitudeFeatures {
             }
             variance[j] = var_sum / nrows as f64;
         }
-        
-        // 全局统计
+
+        // 3. 全局统计
         let flat: Vec<f64> = amplitude.iter().copied().collect();
         let peak = flat.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         let min_val = flat.iter().cloned().fold(f64::INFINITY, f64::min);
         let dynamic_range = peak - min_val;
         let rms = (flat.iter().map(|x| x * x).sum::<f64>() / flat.len() as f64).sqrt();
-        
+
         Self { mean, variance, peak, rms, dynamic_range }
     }
 }
 ```
 
-#### 2. 相位相干性计算
+### 3.2 相位相干性计算
+
 ```rust
 fn calculate_coherence(phase: &Array2<f64>) -> f64 {
-    // 计算所有天线对的相关系数平均
+    let (nrows, ncols) = phase.dim();
+    if nrows < 2 || ncols == 0 {
+        return 0.0;
+    }
+
     let mut coherence_sum = 0.0;
     let mut count = 0;
-    
+
+    // 计算所有天线对的皮尔逊相关系数
     for i in 0..nrows {
         for k in (i + 1)..nrows {
-            // 计算天线 i 和 k 的相关系数
-            let row_i = phase.row(i).to_vec();
-            let row_k = phase.row(k).to_vec();
-            
+            let row_i: Vec<f64> = phase.row(i).to_vec();
+            let row_k: Vec<f64> = phase.row(k).to_vec();
+
             let mean_i = row_i.iter().sum::<f64>() / ncols as f64;
             let mean_k = row_k.iter().sum::<f64>() / ncols as f64;
-            
+
             let mut cov = 0.0;
             let mut var_i = 0.0;
             let mut var_k = 0.0;
-            
+
             for j in 0..ncols {
                 let diff_i = row_i[j] - mean_i;
                 let diff_k = row_k[j] - mean_k;
@@ -199,7 +163,7 @@ fn calculate_coherence(phase: &Array2<f64>) -> f64 {
                 var_i += diff_i * diff_i;
                 var_k += diff_k * diff_k;
             }
-            
+
             let std_prod = (var_i * var_k).sqrt();
             if std_prod > 1e-10 {
                 coherence_sum += cov / std_prod;
@@ -207,32 +171,33 @@ fn calculate_coherence(phase: &Array2<f64>) -> f64 {
             }
         }
     }
-    
+
     if count > 0 { coherence_sum / count as f64 } else { 0.0 }
 }
 ```
 
-#### 3. 多普勒特征计算
+### 3.3 多普勒特征计算
+
 ```rust
 impl DopplerFeatures {
     pub fn from_csi_history(history: &[CsiData], sampling_rate: f64) -> Self {
         let num_subcarriers = history[0].num_subcarriers;
         let num_samples = history.len();
-        
         let mut shifts = Array1::zeros(num_subcarriers);
+        
         let mut fft_planner = FftPlanner::new();
         let fft = fft_planner.plan_fft_forward(num_samples);
-        
+
         for j in 0..num_subcarriers {
             // 提取该子载波的时间序列
             let mut buffer: Vec<Complex64> = history
                 .iter()
                 .map(|csi| Complex64::new(csi.amplitude[[0, j]], 0.0))
                 .collect();
-            
-            // FFT
+
+            // FFT 变换
             fft.process(&mut buffer);
-            
+
             // 寻找峰值频率（跳过 DC）
             let mut max_mag = 0.0;
             let mut max_idx = 0;
@@ -243,29 +208,30 @@ impl DopplerFeatures {
                     max_idx = idx;
                 }
             }
-            
-            // 转换为频率
+
+            // 转换为频率（处理 FFT 对称性）
             let freq_resolution = sampling_rate / num_samples as f64;
-            shifts[j] = if max_idx <= num_samples / 2 {
+            let doppler_freq = if max_idx <= num_samples / 2 {
                 max_idx as f64 * freq_resolution
             } else {
                 (max_idx as i64 - num_samples as i64) as f64 * freq_resolution
             };
+
+            shifts[j] = doppler_freq;
         }
-        
+
         // 计算统计量...
+        Self { shifts, peak_frequency, mean_magnitude, spread }
     }
 }
 ```
 
-#### 4. 功率谱密度计算
+### 3.4 功率谱密度计算
+
 ```rust
 impl PowerSpectralDensity {
     pub fn from_csi_data(csi_data: &CsiData, fft_size: usize) -> Self {
-        // 展平幅度数据
-        let flat: Vec<f64> = amplitude.iter().copied().collect();
-        
-        // 填充或截断到 FFT 大小
+        // 1. 准备输入（填充或截断）
         let mut input: Vec<Complex64> = flat
             .iter()
             .take(fft_size)
@@ -274,193 +240,265 @@ impl PowerSpectralDensity {
         while input.len() < fft_size {
             input.push(Complex64::new(0.0, 0.0));
         }
-        
-        // FFT
+
+        // 2. FFT
         let mut fft_planner = FftPlanner::new();
         let fft = fft_planner.plan_fft_forward(fft_size);
         fft.process(&mut input);
-        
-        // 计算功率谱
+
+        // 3. 计算功率谱
         let mut psd = Array1::zeros(fft_size);
         for (i, val) in input.iter().enumerate() {
             psd[i] = val.norm_sqr() / fft_size as f64;
         }
+
+        // 4. 计算频谱统计（仅正频率）
+        let half = fft_size / 2;
+        let positive_psd: Vec<f64> = psd.iter().take(half).copied().collect();
         
-        // 计算频谱统计量（质心、带宽等）...
+        let total_power = positive_psd.iter().sum();
+        let peak_power = positive_psd.iter().cloned().fold(0.0, f64::max);
+        
+        // 频谱质心: Σ(f * P(f)) / Σ(P(f))
+        let centroid = if total_power > 1e-10 {
+            let weighted_sum = positive_psd
+                .iter()
+                .zip(positive_freq.iter())
+                .map(|(p, f)| p * f)
+                .sum::<f64>();
+            weighted_sum / total_power
+        } else { 0.0 };
+
+        // 频谱带宽: sqrt(Σ(P(f) * (f - centroid)²) / Σ(P(f)))
+        let bandwidth = if total_power > 1e-10 {
+            let weighted_var = positive_psd
+                .iter()
+                .zip(positive_freq.iter())
+                .map(|(p, f)| p * (f - centroid).powi(2))
+                .sum::<f64>();
+            (weighted_var / total_power).sqrt()
+        } else { 0.0 };
+
+        Self { values: psd, frequencies, total_power, peak_power, peak_frequency, centroid, bandwidth }
     }
 }
 ```
 
-### 配置参数
+### 3.5 完整特征集合
 
 ```rust
-pub struct FeatureExtractorConfig {
-    pub fft_size: usize,              // PSD FFT 大小，默认 128
-    pub sampling_rate: f64,           // 多普勒采样率，默认 1000.0
-    pub min_doppler_history: usize,   // 最小历史长度，默认 10
-    pub enable_doppler: bool,         // 启用多普勒，默认 true
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CsiFeatures {
+    pub amplitude: AmplitudeFeatures,
+    pub phase: PhaseFeatures,
+    pub correlation: CorrelationFeatures,
+    pub doppler: Option<DopplerFeatures>,  // 需要历史数据
+    pub psd: PowerSpectralDensity,
+    pub timestamp: DateTime<Utc>,
+    pub metadata: FeatureMetadata,
 }
 ```
 
----
+## 4. 关键代码路径与文件引用
 
-## 关键代码路径与文件引用
+### 4.1 模块位置
+- **主文件**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/features.rs`
+- **模块导出**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/lib.rs` (第 37, 52-55 行)
 
-### 本文件关键组件
+### 4.2 核心类型导出
 
-| 组件 | 行号 | 功能 |
-|------|------|------|
-| `AmplitudeFeatures` | 14-74 | 幅度特征结构 |
-| `PhaseFeatures` | 76-200 | 相位特征结构 |
-| `CorrelationFeatures` | 202-304 | 相关性特征结构 |
-| `DopplerFeatures` | 306-415 | 多普勒特征结构 |
-| `PowerSpectralDensity` | 417-534 | PSD 特征结构 |
-| `CsiFeatures` | 536-559 | 完整特征集合 |
-| `FeatureExtractor` | 607-700 | 特征提取器 |
-
-### 模块导出 (lib.rs)
 ```rust
+// lib.rs 第 52-55 行
 pub use features::{
-    AmplitudeFeatures, CsiFeatures, CorrelationFeatures, 
-    DopplerFeatures, FeatureExtractor, FeatureExtractorConfig, 
-    PhaseFeatures, PowerSpectralDensity,
+    AmplitudeFeatures, CsiFeatures, CorrelationFeatures, DopplerFeatures, FeatureExtractor,
+    FeatureExtractorConfig, PhaseFeatures, PowerSpectralDensity,
 };
 ```
 
-### 调用关系
+### 4.3 函数调用链
+
+```
+FeatureExtractor::extract(csi_data)
+    ├── AmplitudeFeatures::from_csi_data() (行 34-73)
+    ├── PhaseFeatures::from_csi_data() (行 94-152)
+    │   └── calculate_coherence() (行 155-199)
+    ├── CorrelationFeatures::from_csi_data() (行 220-263)
+    │   └── correlation_matrix() (行 266-303)
+    └── PowerSpectralDensity::from_csi_data() (行 444-533)
+
+FeatureExtractor::extract_with_history(csi_data, history)
+    ├── extract() (上述所有)
+    └── DopplerFeatures::from_csi_history() (行 324-394)
+```
+
+### 4.4 测试覆盖
+
+| 测试函数 | 行号 | 测试目的 |
+|---------|------|---------|
+| `test_amplitude_features` | 746-756 | 幅度特征维度验证 |
+| `test_phase_features` | 758-766 | 相位特征及相干性 |
+| `test_correlation_features` | 768-786 | 相关性矩阵属性 |
+| `test_psd_features` | 788-797 | PSD 统计量验证 |
+| `test_doppler_features` | 799-805 | 多普勒特征提取 |
+| `test_feature_extractor` | 807-819 | 完整提取流程 |
+| `test_feature_extractor_with_history` | 821-836 | 含历史数据的提取 |
+| `test_individual_extraction` | 838-854 | 单独特征提取方法 |
+
+## 5. 依赖与外部交互
+
+### 5.1 外部依赖
+
+| 依赖 crate | 用途 | 版本来源 |
+|-----------|------|---------|
+| `ndarray` | 数组操作 | workspace |
+| `chrono` | 时间戳 | 0.4 |
+| `serde` | 序列化 | workspace |
+| `rustfft` | FFT 计算 | workspace |
+| `num_complex` | 复数 | workspace |
+
+### 5.2 内部依赖
+
+```rust
+// features.rs 第 6 行
+use crate::csi_processor::CsiData;
+```
+
+### 5.3 被调用方
+
+```rust
+// lib.rs 中公开导出
+pub use features::{CsiFeatures, FeatureExtractor, ...};
+
+// 被以下模块使用：
+// - motion.rs: MotionDetector 使用 CsiFeatures 进行运动分析
+```
+
+### 5.4 模块交互图
+
 ```
 features.rs
-  ├── 依赖 csi_processor::CsiData (输入)
-  ├── 被 lib.rs 导出为公共 API
-  ├── 被 motion.rs 使用 (特征输入)
-  └── 被 bvp.rs 使用 (时序特征)
+    ├── CsiData (来自 csi_processor.rs)
+    ├── rustfft (FFT 计算)
+    └── CsiFeatures
+        └── 被 motion.rs::MotionDetector 使用
+            ├── analyze_motion()
+            └── detect_human()
 ```
 
----
+## 6. 风险、边界与改进建议
 
-## 依赖与外部交互
+### 6.1 已知风险
 
-### 直接依赖
-| 依赖 | 用途 |
-|------|------|
-| `chrono` | 时间戳处理 |
-| `ndarray` | 多维数组操作 |
-| `num_complex` | 复数运算 |
-| `rustfft` | FFT 计算 |
-| `serde` | 序列化支持 |
+| 风险 | 严重程度 | 说明 |
+|------|---------|------|
+| 除零风险 | 低 | 标准差计算中已添加 1e-10 保护 |
+| 空历史数据 | 低 | DopplerFeatures 返回空结构 |
+| FFT 大小不匹配 | 中 | PSD 计算中填充/截断可能丢失信息 |
+| 内存开销 | 中 | 每个特征类型都分配新数组 |
 
-### 内部模块依赖
-```
-features.rs
-  └── use crate::csi_processor::CsiData
-```
+### 6.2 边界条件
 
-### 数据流
-```
-原始 CSI → CsiProcessor → CsiData → FeatureExtractor → CsiFeatures → ML Model
-                ↓                                        ↓
-         (预处理/清洗)                          (多维度特征)
-```
+1. **最小历史长度**: 多普勒特征需要至少 2 个样本
+2. **配置参数**:
+   - `fft_size`: 默认 128
+   - `sampling_rate`: 默认 1000.0 Hz
+   - `min_doppler_history`: 默认 10
+3. **数组维度**: 所有特征计算假设 (天线 × 子载波) 布局
 
----
+### 6.3 性能特征
 
-## 风险、边界与改进建议
+- **时间复杂度**:
+  - 幅度/相位特征: O(n_antennas × n_subcarriers)
+  - 相关性特征: O(n_antennas² × n_subcarriers)
+  - 多普勒特征: O(n_subcarriers × n_history × log(n_history))
+  - PSD: O(fft_size × log(fft_size))
 
-### 已知风险
+- **空间复杂度**: O(n_subcarriers + n_antennas² + fft_size)
 
-#### 1. 性能瓶颈：嵌套循环
-**风险**：幅度/相位特征计算使用嵌套循环，大数据量时性能差
-**代码位置**：第 40-56 行（幅度均值计算）
-**建议**：使用 `ndarray` 的轴迭代或 `rayon` 并行化
+### 6.4 改进建议
 
-#### 2. 多普勒特征仅使用第一天线
-**风险**：`DopplerFeatures::from_csi_history` 只使用 `amplitude[[0, j]]`
-**代码位置**：第 343-346 行
-**影响**：未利用多天线多样性，可能丢失信息
-**建议**：添加多天线聚合策略（平均、最大、或注意力加权）
+1. **并行化优化**
+   ```rust
+   // 当前：顺序计算各子载波
+   for j in 0..num_subcarriers { ... }
+   
+   // 建议：使用 rayon 并行
+   use rayon::prelude::*;
+   (0..num_subcarriers).into_par_iter().map(|j| { ... });
+   ```
 
-#### 3. PSD 频率分辨率限制
-**风险**：`fft_size` 固定为 128，频率分辨率可能不足
-**计算**：频率分辨率 = bandwidth / fft_size
-对于 20 MHz 带宽：20MHz / 128 ≈ 156 kHz/分箱
-**建议**：根据应用需求支持自适应 FFT 大小
+2. **内存优化**
+   - 使用对象池重用 Array1/Array2
+   - 考虑特征计算的流式处理
 
-#### 4. 相位梯度边界处理
-**风险**：`gradient` 数组长度比 `difference` 少 1，边界处理简单
-**代码位置**：第 133-141 行
-**建议**：添加更健壮的边界填充策略
+3. **特征扩展**
+   ```rust
+   // 添加时域特征
+   pub struct TemporalFeatures {
+       pub zero_crossing_rate: f64,
+       pub skewness: f64,
+       pub kurtosis: f64,
+   }
+   
+   // 添加熵特征
+   pub struct EntropyFeatures {
+       pub spectral_entropy: f64,
+       pub sample_entropy: f64,
+   }
+   ```
 
-### 边界条件处理
+4. **增量计算支持**
+   ```rust
+   pub struct IncrementalFeatureExtractor {
+       // 维护滚动统计
+       rolling_mean: Array1<f64>,
+       rolling_var: Array1<f64>,
+       history_buffer: VecDeque<CsiData>,
+   }
+   ```
 
-| 边界条件 | 当前处理 | 评估 |
-|----------|----------|------|
-| 空历史数据 | 返回 `empty()` | ✅ 良好 |
-| 历史数据不足 | 返回 `empty_with_size()` | ✅ 良好 |
-| 单样本历史 | 返回空多普勒特征 | ✅ 良好 |
-| 相位数据 < 3 点 | gradient 返回 `[0.0]` | ⚠️ 需改进 |
+5. **配置验证增强**
+   ```rust
+   impl FeatureExtractorConfig {
+       pub fn validate(&self) -> Result<(), FeatureError> {
+           if self.fft_size < 16 {
+               return Err(FeatureError::FftSizeTooSmall);
+           }
+           if self.sampling_rate <= 0.0 {
+               return Err(FeatureError::InvalidSamplingRate);
+           }
+           // ...
+       }
+   }
+   ```
 
-### 改进建议
+6. **特征选择支持**
+   ```rust
+   pub enum FeatureSelector {
+       All,
+       AmplitudeOnly,
+       PhaseOnly,
+       Custom(Vec<FeatureType>),
+   }
+   ```
 
-#### 1. 性能优化
+### 6.5 与机器学习管道的集成
+
 ```rust
-// 当前：手动循环计算均值
-for j in 0..ncols {
-    for i in 0..nrows { sum += ... }
-    mean[j] = sum / nrows;
-}
-
-// 建议：使用 ndarray 的 mean_axis
-let mean = amplitude.mean_axis(Axis(0)).unwrap();
-```
-
-#### 2. 特征工程增强
-- **时序特征**：添加滑动窗口统计（移动平均、移动方差）
-- **频域特征**：添加梅尔频谱特征（Mel-spectrogram）
-- **空间特征**：添加子载波间相关性
-- **熵特征**：添加谱熵、近似熵等复杂度指标
-
-#### 3. 配置灵活性
-```rust
-pub struct FeatureExtractorConfig {
-    // 现有字段...
+// 建议：添加特征向量展平方法
+impl CsiFeatures {
+    pub fn to_feature_vector(&self) -> Vec<f64> {
+        let mut vec = Vec::new();
+        vec.extend_from_slice(&self.amplitude.mean.to_vec());
+        vec.extend_from_slice(&self.amplitude.variance.to_vec());
+        vec.push(self.amplitude.peak);
+        vec.push(self.amplitude.rms);
+        // ... 其他特征
+        vec
+    }
     
-    // 新增
-    pub amplitude_feature_weights: Vec<f64>,
-    pub phase_feature_weights: Vec<f64>,
-    pub enable_temporal_features: bool,
-    pub window_sizes: Vec<usize>, // 多尺度分析
+    pub fn feature_names() -> Vec<String> {
+        // 返回特征名称列表，用于模型解释
+    }
 }
 ```
-
-#### 4. 特征选择/降维
-- 添加 PCA 降维支持
-- 实现基于互信息的特征选择
-- 支持特征重要性评估
-
-#### 5. 数值稳定性
-- 添加 NaN/Inf 检查
-- 实现异常值鲁棒的统计量（如中位数代替均值）
-- 添加数值范围裁剪
-
-### 测试覆盖分析
-
-当前测试：
-- ✅ 幅度特征维度验证
-- ✅ 相位特征维度验证
-- ✅ 相关性矩阵对称性
-- ✅ PSD 特征值范围
-- ✅ 多普勒特征维度
-- ✅ 完整提取流程
-- ✅ 历史数据不足处理
-
-建议添加：
-- 特征数值正确性验证（与参考实现对比）
-- 大规模数据性能测试
-- 不同 WiFi 标准数据测试
-- 特征稳定性测试（噪声敏感性）
-
-### 参考实现对比
-建议与以下实现进行对比验证：
-- Widar 2.0/3.0 官方实现
-- CSI Tool (Linux 802.11n CSI Tool)
-- Nexmon CSI Extractor
