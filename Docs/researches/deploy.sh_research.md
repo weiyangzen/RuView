@@ -1,346 +1,526 @@
 # deploy.sh 深度研究文档
 
-## 文件信息
-- **路径**: `/home/sansha/Github/RuView/deploy.sh`
-- **大小**: 9,716 bytes
-- **类型**: Bash 部署脚本
-- **用途**: WiFi-DensePose 云原生基础设施部署编排
+## 1. 场景与职责
+
+### 1.1 定位与目标
+`deploy.sh` 是 WiFi-DensePose 项目的 **AWS 云原生部署编排脚本**，负责将整个系统从代码状态部署到生产级 AWS 基础设施上。它是项目 DevOps 流程的核心入口点。
+
+### 1.2 使用场景
+- **CI/CD 集成**: 作为 GitHub Actions/GitLab CI 的部署步骤
+- **手动部署**: 运维人员手动执行完整或部分部署
+- **环境初始化**: 新环境的首次基础设施搭建
+- **监控栈部署**: 独立部署 Prometheus/Grafana/Fluentd 监控体系
+
+### 1.3 目标环境
+- **云平台**: AWS (默认 us-west-2)
+- **容器编排**: Kubernetes (EKS)
+- **基础设施即代码**: Terraform
+- **镜像仓库**: AWS ECR
+- **监控栈**: Prometheus + Grafana + Fluentd
 
 ---
 
-## 一、场景与职责
+## 2. 功能点目的
 
-### 1.1 核心定位
-`deploy.sh` 是 WiFi-DensePose 项目的**生产级云部署编排脚本**，负责将完整的 WiFi 人体姿态估计系统部署到 AWS 云基础设施。它是连接本地开发与云端生产的桥梁，实现了从代码到运行的全自动化部署流程。
+### 2.1 功能模块概览
 
-### 1.2 部署目标场景
-| 场景 | 说明 |
-|------|------|
-| **AWS EKS 集群部署** | 使用 Terraform 创建和管理 Kubernetes 集群 |
-| **容器化应用部署** | 构建 Docker 镜像并推送到 AWS ECR |
-| **监控栈部署** | 通过 Helm 部署 Prometheus + Grafana |
-| **CI/CD 集成** | 检测并配置 GitHub Actions 工作流 |
-| **健康检查** | 验证部署状态和服务可用性 |
+| 功能模块 | 函数名 | 目的 |
+|---------|--------|------|
+| 前置检查 | `check_prerequisites()` | 验证部署所需的 CLI 工具和权限 |
+| 基础设施部署 | `deploy_infrastructure()` | 使用 Terraform 创建 AWS 资源 |
+| K8s 资源部署 | `deploy_kubernetes()` | 部署应用相关的 K8s 资源 |
+| 监控栈部署 | `deploy_monitoring()` | 部署 Prometheus/Grafana/Fluentd |
+| 镜像构建推送 | `build_and_push_images()` | 构建 Docker 镜像并推送到 ECR |
+| 健康检查 | `run_health_checks()` | 验证部署后的服务状态 |
+| CI/CD 配置 | `setup_cicd()` | 检查并提示配置 CI/CD secrets |
+| 清理 | `cleanup()` | 清理临时文件 |
 
-### 1.3 执行模式
-脚本支持**模块化部署**，可通过参数指定部署范围：
+### 2.2 部署目标支持
+
+脚本支持以下部署目标（通过命令行参数指定）：
+
 ```bash
-./deploy.sh infrastructure  # 仅部署基础设施
+./deploy.sh infrastructure  # 仅部署 Terraform 基础设施
 ./deploy.sh kubernetes      # 仅部署 K8s 资源
 ./deploy.sh monitoring      # 仅部署监控栈
-./deploy.sh images          # 仅构建推送镜像
+./deploy.sh images          # 仅构建并推送镜像
 ./deploy.sh health          # 仅运行健康检查
 ./deploy.sh cicd            # 仅配置 CI/CD
-./deploy.sh all             # 全量部署（默认）
+./deploy.sh all             # 执行完整部署（默认）
 ```
 
 ---
 
-## 二、功能点目的
+## 3. 具体技术实现
 
-### 2.1 功能模块分解
+### 3.1 前置检查实现 (`check_prerequisites`)
 
-#### 2.1.1 前置检查 (`check_prerequisites`)
-**目的**: 确保执行环境具备所有必要的工具和权限
+**检查项清单**:
+```bash
+# 必需 CLI 工具
+- aws (AWS CLI)
+- kubectl (Kubernetes CLI)
+- helm (Kubernetes 包管理器)
+- terraform (基础设施即代码)
+- docker (容器运行时)
 
-**检查项**:
-- 必需 CLI 工具: `aws`, `kubectl`, `helm`, `terraform`, `docker`
-- AWS 凭证有效性: `aws sts get-caller-identity`
-- Docker 守护进程运行状态
+# 权限验证
+- AWS STS GetCallerIdentity (验证 AWS 凭证)
+- Docker daemon 运行状态
+```
 
-**失败处理**: 发现缺失工具时立即退出并提示安装命令
+**关键代码路径**:
+```bash
+# 工具检查循环
+for tool in aws kubectl helm terraform docker; do
+    if ! command -v "$tool" &> /dev/null; then
+        missing_tools+=("$tool")
+    fi
+done
 
-#### 2.1.2 基础设施部署 (`deploy_infrastructure`)
-**目的**: 使用 Terraform 创建 AWS 云资源
+# AWS 凭证检查
+if ! aws sts get-caller-identity &> /dev/null; then
+    log_error "AWS credentials not configured or invalid"
+fi
 
-**执行流程**:
-1. `terraform init` - 初始化工作目录
-2. `terraform plan` - 生成执行计划（输出到 `tfplan`）
-3. `terraform apply` - 应用计划创建资源
+# Docker daemon 检查
+if ! docker info &> /dev/null; then
+    log_error "Docker daemon is not running"
+fi
+```
+
+### 3.2 Terraform 基础设施部署 (`deploy_infrastructure`)
+
+**部署流程**:
+1. `terraform init` - 初始化 Terraform 工作区
+2. `terraform plan` - 生成执行计划并保存到 tfplan
+3. `terraform apply tfplan` - 应用计划创建资源
 4. `aws eks update-kubeconfig` - 更新本地 kubeconfig
 
-**关键配置变量**:
-- `ENVIRONMENT` (默认: production)
-- `AWS_REGION` (默认: us-west-2)
-- `PROJECT_NAME` (固定: wifi-densepose)
-
-#### 2.1.3 Kubernetes 资源部署 (`deploy_kubernetes`)
-**目的**: 在 EKS 集群上部署应用工作负载
-
-**部署清单**:
-| 资源类型 | 文件路径 | 用途 |
-|---------|---------|------|
-| Namespace | `k8s/namespace.yaml` | 创建 `wifi-densepose` 命名空间 |
-| ConfigMap | `k8s/configmap.yaml` | 应用配置 |
-| Secret | `k8s/secrets.yaml` | 敏感数据（如数据库密码）|
-| Deployment | `k8s/deployment.yaml` | 应用 Pod 定义 |
-| Service | `k8s/service.yaml` | 服务暴露 |
-| Ingress | `k8s/ingress.yaml` | 外部流量入口 |
-| HPA | `k8s/hpa.yaml` | 水平自动扩缩容 |
-
-**等待策略**: `kubectl wait --for=condition=available --timeout=300s`
-
-#### 2.1.4 监控栈部署 (`deploy_monitoring`)
-**目的**: 部署可观测性基础设施
-
-**组件**:
-- **Prometheus**: 通过 Helm 安装 `kube-prometheus-stack`
-- **Grafana**: 导入自定义仪表板 `monitoring/grafana-dashboard.json`
-- **Fluentd**: 日志收集代理
-
-**Helm 仓库**:
-- `prometheus-community`
-- `grafana`
-
-#### 2.1.5 镜像构建与推送 (`build_and_push_images`)
-**目的**: 构建应用容器镜像并推送到 AWS ECR
-
-**流程**:
-1. ECR 登录: `aws ecr get-login-password`
-2. 构建镜像: `docker build -t wifi-densepose:latest`
-3. 双标签推送:
-   - `latest` - 最新版本
-   - `$(git rev-parse --short HEAD)` - Git commit SHA
-
-**ECR 仓库格式**: `{ACCOUNT_ID}.dkr.ecr.{REGION}.amazonaws.com/wifi-densepose`
-
-#### 2.1.6 健康检查 (`run_health_checks`)
-**目的**: 验证部署成功和服务可用性
-
-**检查项**:
-- Pod 状态: `kubectl get pods`
-- Service Endpoints: `kubectl get endpoints`
-- Ingress 状态: `kubectl get ingress`
-- HTTP 健康端点: `curl http://{INGRESS_URL}/health`
-
-#### 2.1.7 CI/CD 配置 (`setup_cicd`)
-**目的**: 检测并指导 CI/CD 配置
-
-**检测内容**:
-- GitHub 仓库检测: `git remote get-url origin | grep github.com`
-- 必需 Secrets 提示: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `KUBE_CONFIG_DATA`, `ECR_REPOSITORY`
-- 工作流文件检测: `.github/workflows/ci.yml`, `.github/workflows/cd.yml`
-
----
-
-## 三、具体技术实现
-
-### 3.1 脚本结构
-
-```bash
-#!/bin/bash
-set -euo pipefail  # 严格模式：遇错退出、未定义变量报错、管道错误检测
-
-# 配置区
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_NAME="wifi-densepose"
-ENVIRONMENT="${ENVIRONMENT:-production}"  # 环境变量覆盖默认值
-AWS_REGION="${AWS_REGION:-us-west-2}"
-KUBECONFIG_PATH="${KUBECONFIG_PATH:-~/.kube/config}"
-
-# 日志函数（颜色输出）
-log_info() { echo -e "${BLUE}[INFO]${NC} $1"; }
-log_success() { echo -e "${GREEN}[SUCCESS]${NC} $1"; }
-log_warning() { echo -e "${YELLOW}[WARNING]${NC} $1"; }
-log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
-```
-
-### 3.2 关键命令与协议
-
-#### Terraform 工作流
+**关键代码路径**:
 ```bash
 cd "${SCRIPT_DIR}/terraform"
+
+# Initialize Terraform
 terraform init
-terraform plan -var="environment=${ENVIRONMENT}" -var="aws_region=${AWS_REGION}" -out=tfplan
+
+# Plan deployment
+terraform plan -var="environment=${ENVIRONMENT}" \
+    -var="aws_region=${AWS_REGION}" -out=tfplan
+
+# Apply deployment
 terraform apply tfplan
-aws eks update-kubeconfig --region "${AWS_REGION}" --name "${PROJECT_NAME}-cluster"
+
+# Update kubeconfig
+aws eks update-kubeconfig --region "${AWS_REGION}" \
+    --name "${PROJECT_NAME}-cluster"
 ```
 
-#### Helm 监控部署
+**预期 Terraform 资源** (根据脚本推断):
+- AWS EKS 集群 (`${PROJECT_NAME}-cluster`)
+- VPC 网络配置
+- IAM 角色和策略
+- ECR 镜像仓库
+- 安全组
+
+### 3.3 Kubernetes 资源部署 (`deploy_kubernetes`)
+
+**部署资源清单**:
+```yaml
+# 命名空间
+k8s/namespace.yaml          # 创建 wifi-densepose namespace
+
+# 配置和密钥
+k8s/configmap.yaml          # 应用配置 ConfigMap
+k8s/secrets.yaml            # 敏感信息 Secrets
+
+# 应用工作负载
+k8s/deployment.yaml         # 应用 Deployment
+k8s/service.yaml            # 服务 Service
+k8s/ingress.yaml            # 入口 Ingress
+k8s/hpa.yaml                # 水平自动伸缩 HPA
+```
+
+**关键代码路径**:
 ```bash
+# Create namespaces
+kubectl apply -f k8s/namespace.yaml
+
+# Deploy ConfigMaps and Secrets
+kubectl apply -f k8s/configmap.yaml
+kubectl apply -f k8s/secrets.yaml
+
+# Deploy application
+kubectl apply -f k8s/deployment.yaml
+kubectl apply -f k8s/service.yaml
+kubectl apply -f k8s/ingress.yaml
+kubectl apply -f k8s/hpa.yaml
+
+# Wait for deployment
+kubectl wait --for=condition=available --timeout=300s \
+    deployment/wifi-densepose -n wifi-densepose
+```
+
+### 3.4 监控栈部署 (`deploy_monitoring`)
+
+**监控组件**:
+1. **Prometheus** - 指标收集和存储
+2. **Grafana** - 可视化仪表板
+3. **Fluentd** - 日志收集
+
+**关键代码路径**:
+```bash
+# Add Helm repositories
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
 helm repo add grafana https://grafana.github.io/helm-charts
 helm repo update
 
+# Create monitoring namespace
+kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+
+# Deploy Prometheus
 helm upgrade --install prometheus prometheus-community/kube-prometheus-stack \
     --namespace monitoring \
     --values monitoring/prometheus-values.yaml \
     --wait
+
+# Deploy Grafana dashboard
+kubectl create configmap grafana-dashboard \
+    --from-file=monitoring/grafana-dashboard.json \
+    --namespace monitoring \
+    --dry-run=client -o yaml | kubectl apply -f -
+
+# Deploy Fluentd
+kubectl apply -f logging/fluentd-config.yml
 ```
 
-#### ECR 镜像推送
-```bash
-aws ecr get-login-password --region "${AWS_REGION}" | \
-    docker login --username AWS --password-stdin "${ECR_REPO}"
+### 3.5 镜像构建与推送 (`build_and_push_images`)
 
+**流程**:
+1. 获取 ECR 登录令牌
+2. 构建 Docker 镜像
+3. 打标签 (latest + git commit hash)
+4. 推送到 ECR
+
+**关键代码路径**:
+```bash
+# Get ECR login token
+aws ecr get-login-password --region "${AWS_REGION}" | \
+    docker login --username AWS --password-stdin \
+    "$(aws sts get-caller-identity --query Account --output text).dkr.ecr.${AWS_REGION}.amazonaws.com"
+
+# Build application image
 docker build -t "${PROJECT_NAME}:latest" .
+
+# Tag and push to ECR
+local ecr_repo="$(aws sts get-caller-identity --query Account --output text).dkr.ecr.${AWS_REGION}.amazonaws.com/${PROJECT_NAME}"
 docker tag "${PROJECT_NAME}:latest" "${ecr_repo}:latest"
 docker tag "${PROJECT_NAME}:latest" "${ecr_repo}:$(git rev-parse --short HEAD)"
+
 docker push "${ecr_repo}:latest"
 docker push "${ecr_repo}:$(git rev-parse --short HEAD)"
 ```
 
-### 3.3 错误处理机制
+### 3.6 健康检查 (`run_health_checks`)
 
-| 机制 | 实现 |
-|------|------|
-| 严格模式 | `set -euo pipefail` |
-| 清理陷阱 | `trap cleanup EXIT` |
-| 错误日志 | 彩色分级日志输出 |
-| 前置检查 | 工具、凭证、服务状态验证 |
+**检查项**:
+```bash
+# Pod 状态
+kubectl get pods -n wifi-densepose
+
+# 服务端点
+kubectl get endpoints -n wifi-densepose
+
+# Ingress 状态
+kubectl get ingress -n wifi-densepose
+
+# 应用健康端点测试
+curl -f "http://${app_url}/health"
+```
+
+### 3.7 主函数流程控制 (`main`)
+
+```bash
+main() {
+    log_info "Starting WiFi-DensePose deployment..."
+    
+    # Set trap for cleanup
+    trap cleanup EXIT
+    
+    # Run deployment steps
+    check_prerequisites
+    
+    case "${1:-all}" in
+        "infrastructure") deploy_infrastructure ;;
+        "kubernetes")     deploy_kubernetes ;;
+        "monitoring")     deploy_monitoring ;;
+        "images")         build_and_push_images ;;
+        "health")         run_health_checks ;;
+        "cicd")           setup_cicd ;;
+        "all")
+            deploy_infrastructure
+            build_and_push_images
+            deploy_kubernetes
+            deploy_monitoring
+            setup_cicd
+            run_health_checks
+            ;;
+        *)
+            log_error "Unknown deployment target: $1"
+            exit 1
+            ;;
+    esac
+}
+```
 
 ---
 
-## 四、关键代码路径与文件引用
+## 4. 关键代码路径与文件引用
 
-### 4.1 外部依赖文件
-
-| 文件路径 | 用途 | 是否必需 |
-|---------|------|---------|
-| `terraform/` | Terraform 配置目录 | 是（infrastructure 模式）|
-| `k8s/namespace.yaml` | K8s 命名空间定义 | 是 |
-| `k8s/configmap.yaml` | K8s 配置映射 | 是 |
-| `k8s/secrets.yaml` | K8s 密钥 | 是 |
-| `k8s/deployment.yaml` | K8s 部署定义 | 是 |
-| `k8s/service.yaml` | K8s 服务定义 | 是 |
-| `k8s/ingress.yaml` | K8s 入口定义 | 是 |
-| `k8s/hpa.yaml` | K8s 自动扩缩容 | 是 |
-| `monitoring/prometheus-values.yaml` | Prometheus 配置 | 是（monitoring 模式）|
-| `monitoring/grafana-dashboard.json` | Grafana 仪表板 | 是（monitoring 模式）|
-| `logging/fluentd-config.yml` | Fluentd 配置 | 是（monitoring 模式）|
-| `Dockerfile` | 容器构建定义 | 是（images 模式）|
-
-### 4.2 调用关系图
+### 4.1 脚本内部结构
 
 ```
 deploy.sh
-├── check_prerequisites()
-│   ├── aws (CLI)
-│   ├── kubectl (CLI)
-│   ├── helm (CLI)
-│   ├── terraform (CLI)
-│   └── docker (CLI)
-├── deploy_infrastructure()
-│   └── terraform/
-├── deploy_kubernetes()
-│   └── k8s/*.yaml
-├── deploy_monitoring()
-│   ├── helm -> prometheus-community/kube-prometheus-stack
-│   ├── monitoring/grafana-dashboard.json
-│   └── logging/fluentd-config.yml
-├── build_and_push_images()
-│   ├── Dockerfile
-│   └── AWS ECR
-├── run_health_checks()
-│   └── kubectl -> Ingress/Service/Pod
-└── setup_cicd()
-    └── .github/workflows/
+├── 配置区域 (行 8-20)
+│   ├── SCRIPT_DIR      # 脚本所在目录
+│   ├── PROJECT_NAME    # 项目名称
+│   ├── ENVIRONMENT     # 部署环境
+│   ├── AWS_REGION      # AWS 区域
+│   └── KUBECONFIG_PATH # kubeconfig 路径
+│
+├── 日志函数 (行 22-37)
+│   ├── log_info()      # 蓝色信息日志
+│   ├── log_success()   # 绿色成功日志
+│   ├── log_warning()   # 黄色警告日志
+│   └── log_error()     # 红色错误日志
+│
+├── 功能函数 (行 39-245)
+│   ├── check_prerequisites()    # 行 39-73
+│   ├── deploy_infrastructure()  # 行 75-99
+│   ├── deploy_kubernetes()      # 行 101-126
+│   ├── deploy_monitoring()      # 行 128-160
+│   ├── build_and_push_images()  # 行 162-183
+│   ├── run_health_checks()      # 行 185-215
+│   ├── setup_cicd()             # 行 217-245
+│   └── cleanup()                # 行 247-251
+│
+└── 主函数 (行 253-319)
+    └── main()            # 入口函数
 ```
+
+### 4.2 外部依赖文件
+
+| 文件路径 | 用途 | 必需 |
+|---------|------|------|
+| `terraform/` | Terraform 配置文件目录 | 是 (infrastructure 目标) |
+| `k8s/namespace.yaml` | K8s 命名空间定义 | 是 (kubernetes 目标) |
+| `k8s/configmap.yaml` | K8s ConfigMap 定义 | 是 (kubernetes 目标) |
+| `k8s/secrets.yaml` | K8s Secrets 定义 | 是 (kubernetes 目标) |
+| `k8s/deployment.yaml` | K8s Deployment 定义 | 是 (kubernetes 目标) |
+| `k8s/service.yaml` | K8s Service 定义 | 是 (kubernetes 目标) |
+| `k8s/ingress.yaml` | K8s Ingress 定义 | 是 (kubernetes 目标) |
+| `k8s/hpa.yaml` | K8s HPA 定义 | 是 (kubernetes 目标) |
+| `monitoring/prometheus-values.yaml` | Prometheus Helm values | 是 (monitoring 目标) |
+| `monitoring/grafana-dashboard.json` | Grafana 仪表板配置 | 是 (monitoring 目标) |
+| `logging/fluentd-config.yml` | Fluentd 配置 | 是 (monitoring 目标) |
+| `Dockerfile` | Docker 镜像构建定义 | 是 (images 目标) |
+| `.github/workflows/ci.yml` | GitHub Actions CI | 否 (cicd 目标检查) |
+| `.github/workflows/cd.yml` | GitHub Actions CD | 否 (cicd 目标检查) |
+| `.gitlab-ci.yml` | GitLab CI 配置 | 否 (cicd 目标检查) |
 
 ---
 
-## 五、依赖与外部交互
+## 5. 依赖与外部交互
 
-### 5.1 外部系统依赖
+### 5.1 外部 CLI 工具依赖
 
-| 系统 | 用途 | 认证方式 |
-|------|------|---------|
-| **AWS** | EKS、ECR、IAM | 环境变量 / `~/.aws/credentials` |
-| **Docker Hub** | 基础镜像拉取 | 匿名或配置凭证 |
-| **Helm Charts** | Prometheus/Grafana | HTTPS 公网访问 |
-| **GitHub** | CI/CD 配置检测 | 本地 Git 配置 |
+| 工具 | 最低版本 | 用途 |
+|------|---------|------|
+| aws-cli | 未指定 | AWS API 调用 |
+| kubectl | 未指定 | Kubernetes 集群操作 |
+| helm | 未指定 | Kubernetes 包管理 |
+| terraform | 未指定 | 基础设施即代码 |
+| docker | 未指定 | 容器构建和推送 |
 
-### 5.2 环境变量
+### 5.2 AWS 服务依赖
+
+| 服务 | 用途 |
+|------|------|
+| EKS | Kubernetes 集群托管 |
+| ECR | 容器镜像仓库 |
+| STS | 身份验证验证 |
+| VPC | 网络基础设施 |
+| IAM | 权限管理 |
+
+### 5.3 Helm Chart 依赖
+
+| Chart | 仓库 | 用途 |
+|-------|------|------|
+| kube-prometheus-stack | prometheus-community | Prometheus + Grafana |
+
+### 5.4 环境变量
 
 | 变量名 | 默认值 | 说明 |
 |--------|--------|------|
-| `ENVIRONMENT` | `production` | 部署环境标识 |
+| `ENVIRONMENT` | `production` | 部署环境 |
 | `AWS_REGION` | `us-west-2` | AWS 区域 |
 | `KUBECONFIG_PATH` | `~/.kube/config` | kubeconfig 路径 |
 
-### 5.3 端口暴露
-
-| 服务 | 端口 | 协议 |
-|------|------|------|
-| HTTP API | 80/443 | TCP |
-| Grafana | 3000 | TCP |
-| Prometheus | 9090 | TCP |
-
 ---
 
-## 六、风险、边界与改进建议
+## 6. 风险、边界与改进建议
 
 ### 6.1 已知风险
 
-#### 高风险
-| 风险 | 影响 | 缓解措施 |
-|------|------|---------|
-| AWS 凭证泄露 | 云资源被恶意操作 | 使用 IAM Role / STS 临时凭证 |
-| Terraform 状态冲突 | 基础设施损坏 | 使用远程状态后端（S3 + DynamoDB）|
-| 生产环境误操作 | 服务中断 | 增加 `ENVIRONMENT` 二次确认 |
+#### 风险 1: 缺少 Terraform 和 K8s 配置文件
+**描述**: 脚本引用了 `terraform/` 和 `k8s/` 目录下的文件，但这些文件在仓库中不存在。
+**影响**: 部署会失败
+**缓解措施**: 需要创建这些配置文件
 
-#### 中风险
-| 风险 | 影响 | 缓解措施 |
-|------|------|---------|
-| 镜像标签冲突 | 版本回滚困难 | 强制使用 Git SHA 标签 |
-| Helm Chart 版本漂移 | 配置不一致 | 锁定 Chart 版本号 |
-| 健康检查假阳性 | 故障未及时发现 | 增加多维度探针 |
+#### 风险 2: 硬编码的项目名称和命名空间
+**描述**: `PROJECT_NAME="wifi-densepose"` 和 `wifi-densepose` namespace 硬编码
+**影响**: 难以支持多项目部署
+**缓解措施**: 通过环境变量或配置文件参数化
 
-### 6.2 边界限制
+#### 风险 3: 没有回滚机制
+**描述**: 部署失败后没有自动回滚逻辑
+**影响**: 可能导致环境处于不一致状态
+**缓解措施**: 添加 `terraform destroy` 和 `kubectl delete` 回滚命令
 
-1. **云平台锁定**: 当前仅支持 AWS，未抽象多云接口
-2. **K8s 发行版锁定**: 针对 EKS 优化，其他发行版可能需要调整
-3. **单区域部署**: 未实现多区域灾备
-4. **无状态优先**: 有状态服务（数据库）需要额外配置
+#### 风险 4: ECR 仓库可能不存在
+**描述**: 脚本假设 ECR 仓库已存在
+**影响**: 首次部署时镜像推送会失败
+**缓解措施**: 在脚本中添加 `aws ecr create-repository` 检查
+
+#### 风险 5: 没有资源限制检查
+**描述**: 没有检查 AWS 配额、磁盘空间等资源限制
+**影响**: 部署可能因资源不足而失败
+**缓解措施**: 添加前置资源检查
+
+### 6.2 边界条件
+
+| 边界条件 | 当前行为 | 建议 |
+|---------|---------|------|
+| 部分部署目标失败 | 脚本退出 (set -e) | 添加 `--continue-on-error` 选项 |
+| Ingress 未就绪 | 健康检查警告 | 增加等待重试逻辑 |
+| Git 仓库不存在 | CI/CD 配置跳过 | 添加明确错误提示 |
+| 镜像构建失败 | 脚本退出 | 添加构建日志收集 |
 
 ### 6.3 改进建议
 
-#### 短期（1-2 周）
-1. **增加 dry-run 模式**: `terraform plan` 仅预览不执行
-2. **增加回滚功能**: 保存部署历史，支持快速回滚
-3. **Secrets 管理**: 集成 AWS Secrets Manager 或 Vault
-
-#### 中期（1-2 月）
-1. **多云抽象**: 提取云厂商无关的接口层
-2. **GitOps 集成**: 支持 ArgoCD / Flux 声明式部署
-3. **蓝绿部署**: 实现零停机发布
-
-#### 长期（3-6 月）
-1. **IaC 模块化**: 将 Terraform 拆分为可复用模块
-2. **成本优化**: 集成 Spot 实例、自动扩缩容策略
-3. **安全加固**: 实现 Pod Security Standards、Network Policies
-
-### 6.4 代码质量建议
-
+#### 建议 1: 添加配置验证
 ```bash
-# 当前: 缺少输入验证
-# 建议: 增加参数校验
-validate_environment() {
-    local env="$1"
-    case "$env" in
-        development|staging|production) return 0 ;;
-        *) log_error "Invalid environment: $env"; exit 1 ;;
-    esac
-}
-
-# 当前: 硬编码超时
-# 建议: 可配置化
-KUBECTL_WAIT_TIMEOUT="${KUBECTL_WAIT_TIMEOUT:-300s}"
-
-# 当前: 单点失败即退出
-# 建议: 增加重试机制
-retry_command() {
-    local max_attempts="$1"
-    local cmd="${@:2}"
-    # 实现带退避的重试逻辑
+validate_configs() {
+    # 验证 Terraform 配置存在
+    if [ ! -d "${SCRIPT_DIR}/terraform" ]; then
+        log_error "Terraform directory not found"
+        exit 1
+    fi
+    
+    # 验证 K8s 配置存在
+    for file in namespace configmap secrets deployment service ingress hpa; do
+        if [ ! -f "${SCRIPT_DIR}/k8s/${file}.yaml" ]; then
+            log_warning "k8s/${file}.yaml not found"
+        fi
+    done
 }
 ```
 
+#### 建议 2: 添加部署状态保存
+```bash
+# 在部署前保存当前状态
+save_deployment_state() {
+    local state_file="${SCRIPT_DIR}/.deploy-state-$(date +%Y%m%d-%H%M%S).json"
+    kubectl get all -n wifi-densepose -o json > "${state_file}" 2>/dev/null || true
+    echo "State saved to ${state_file}"
+}
+```
+
+#### 建议 3: 添加 ECR 仓库创建
+```bash
+create_ecr_repository_if_needed() {
+    local repo_name="$1"
+    local account_id=$(aws sts get-caller-identity --query Account --output text)
+    local region="${AWS_REGION}"
+    
+    if ! aws ecr describe-repositories --repository-names "${repo_name}" &>/dev/null; then
+        log_info "Creating ECR repository: ${repo_name}"
+        aws ecr create-repository --repository-name "${repo_name}"
+    fi
+}
+```
+
+#### 建议 4: 添加详细的部署报告
+```bash
+generate_deployment_report() {
+    local report_file="${SCRIPT_DIR}/deploy-report-$(date +%Y%m%d-%H%M%S).md"
+    
+    cat > "${report_file}" << EOF
+# Deployment Report
+
+- **Timestamp**: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+- **Environment**: ${ENVIRONMENT}
+- **AWS Region**: ${AWS_REGION}
+- **Git Commit**: $(git rev-parse --short HEAD 2>/dev/null || echo "N/A")
+
+## Resources Deployed
+
+### Kubernetes
+$(kubectl get all -n wifi-densepose 2>/dev/null || echo "Failed to get resources")
+
+### Ingress
+$(kubectl get ingress -n wifi-densepose 2>/dev/null || echo "N/A")
+
+## Health Check Results
+$(curl -s "http://${app_url}/health" 2>/dev/null || echo "Health check failed")
+EOF
+    
+    log_info "Deployment report saved to ${report_file}"
+}
+```
+
+#### 建议 5: 支持 dry-run 模式
+```bash
+DRY_RUN=false
+
+if [ "$DRY_RUN" = true ]; then
+    TERRAFORM_OPTS="-dry-run"
+    KUBECTL_OPTS="--dry-run=client"
+else
+    TERRAFORM_OPTS=""
+    KUBECTL_OPTS=""
+fi
+```
+
+### 6.4 安全建议
+
+1. **Secrets 管理**: 当前使用 `k8s/secrets.yaml`，建议使用 AWS Secrets Manager 或 External Secrets Operator
+2. **最小权限**: 确保 AWS IAM 角色遵循最小权限原则
+3. **镜像扫描**: 在推送 ECR 前添加镜像安全扫描
+4. **网络策略**: 添加 Kubernetes NetworkPolicy 限制 Pod 间通信
+
 ---
 
-## 七、相关文档链接
+## 7. 相关文件索引
 
-- [AWS EKS 文档](https://docs.aws.amazon.com/eks/)
-- [Terraform AWS Provider](https://registry.terraform.io/providers/hashicorp/aws/)
-- [Helm 官方文档](https://helm.sh/docs/)
-- [Kubernetes 部署最佳实践](https://kubernetes.io/docs/concepts/cluster-administration/manage-deployment/)
+### 7.1 调用方
+- `.github/workflows/cd.yml` (如果存在) - CI/CD 调用
+- `.gitlab-ci.yml` (如果存在) - GitLab CI 调用
+- 运维人员手动执行
+
+### 7.2 被调用方/依赖
+- `terraform/` 目录 - 基础设施定义
+- `k8s/` 目录 - Kubernetes 资源定义
+- `monitoring/` 目录 - 监控配置
+- `logging/` 目录 - 日志配置
+- `Dockerfile` - 容器构建定义
+
+### 7.3 相关脚本
+- `install.sh` - 本地安装脚本
+- `verify` - 验证脚本
+- `Makefile` - 构建编排
+
+---
+
+*文档生成时间: 2026-04-05*
+*研究对象版本: deploy.sh (9716 bytes)*
