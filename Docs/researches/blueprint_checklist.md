@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:04:52 +0800
+Generated at: 2026-04-05 06:04:57 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -335,8 +335,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/display_ui.h
 - [ ] [FILE] firmware/esp32-csi-node/main/edge_processing.c
 - [x] [FILE] firmware/esp32-csi-node/main/edge_processing.h
-- [ ] [FILE] firmware/esp32-csi-node/main/idf_component.yml
-- [ ] [FILE] firmware/esp32-csi-node/main/lv_conf.h
+- [x] [FILE] firmware/esp32-csi-node/main/idf_component.yml
+- [x] [FILE] firmware/esp32-csi-node/main/lv_conf.h
 - [x] [FILE] firmware/esp32-csi-node/main/main.c
 - [x] [FILE] firmware/esp32-csi-node/main/mmwave_sensor.c
 - [x] [FILE] firmware/esp32-csi-node/main/mmwave_sensor.h
@@ -346,8 +346,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/nvs_config.h
 - [x] [FILE] firmware/esp32-csi-node/main/ota_update.c
 - [x] [FILE] firmware/esp32-csi-node/main/ota_update.h
-- [ ] [FILE] firmware/esp32-csi-node/main/power_mgmt.c
-- [ ] [FILE] firmware/esp32-csi-node/main/power_mgmt.h
+- [x] [FILE] firmware/esp32-csi-node/main/power_mgmt.c
+- [x] [FILE] firmware/esp32-csi-node/main/power_mgmt.h
 - [ ] [FILE] firmware/esp32-csi-node/main/rvf_parser.c
 - [ ] [FILE] firmware/esp32-csi-node/main/rvf_parser.h
 - [x] [FILE] firmware/esp32-csi-node/main/stream_sender.c
@@ -374,8 +374,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/freertos/FreeRTOS.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/freertos/task.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/nvs.h
-- [ ] [FILE] firmware/esp32-csi-node/test/stubs/nvs_flash.h
-- [ ] [FILE] firmware/esp32-csi-node/test/stubs/sdkconfig.h
+- [x] [FILE] firmware/esp32-csi-node/test/stubs/nvs_flash.h
+- [x] [FILE] firmware/esp32-csi-node/test/stubs/sdkconfig.h
 - [x] [FILE] firmware/esp32-hello-world/main/main.c
 - [x] [FILE] install.sh
 - [x] [FILE] logging/fluentd-config.yml
@@ -387,7 +387,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] references/chart_script.py
 - [x] [FILE] references/script.py
 - [x] [FILE] references/script_1.py
-- [ ] [FILE] references/script_2.py
+- [x] [FILE] references/script_2.py
 - [ ] [FILE] references/script_3.py
 - [ ] [FILE] references/script_4.py
 - [ ] [FILE] references/script_5.py
@@ -403,8 +403,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/Cargo.toml
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/analyze.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/export.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/analyze.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/export.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/info.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/mincut.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/mod.rs
@@ -413,8 +413,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/witness.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/main.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/Cargo.toml
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/brain.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/embedding.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/brain.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/embedding.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/error.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/graph.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/lib.rs
