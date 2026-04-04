@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:03:02 +0800
+Generated at: 2026-04-05 06:03:07 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -334,7 +334,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/display_ui.c
 - [x] [FILE] firmware/esp32-csi-node/main/display_ui.h
 - [ ] [FILE] firmware/esp32-csi-node/main/edge_processing.c
-- [ ] [FILE] firmware/esp32-csi-node/main/edge_processing.h
+- [x] [FILE] firmware/esp32-csi-node/main/edge_processing.h
 - [ ] [FILE] firmware/esp32-csi-node/main/idf_component.yml
 - [ ] [FILE] firmware/esp32-csi-node/main/lv_conf.h
 - [x] [FILE] firmware/esp32-csi-node/main/main.c
