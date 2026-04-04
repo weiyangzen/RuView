@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:03:28 +0800
+Generated at: 2026-04-05 07:03:33 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -719,7 +719,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/ruvsense/phase_align.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/ruvsense/pose_tracker.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/ruvsense/temporal_gesture.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/ruvsense/tomography.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/ruvsense/tomography.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/spectrogram.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/src/subcarrier_selection.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-signal/tests/validation_test.rs
@@ -732,7 +732,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/domain.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/error.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/eval.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/geometry.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/geometry.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/lib.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/losses.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/metrics.rs
