@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:40:55 +0800
+Generated at: 2026-04-05 07:41:01 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -945,11 +945,11 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/components/body-model.js
 - [x] [FILE] ui/components/dashboard-hud.js
 - [x] [FILE] ui/components/environment.js
-- [ ] [FILE] ui/components/gaussian-splats.js
+- [x] [FILE] ui/components/gaussian-splats.js
 - [ ] [FILE] ui/components/scene.js
 - [x] [FILE] ui/components/signal-viz.js
 - [x] [FILE] ui/config/api.config.js
-- [ ] [FILE] ui/mobile/.eslintrc.js
+- [x] [FILE] ui/mobile/.eslintrc.js
 - [x] [FILE] ui/mobile/App.tsx
 - [ ] [FILE] ui/mobile/app.config.ts
 - [x] [FILE] ui/mobile/app.json
@@ -957,7 +957,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/e2e/.maestro/config.yaml
 - [x] [FILE] ui/mobile/e2e/live_screen.yaml
 - [x] [FILE] ui/mobile/e2e/mat_screen.yaml
-- [ ] [FILE] ui/mobile/e2e/offline_fallback.yaml
+- [x] [FILE] ui/mobile/e2e/offline_fallback.yaml
 - [ ] [FILE] ui/mobile/e2e/settings_screen.yaml
 - [ ] [FILE] ui/mobile/e2e/vitals_screen.yaml
 - [ ] [FILE] ui/mobile/e2e/zones_screen.yaml
@@ -969,19 +969,19 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/metro.config.js
 - [x] [FILE] ui/mobile/package-lock.json
 - [x] [FILE] ui/mobile/package.json
-- [ ] [FILE] ui/mobile/src/__tests__/__mocks__/getBundleUrl.js
+- [x] [FILE] ui/mobile/src/__tests__/__mocks__/getBundleUrl.js
 - [ ] [FILE] ui/mobile/src/__tests__/__mocks__/importMetaRegistry.js
 - [x] [FILE] ui/mobile/src/__tests__/components/ConnectionBanner.test.tsx
-- [ ] [FILE] ui/mobile/src/__tests__/components/GaugeArc.test.tsx
-- [ ] [FILE] ui/mobile/src/__tests__/components/HudOverlay.test.tsx
-- [ ] [FILE] ui/mobile/src/__tests__/components/OccupancyGrid.test.tsx
+- [x] [FILE] ui/mobile/src/__tests__/components/GaugeArc.test.tsx
+- [x] [FILE] ui/mobile/src/__tests__/components/HudOverlay.test.tsx
+- [x] [FILE] ui/mobile/src/__tests__/components/OccupancyGrid.test.tsx
 - [ ] [FILE] ui/mobile/src/__tests__/components/SignalBar.test.tsx
 - [ ] [FILE] ui/mobile/src/__tests__/components/SparklineChart.test.tsx
 - [ ] [FILE] ui/mobile/src/__tests__/components/StatusDot.test.tsx
-- [ ] [FILE] ui/mobile/src/__tests__/hooks/usePoseStream.test.ts
+- [x] [FILE] ui/mobile/src/__tests__/hooks/usePoseStream.test.ts
 - [ ] [FILE] ui/mobile/src/__tests__/hooks/useRssiScanner.test.ts
 - [ ] [FILE] ui/mobile/src/__tests__/hooks/useServerReachability.test.ts
-- [ ] [FILE] ui/mobile/src/__tests__/screens/LiveScreen.test.tsx
+- [x] [FILE] ui/mobile/src/__tests__/screens/LiveScreen.test.tsx
 - [ ] [FILE] ui/mobile/src/__tests__/screens/MATScreen.test.tsx
 - [ ] [FILE] ui/mobile/src/__tests__/screens/SettingsScreen.test.tsx
 - [ ] [FILE] ui/mobile/src/__tests__/screens/VitalsScreen.test.tsx
