@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 04:16:48 +0800
+Generated at: 2026-04-05 04:16:53 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -71,10 +71,10 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-mincut/src
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-sensor
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-sensor/src
-- [ ] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-signal
+- [x] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-signal
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-signal/benches
-- [ ] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-signal/src
-- [ ] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-viz
+- [x] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-signal/src
+- [x] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-viz
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-viz/src
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-wasm
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-wasm/src
