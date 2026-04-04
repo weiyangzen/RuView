@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:31:56 +0800
+Generated at: 2026-04-05 07:32:51 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -872,7 +872,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_iv.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_v.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_vi.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/types.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/types.rs
 - [x] [FILE] scripts/apnea-detector.js
 - [x] [FILE] scripts/benchmark-model.py
 - [x] [FILE] scripts/benchmark-rf-scan.js
