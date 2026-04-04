@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:42:12 +0800
+Generated at: 2026-04-05 07:42:17 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -958,7 +958,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/e2e/live_screen.yaml
 - [x] [FILE] ui/mobile/e2e/mat_screen.yaml
 - [x] [FILE] ui/mobile/e2e/offline_fallback.yaml
-- [ ] [FILE] ui/mobile/e2e/settings_screen.yaml
+- [x] [FILE] ui/mobile/e2e/settings_screen.yaml
 - [ ] [FILE] ui/mobile/e2e/vitals_screen.yaml
 - [ ] [FILE] ui/mobile/e2e/zones_screen.yaml
 - [x] [FILE] ui/mobile/eas.json
@@ -976,11 +976,11 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/__tests__/components/HudOverlay.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/components/OccupancyGrid.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/components/SignalBar.test.tsx
-- [ ] [FILE] ui/mobile/src/__tests__/components/SparklineChart.test.tsx
+- [x] [FILE] ui/mobile/src/__tests__/components/SparklineChart.test.tsx
 - [ ] [FILE] ui/mobile/src/__tests__/components/StatusDot.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/hooks/usePoseStream.test.ts
 - [x] [FILE] ui/mobile/src/__tests__/hooks/useRssiScanner.test.ts
-- [ ] [FILE] ui/mobile/src/__tests__/hooks/useServerReachability.test.ts
+- [x] [FILE] ui/mobile/src/__tests__/hooks/useServerReachability.test.ts
 - [x] [FILE] ui/mobile/src/__tests__/screens/LiveScreen.test.tsx
 - [x] [FILE] ui/mobile/src/__tests__/screens/MATScreen.test.tsx
 - [ ] [FILE] ui/mobile/src/__tests__/screens/SettingsScreen.test.tsx
