@@ -1,341 +1,246 @@
-# @tauri-apps_api_event.js 研究文档
-
-## 文件信息
-- **路径**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/@tauri-apps_api_event.js`
-- **大小**: 2,346 bytes
-- **类型**: Vite 预编译依赖模块 (ES Module)
-- **来源**: `@tauri-apps/api/event`
-
----
+# @tauri-apps/api/event.js 研究文档
 
 ## 场景与职责
 
-该文件是 Vite 对 `@tauri-apps/api/event` 包的预编译输出，提供 Tauri 桌面应用的事件系统支持。在 RuView Desktop UI 中承担以下职责：
+本文件是 Vite 预构建缓存文件，对应 `@tauri-apps/api/event` 模块。提供 Tauri 应用的事件系统功能，支持前端与后端之间的事件发布/订阅通信。
 
-1. **窗口事件监听**: 监听窗口状态变化（大小调整、移动、聚焦等）
-2. **拖放事件处理**: 支持文件拖放交互（drag-enter, drag-drop 等）
-3. **自定义事件通信**: 提供应用内组件间及前后端间的事件发射/监听机制
-4. **主题变化响应**: 监听系统主题变化事件
-
-虽然当前 RuView 代码中未直接导入该模块，但作为 Tauri 事件系统的基础设施，它可能被以下场景使用：
-- 窗口状态管理（最大化/最小化响应）
-- 文件拖放功能（如固件文件上传）
-- 系统主题适配
-
----
+**核心职责**：
+- 实现 Tauri 事件总线机制
+- 支持前端监听后端发出的事件
+- 支持前端向后端或其他窗口发送事件
+- 管理窗口生命周期事件（resize、move、focus 等）
 
 ## 功能点目的
 
-### 1. TauriEvent 枚举
-定义 Tauri 内置事件类型常量：
+### 1. TauriEvent 枚举（预定义事件）
+
+定义了 Tauri 框架级事件常量，用于监听窗口和 WebView 状态变化：
 
 | 事件常量 | 值 | 触发场景 |
 |----------|-----|----------|
-| `WINDOW_RESIZED` | `"tauri://resize"` | 窗口大小改变 |
-| `WINDOW_MOVED` | `"tauri://move"` | 窗口位置移动 |
-| `WINDOW_CLOSE_REQUESTED` | `"tauri://close-requested"` | 用户请求关闭窗口 |
-| `WINDOW_DESTROYED` | `"tauri://destroyed"` | 窗口已销毁 |
-| `WINDOW_FOCUS` | `"tauri://focus"` | 窗口获得焦点 |
-| `WINDOW_BLUR` | `"tauri://blur"` | 窗口失去焦点 |
-| `WINDOW_SCALE_FACTOR_CHANGED` | `"tauri://scale-change"` | DPI/缩放比例变化 |
-| `WINDOW_THEME_CHANGED` | `"tauri://theme-changed"` | 系统主题变化 |
-| `WINDOW_CREATED` | `"tauri://window-created"` | 新窗口创建 |
-| `WEBVIEW_CREATED` | `"tauri://webview-created"` | WebView 创建 |
-| `DRAG_ENTER` | `"tauri://drag-enter"` | 拖拽进入窗口 |
-| `DRAG_OVER` | `"tauri://drag-over"` | 拖拽在窗口上方移动 |
-| `DRAG_DROP` | `"tauri://drag-drop"` | 拖拽释放 |
-| `DRAG_LEAVE` | `"tauri://drag-leave"` | 拖拽离开窗口 |
+| `WINDOW_RESIZED` | `tauri://resize` | 窗口大小改变 |
+| `WINDOW_MOVED` | `tauri://move` | 窗口位置移动 |
+| `WINDOW_CLOSE_REQUESTED` | `tauri://close-requested` | 请求关闭窗口 |
+| `WINDOW_DESTROYED` | `tauri://destroyed` | 窗口已销毁 |
+| `WINDOW_FOCUS` | `tauri://focus` | 窗口获得焦点 |
+| `WINDOW_BLUR` | `tauri://blur` | 窗口失去焦点 |
+| `WINDOW_SCALE_FACTOR_CHANGED` | `tauri://scale-change` | DPI 缩放变化 |
+| `WINDOW_THEME_CHANGED` | `tauri://theme-changed` | 系统主题切换 |
+| `WINDOW_CREATED` | `tauri://window-created` | 新窗口创建 |
+| `WEBVIEW_CREATED` | `tauri://webview-created` | 新 WebView 创建 |
+| `DRAG_ENTER` | `tauri://drag-enter` | 拖放进入窗口 |
+| `DRAG_OVER` | `tauri://drag-over` | 拖放悬停 |
+| `DRAG_DROP` | `tauri://drag-drop` | 拖放释放 |
+| `DRAG_LEAVE` | `tauri://drag-leave` | 拖放离开 |
 
 ### 2. 核心函数
 
-#### `listen(event, handler, options)`
-- **用途**: 监听指定事件
-- **参数**:
-  - `event`: 事件名称（字符串）
-  - `handler`: 事件处理函数
-  - `options?`: 配置选项，可指定目标窗口
-- **返回值**: `Promise<() => Promise<void>>` - 取消监听函数
-
-#### `once(event, handler, options)`
-- **用途**: 监听事件一次，触发后自动取消
-- **实现**: 内部调用 `listen`，在回调中执行 `_unlisten`
-
-#### `emit(event, payload)`
-- **用途**: 向所有监听器发射事件
-- **参数**:
-  - `event`: 事件名称
-  - `payload`: 事件数据负载
-
-#### `emitTo(target, event, payload)`
-- **用途**: 向指定目标发射事件
-- **参数**:
-  - `target`: 目标标识（字符串标签或目标对象）
-  - `event`: 事件名称
-  - `payload`: 事件数据负载
-
-#### `_unlisten(event, eventId)`
-- **用途**: 内部函数，取消特定事件监听
-- **实现**: 
-  1. 调用 `window.__TAURI_EVENT_PLUGIN_INTERNALS__.unregisterListener()`
-  2. 发送 IPC 命令 `plugin:event|unlisten`
-
----
+| 函数 | 签名 | 用途 |
+|------|------|------|
+| `listen` | `(event, handler, options?) => Promise<unlisten>` | 注册事件监听器 |
+| `once` | `(event, handler, options?) => Promise<unlisten>` | 只监听一次 |
+| `emit` | `(event, payload?) => Promise<void>` | 向后端发送事件 |
+| `emitTo` | `(target, event, payload?) => Promise<void>` | 向指定目标发送事件 |
 
 ## 具体技术实现
 
-### 关键流程
+### 事件监听机制
 
-#### 事件监听流程
-```
-1. JS: listen("custom-event", handler)
-   ↓
-2. 调用 transformCallback(handler) 生成回调 ID
-   ↓
-3. invoke("plugin:event|listen", { event, target, handler: callbackId })
-   ↓
-4. Rust 端注册事件监听器
-   ↓
-5. 返回取消监听函数: () => _unlisten(event, eventId)
-```
-
-#### 事件触发流程
-```
-1. Rust/其他窗口: emit("custom-event", payload)
-   ↓
-2. Tauri 运行时通过 WebView IPC 发送事件
-   ↓
-3. window.__TAURI_EVENT_PLUGIN_INTERNALS__ 路由到对应回调
-   ↓
-4. JS handler 被执行
-```
-
-#### 目标解析逻辑
-```typescript
-const target = typeof options?.target === "string" 
-  ? { kind: "AnyLabel", label: options.target }  // 按标签匹配
-  : options?.target ?? { kind: "Any" };          // 任意目标或指定目标
-```
-
-### 数据结构
-
-#### 事件数据格式
-```typescript
-interface EventData<T = unknown> {
-  id: number;        // 事件 ID，用于 once 模式取消监听
-  payload: T;        // 事件数据
+```javascript
+async function listen(event, handler, options) {
+  // 目标解析：支持字符串标签或对象配置
+  const target = typeof options?.target === "string" 
+    ? { kind: "AnyLabel", label: options.target } 
+    : options?.target ?? { kind: "Any" };
+  
+  // 调用 Rust 端注册监听，返回 eventId
+  return invoke("plugin:event|listen", {
+    event,
+    target,
+    handler: transformCallback(handler)  // 转换回调为 IPC 可用格式
+  }).then((eventId) => {
+    // 返回取消监听函数
+    return async () => _unlisten(event, eventId);
+  });
 }
 ```
 
-#### 目标类型定义
+### 取消监听流程
+
+```javascript
+async function _unlisten(event, eventId) {
+  // 先在前端注销
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__.unregisterListener(event, eventId);
+  // 再通知后端
+  await invoke("plugin:event|unlisten", { event, eventId });
+}
+```
+
+### 事件发送流程
+
+```javascript
+// 全局广播
+async function emit(event, payload) {
+  await invoke("plugin:event|emit", { event, payload });
+}
+
+// 定向发送（指定窗口/标签）
+async function emitTo(target, event, payload) {
+  const eventTarget = typeof target === "string" 
+    ? { kind: "AnyLabel", label: target } 
+    : target;
+  await invoke("plugin:event|emit_to", { target: eventTarget, event, payload });
+}
+```
+
+### 目标配置结构
+
 ```typescript
 type EventTarget = 
-  | { kind: "Any" }                           // 任意目标
-  | { kind: "AnyLabel"; label: string }       // 按窗口标签匹配
-  | { kind: "Window"; label: string }         // 特定窗口
-  | { kind: "Webview"; label: string }        // 特定 WebView
-  | { kind: "WebviewWindow"; label: string }; // 特定 WebView 窗口
+  | { kind: "Any" }                    // 任何目标
+  | { kind: "AnyLabel"; label: string } // 指定标签
+  | { kind: "Window"; label: string }   // 指定窗口
+  | { kind: "Webview"; label: string }; // 指定 WebView
 ```
-
-### 协议与命令
-
-#### IPC 命令
-| 命令 | 方向 | 用途 |
-|------|------|------|
-| `plugin:event|listen` | JS → Rust | 注册事件监听器 |
-| `plugin:event|unlisten` | JS → Rust | 取消事件监听 |
-| `plugin:event|emit` | JS → Rust | 发射事件到所有目标 |
-| `plugin:event|emit_to` | JS → Rust | 发射事件到指定目标 |
-
-#### 内部全局对象
-```typescript
-window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
-  unregisterListener: (event: string, eventId: number) => void
-}
-```
-
----
 
 ## 关键代码路径与文件引用
 
-### 当前文件
-```javascript
-// rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/@tauri-apps_api_event.js
-import { invoke, transformCallback } from "./chunk-YQTFE5VL.js";
-import "./chunk-BUSYA2B4.js";
+### 调用方（被谁使用）
 
-// TauriEvent 枚举定义
-var TauriEvent;
-(function(TauriEvent2) {
-  TauriEvent2["WINDOW_RESIZED"] = "tauri://resize";
-  // ... 其他事件常量
-})(TauriEvent || (TauriEvent = {}));
-
-// 核心函数实现
-async function _unlisten(event, eventId) { ... }
-async function listen(event, handler, options) { ... }
-async function once(event, handler, options) { ... }
-async function emit(event, payload) { ... }
-async function emitTo(target, event, payload) { ... }
-
-export { TauriEvent, emit, emitTo, listen, once };
+```
+ui/src/pages/FlashFirmware.tsx
+├── import { listen } from "@tauri-apps/api/event";
+├── Line 39: listen<FlashProgress>("flash-progress", (event) => {
+│              setProgress(event.payload);
+│            })
+└── 用途：监听固件刷写进度事件
 ```
 
-### 上游依赖
-- `chunk-YQTFE5VL.js` - 提供 `invoke` 和 `transformCallback`
-- `chunk-BUSYA2B4.js` - CommonJS 兼容层
+### 被调用方（依赖谁）
 
-### 下游调用方
-当前 RuView 代码中未直接导入此模块，但潜在使用场景：
+```
+chunk-YQTFE5VL.js
+├── invoke() - 用于调用 event 插件命令
+└── transformCallback() - 将 JS 回调转换为 IPC 回调标识
 
-1. **窗口状态管理**（建议添加）
-   ```typescript
-   import { listen, TauriEvent } from "@tauri-apps/api/event";
-   
-   // 监听窗口大小变化，调整布局
-   const unlisten = await listen(TauriEvent.WINDOW_RESIZED, (event) => {
-     console.log("Window resized:", event.payload);
-   });
-   ```
+chunk-BUSYA2B4.js
+└── CommonJS 辅助函数（间接依赖）
 
-2. **文件拖放**（FlashFirmware 页面可集成）
-   ```typescript
-   import { listen, TauriEvent } from "@tauri-apps/api/event";
-   
-   await listen(TauriEvent.DRAG_DROP, (event) => {
-     const files = event.payload.paths;
-     // 处理拖放的固件文件
-   });
-   ```
+全局对象
+├── window.__TAURI_EVENT_PLUGIN_INTERNALS__
+│   └── unregisterListener() - 前端注销监听
+└── window.__TAURI_INTERNALS__
+    └── invoke() - IPC 调用入口
+```
 
-3. **主题适配**
-   ```typescript
-   await listen(TauriEvent.WINDOW_THEME_CHANGED, () => {
-     // 切换 CSS 主题变量
-   });
-   ```
+### Rust 后端对应
 
----
+```rust
+// Tauri event 插件命令
+plugin:event|listen      -> 注册事件监听
+plugin:event|unlisten    -> 注销事件监听
+plugin:event|emit        -> 发送事件
+plugin:event|emit_to     -> 定向发送
+```
 
 ## 依赖与外部交互
 
-### 运行时依赖
-- **`window.__TAURI_EVENT_PLUGIN_INTERNALS__`**: 事件路由内部 API
-- **`window.__TAURI_INTERNALS__.transformCallback`**: 回调转换
-- **`window.__TAURI_INTERNALS__.invoke`**: IPC 调用
+### 模块依赖
 
-### 构建时依赖
-- **@tauri-apps/api**: 原始 npm 包
-- **Vite**: 依赖预编译
-
-### 版本信息
-- 来自 `_metadata.json`: `fileHash: "5c1fbd95"`
-- 原始源文件: `../../node_modules/@tauri-apps/api/event.js`
-- `needsInterop: false` - 原生 ES Module
-
-### 相关配置
-**package.json**:
-```json
-{
-  "dependencies": {
-    "@tauri-apps/api": "^2.0.0"
-  }
-}
+```
+@tauri-apps_api_event.js
+├── chunk-YQTFE5VL.js
+│   ├── invoke() - IPC 调用
+│   └── transformCallback() - 回调转换
+└── chunk-BUSYA2B4.js (间接)
 ```
 
----
+### 运行时全局对象
+
+| 对象 | 方法/属性 | 用途 |
+|------|-----------|------|
+| `window.__TAURI_INTERNALS__` | `invoke(cmd, args)` | 执行 IPC 调用 |
+| `window.__TAURI_INTERNALS__` | `transformCallback(cb, once?)` | 包装回调函数 |
+| `window.__TAURI_EVENT_PLUGIN_INTERNALS__` | `unregisterListener(event, id)` | 前端注销监听 |
+
+### 构建信息
+
+- 原始源文件：`../../node_modules/@tauri-apps/api/event.js`
+- 文件哈希：`5c1fbd95`
+- 无需 CommonJS 互操作
 
 ## 风险、边界与改进建议
 
 ### 风险点
 
 1. **内存泄漏风险**
-   - 未正确取消监听会导致内存泄漏
-   - 组件卸载时必须调用返回的取消函数
-   ```typescript
-   useEffect(() => {
-     let unlisten: (() => Promise<void>) | undefined;
-     listen("event", handler).then(u => unlisten = u);
-     return () => { unlisten?.(); };
-   }, []);
-   ```
+   - 监听器未正确取消会导致内存泄漏
+   - 组件卸载时必须调用返回的 `unlisten()` 函数
+   - 当前代码已正确处理（FlashFirmware.tsx:37-43）
 
-2. **事件名称冲突**
-   - Tauri 内置事件使用 `tauri://` 前缀
-   - 自定义事件应避免此前缀
+2. **事件命名冲突**
+   - 自定义事件应避免使用 `tauri://` 前缀
+   - 建议使用应用特定的命名空间（如 `ruview://flash-progress`）
 
-3. **跨窗口通信边界**
-   - `emit` 默认只发送到同一窗口的监听器
-   - 跨窗口通信需要使用 `emitTo` 指定目标
+3. **类型安全**
+   - 事件 payload 类型在运行时无法保证
+   - 建议使用 TypeScript 泛型明确类型（已在使用）
 
-4. **回调序列化限制**
-   - `transformCallback` 生成的回调不能传递复杂闭包
-   - 回调函数必须是可序列化的
+### 边界条件
 
-### 边界情况
-
-1. **监听器执行顺序**
-   - 多个监听器按注册顺序执行
-   - 同步监听器阻塞后续处理
-
-2. **payload 大小限制**
-   - 大对象传输应考虑分片或使用 Channel
-   - WebView IPC 有消息大小限制
-
-3. **窗口生命周期**
-   - 窗口关闭后监听器自动清理
-   - 但 JS 端仍需正确管理取消函数
+| 场景 | 行为 |
+|------|------|
+| 重复监听同一事件 | 多个独立监听器，各自触发 |
+| 窗口关闭后监听 | 自动清理，但建议显式 unlisten |
+| 后端未启动 | invoke 调用失败，Promise 拒绝 |
+| payload 过大 | 受 Tauri IPC 限制（默认 16MB） |
 
 ### 改进建议
 
-1. **React Hook 封装**
+1. **Hook 封装**
    ```typescript
-   // 建议添加到 hooks 目录
-   export function useTauriEvent<T>(
-     event: string | TauriEvent,
-     handler: (payload: T) => void
-   ) {
+   // 建议封装为 React Hook
+   function useTauriEvent<T>(event: string, handler: (payload: T) => void) {
      useEffect(() => {
-       let unlisten: (() => Promise<void>) | undefined;
-       listen<T>(event, (e) => handler(e.payload)).then(u => unlisten = u);
-       return () => { unlisten?.(); };
+       let unlisten: (() => void) | undefined;
+       listen<T>(event, (e) => handler(e.payload)).then(fn => unlisten = fn);
+       return () => unlisten?.();
      }, [event, handler]);
    }
    ```
 
-2. **FlashFirmware 页面集成拖放**
+2. **错误处理增强**
    ```typescript
-   // pages/FlashFirmware.tsx
-   useEffect(() => {
-     const unlisten = Promise.all([
-       listen(TauriEvent.DRAG_ENTER, () => setIsDragging(true)),
-       listen(TauriEvent.DRAG_LEAVE, () => setIsDragging(false)),
-       listen<{ paths: string[] }>(TauriEvent.DRAG_DROP, (e) => {
-         setFirmwareFile(e.payload.paths[0]);
-         setIsDragging(false);
-       }),
-     ]);
-     return () => { unlisten.then(fns => fns.forEach(f => f())); };
-   }, []);
+   // 当前实现缺少错误处理
+   listen(event, handler).catch(err => {
+     console.error(`Failed to listen to ${event}:`, err);
+   });
    ```
 
-3. **事件类型定义增强**
-   ```typescript
-   // types.ts 扩展
-   export interface TauriEventPayloads {
-     "tauri://resize": { width: number; height: number };
-     "tauri://drag-drop": { paths: string[]; position: { x: number; y: number } };
-     // ...
-   }
-   ```
+3. **事件命名规范**
+   - 建议统一使用 `app-name://event-name` 格式
+   - 建立事件类型定义文件
 
 4. **性能优化**
-   - 高频事件（如鼠标移动）应使用节流
-   - 考虑使用 `once` 替代手动取消的一次性监听
+   - 高频事件考虑节流/防抖
+   - 大数据 payload 考虑使用 Channel 替代
 
-5. **调试支持**
-   ```typescript
-   // 开发模式添加事件日志
-   if (import.meta.env.DEV) {
-     listen("*", (e) => console.log("[Tauri Event]", e));
-   }
-   ```
+### 实际使用案例
+
+```typescript
+// FlashFirmware.tsx 中的正确使用
+useEffect(() => {
+  let unlisten: (() => void) | undefined;
+  listen<FlashProgress>("flash-progress", (event) => {
+    setProgress(event.payload);
+  }).then((fn) => { unlisten = fn; });
+  
+  return () => { unlisten?.(); };  // 正确清理
+}, []);
+```
+
+### 相关文件
+
+- `chunk-YQTFE5VL.js` - 提供 `invoke` 和 `transformCallback`
+- `ui/src/pages/FlashFirmware.tsx` - 实际使用示例
+- `_metadata.json` - Vite 构建元数据
