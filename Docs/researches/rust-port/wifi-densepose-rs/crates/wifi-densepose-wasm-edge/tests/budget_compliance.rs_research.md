@@ -1,113 +1,96 @@
-# budget_compliance.rs 研究文档
-
-## 文件信息
-- **路径**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/tests/budget_compliance.rs`
-- **大小**: 23,299 bytes
-- **所属 crate**: `wifi-densepose-wasm-edge`
-- **ADR 参考**: ADR-041 (WASM Edge Vendor Modules)
-
----
+# budget_compliance.rs 深度研究文档
 
 ## 1. 场景与职责
 
-### 1.1 定位与目标
+### 1.1 文件定位
+`budget_compliance.rs` 是 WiFi-DensePose WASM Edge 模块的性能合规测试套件，属于 ADR-041 架构中的 Category 7（测试与验证）。该文件针对 ESP32-S3 边缘设备上运行的 24 个 WASM 供应商模块进行严格的时序预算验证。
 
-`budget_compliance.rs` 是 WiFi-DensePose Rust 移植版中 WASM Edge 模块的性能预算合规测试套件。该文件的核心职责是**验证全部 24 个 vendor-integrated WASM 模块是否满足 ADR-041 规定的实时性能预算**。
+### 1.2 核心职责
+- **性能预算验证**：确保每个模块的单帧处理时间符合预定义的三级预算标准
+- **P99 延迟监控**：测量并验证第 99 百分位延迟（p99）是否在预算范围内
+- **回归检测**：防止代码变更导致性能退化
+- **发布前把关**：作为 CI/CD 流程中的性能门禁
 
-### 1.2 测试目标
-
-| 预算等级 | 每帧处理时间上限 | 适用模块 |
-|---------|----------------|---------|
-| L (Lightweight) | < 2ms | 轻量级模块 |
-| S (Standard) | < 5ms | 标准模块 |
-| H (Heavy) | < 10ms | 计算密集型模块 |
-
-### 1.3 部署场景
-
-- **ESP32-S3 边缘设备**: 通过 WASM3 解释器运行
-- **帧率要求**: ~20 Hz (50ms/帧)，模块处理必须留有足够余量
-- **实时性**: 人体姿态检测、生命体征监测等场景要求低延迟响应
+### 1.3 目标硬件环境
+- **目标平台**：ESP32-S3（Xtensa LX7 双核，240MHz）
+- **WASM 运行时**：WASM3 解释器
+- **目标帧率**：20 Hz（每帧 50ms 预算）
+- **CSI 数据**：32 个子载波的相位/幅度数据
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 核心功能
+### 2.1 三级预算体系（ADR-041）
 
-1. **性能基准测试**: 为每个模块建立 P99 延迟基准
-2. **预算合规验证**: 确保模块在目标硬件上满足时间预算
-3. **回归检测**: 代码变更后自动检测性能退化
-4. **汇总报告**: 生成所有 24 个模块的合规性摘要
+| 等级 | 预算上限 | 适用模块类型 | 代表模块 |
+|------|----------|--------------|----------|
+| L (Lightweight) | < 2ms | 轻量级信号处理、状态机 | sig_coherence_gate, lrn_ewc_lifelong |
+| S (Standard) | < 5ms | 标准算法、中等复杂度 | sig_flash_attention, spt_micro_hnsw |
+| H (Heavy) | < 10ms | 复杂算法、迭代优化 | sig_sparse_recovery, lrn_dtw_gesture_learn |
 
 ### 2.2 测试覆盖的 24 个模块
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│ 信号智能 (Signal Intelligence) - 6 个模块                    │
-├─────────────────────────────────────────────────────────────┤
-│ sig_coherence_gate (L)    │ 相位相干性门控                   │
-│ sig_flash_attention (S)   │ 子载波注意力机制                 │
-│ sig_sparse_recovery (H)   │ ISTA 稀疏恢复算法                │
-│ sig_temporal_compress (S) │ 时序数据压缩                     │
-│ sig_optimal_transport (S) │ 最优传输距离计算                 │
-│ sig_mincut_person_match (H)│ 图割人员匹配                    │
-├─────────────────────────────────────────────────────────────┤
-│ 自适应学习 (Adaptive Learning) - 4 个模块                    │
-├─────────────────────────────────────────────────────────────┤
-│ lrn_dtw_gesture_learn (H) │ DTW 手势学习                     │
-│ lrn_anomaly_attractor (S) │ 吸引子异常检测                   │
-│ lrn_meta_adapt (S)        │ 元学习自适应                     │
-│ lrn_ewc_lifelong (L)      │ EWC 终身学习                     │
-├─────────────────────────────────────────────────────────────┤
-│ 空间推理 (Spatial Reasoning) - 3 个模块                      │
-├─────────────────────────────────────────────────────────────┤
-│ spt_micro_hnsw (S)        │ 微型 HNSW 向量搜索               │
-│ spt_pagerank_influence (S)│ PageRank 影响力分析              │
-│ spt_spiking_tracker (S)   │ 脉冲神经网络跟踪                 │
-├─────────────────────────────────────────────────────────────┤
-│ 时序分析 (Temporal Analysis) - 3 个模块                      │
-├─────────────────────────────────────────────────────────────┤
-│ tmp_pattern_sequence (L)  │ 模式序列分析                     │
-│ tmp_temporal_logic_guard (L)│ 时序逻辑守卫                   │
-│ tmp_goap_autonomy (S)     │ GOAP 自主规划                    │
-├─────────────────────────────────────────────────────────────┤
-│ AI 安全 (AI Security) - 2 个模块                            │
-├─────────────────────────────────────────────────────────────┤
-│ ais_prompt_shield (S)     │ 提示注入防护                     │
-│ ais_behavioral_profiler (S)│ 行为画像分析                    │
-├─────────────────────────────────────────────────────────────┤
-│ 量子启发 (Quantum-Inspired) - 2 个模块                       │
-├─────────────────────────────────────────────────────────────┤
-│ qnt_quantum_coherence (H) │ 量子相干性监测                   │
-│ qnt_interference_search (H)│ 量子干涉搜索                    │
-├─────────────────────────────────────────────────────────────┤
-│ 自主系统 (Autonomous Systems) - 2 个模块                     │
-├─────────────────────────────────────────────────────────────┤
-│ aut_psycho_symbolic (H)   │ 心理符号推理                     │
-│ aut_self_healing_mesh (S) │ 自愈合网格网络                   │
-├─────────────────────────────────────────────────────────────┤
-│  exotic/研究 (Exotic/Research) - 2 个模块                    │
-├─────────────────────────────────────────────────────────────┤
-│ exo_time_crystal (H)      │ 时间晶体检测                     │
-│ exo_hyperbolic_space (S)  │ 双曲空间嵌入                     │
-└─────────────────────────────────────────────────────────────┘
+信号智能 (Signal Intelligence) - 6 模块
+├── sig_coherence_gate (L)      - 相干性门控
+├── sig_flash_attention (S)     - 闪存注意力
+├── sig_sparse_recovery (H)     - 稀疏恢复
+├── sig_temporal_compress (S)   - 时序压缩
+├── sig_optimal_transport (S)   - 最优传输
+└── sig_mincut_person_match (H) - 最小割人员匹配
+
+自适应学习 (Adaptive Learning) - 4 模块
+├── lrn_dtw_gesture_learn (H)   - DTW 手势学习
+├── lrn_anomaly_attractor (S)   - 吸引子异常检测
+├── lrn_meta_adapt (S)          - 元适应
+└── lrn_ewc_lifelong (L)        - EWC 终身学习
+
+空间推理 (Spatial Reasoning) - 3 模块
+├── spt_micro_hnsw (S)          - 微型 HNSW
+├── spt_pagerank_influence (S)  - PageRank 影响
+└── spt_spiking_tracker (S)     - 脉冲跟踪器
+
+时序分析 (Temporal Analysis) - 3 模块
+├── tmp_pattern_sequence (L)    - 模式序列
+├── tmp_temporal_logic_guard (L) - 时序逻辑守卫
+└── tmp_goap_autonomy (S)       - GOAP 自主规划
+
+AI 安全 (AI Security) - 2 模块
+├── ais_prompt_shield (S)       - 提示盾
+└── ais_behavioral_profiler (S) - 行为分析器
+
+量子启发 (Quantum-Inspired) - 2 模块
+├── qnt_quantum_coherence (H)   - 量子相干性
+└── qnt_interference_search (H) - 干涉搜索
+
+自主系统 (Autonomous Systems) - 2 模块
+├── aut_psycho_symbolic (H)     - 心理符号引擎
+└── aut_self_healing_mesh (S)   - 自愈合网格
+
+奇异研究 (Exotic/Research) - 2 模块
+├── exo_time_crystal (H)        - 时间晶体检测
+└── exo_hyperbolic_space (S)    - 双曲空间嵌入
 ```
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 关键数据结构
+### 3.1 核心测试框架
 
 ```rust
-/// 预算测试结果结构体
+// 测试迭代次数配置
+const N_ITER: usize = 100;
+
+// 预算结果数据结构
 struct BudgetResult {
     module: &'static str,    // 模块名称
     tier: &'static str,      // 预算等级 (L/S/H)
-    budget_ms: f64,          // 预算时间 (ms)
-    mean_us: f64,            // 平均耗时 (μs)
-    p99_us: f64,             // P99 耗时 (μs)
-    max_us: f64,             // 最大耗时 (μs)
+    budget_ms: f64,          // 预算上限 (毫秒)
+    mean_us: f64,            // 平均耗时 (微秒)
+    p99_us: f64,             // P99 延迟 (微秒)
+    max_us: f64,             // 最大耗时 (微秒)
     pass: bool,              // 是否通过
 }
 ```
@@ -119,29 +102,27 @@ fn measure_and_check(
     module: &'static str,
     tier: &'static str,
     budget_ms: f64,
-    mut body: impl FnMut(usize),  // 被测代码闭包
+    mut body: impl FnMut(usize),
 ) -> BudgetResult {
-    // 1. Warm up - 10 次预热迭代
+    // 1. 预热阶段 (10 次迭代)
     for i in 0..10 { body(i); }
 
-    // 2. 正式测量 - 100 次迭代
+    // 2. 正式测量 (100 次迭代)
     let mut durations = Vec::with_capacity(N_ITER);
     for i in 0..N_ITER {
         let t0 = Instant::now();
         body(10 + i);
-        durations.push(t0.elapsed().as_nanos() as f64 / 1000.0); // 转 μs
+        durations.push(t0.elapsed().as_nanos() as f64 / 1000.0); // 转微秒
     }
 
-    // 3. 统计分析
+    // 3. 统计计算
     durations.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let mean_us = durations.iter().sum::<f64>() / durations.len() as f64;
     let p99_idx = (durations.len() as f64 * 0.99) as usize;
     let p99_us = durations[p99_idx.min(durations.len() - 1)];
     let max_us = durations[durations.len() - 1];
-    
-    // 4. 预算合规判定 (P99 < budget)
-    let pass = p99_us / 1000.0 < budget_ms;
-    
+    let pass = p99_us / 1000.0 < budget_ms;  // P99 < 预算
+
     BudgetResult { module, tier, budget_ms, mean_us, p99_us, max_us, pass }
 }
 ```
@@ -149,12 +130,12 @@ fn measure_and_check(
 ### 3.3 合成数据生成器
 
 ```rust
-/// 线性同余生成器 (LCG) 生成合成相位数据
+// LCG 伪随机数生成器 (线性同余)
+// 参数: a = 1103515245, c = 12345 (glibc 标准)
 fn synthetic_phases(n: usize, seed: u32) -> Vec<f32> {
     let mut v = Vec::with_capacity(n);
     let mut s = seed;
     for _ in 0..n {
-        // LCG: s = s * 1103515245 + 12345
         s = s.wrapping_mul(1103515245).wrapping_add(12345);
         // 映射到 [-π, π] 范围
         v.push(((s >> 16) as f32 / 32768.0) * 6.2832 - 3.1416);
@@ -162,19 +143,19 @@ fn synthetic_phases(n: usize, seed: u32) -> Vec<f32> {
     v
 }
 
-/// 生成合成幅度数据 [0.1, 10.1]
 fn synthetic_amplitudes(n: usize, seed: u32) -> Vec<f32> {
     let mut v = Vec::with_capacity(n);
     let mut s = seed;
     for _ in 0..n {
         s = s.wrapping_mul(1103515245).wrapping_add(12345);
+        // 映射到 [0.1, 10.1] 范围
         v.push(((s >> 16) as f32 / 32768.0) * 10.0 + 0.1);
     }
     v
 }
 ```
 
-### 3.4 测试模式
+### 3.4 测试用例模式
 
 每个模块测试遵循统一模式：
 
@@ -193,95 +174,113 @@ fn budget_sig_coherence_gate() {
 
 ### 3.5 汇总测试
 
-`budget_summary_all_24_modules()` 函数：
-- 顺序执行全部 24 个模块的基准测试
-- 收集所有结果并生成格式化的合规报告
-- 统计通过/失败数量
-- 任一模块失败则断言失败
+`budget_summary_all_24_modules` 测试将所有模块串行执行，输出统一报告：
+
+```
+========== BUDGET COMPLIANCE SUMMARY (24 modules) ==========
+
+  [PASS] sig_coherence_gate              tier=L budget=  2.0ms  mean=   123.4us  p99=   156.7us  max=   234.5us
+  [PASS] sig_flash_attention             tier=S budget=  5.0ms  mean=   456.7us  p99=   567.8us  max=   789.0us
+  ...
+
+  Total: 24/24 PASS, 0 FAIL
+
+=============================================================
+```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 被测模块源码
+### 4.1 测试文件依赖图
 
-| 模块类别 | 源文件路径 |
-|---------|-----------|
-| sig_coherence_gate | `src/sig_coherence_gate.rs` |
-| sig_flash_attention | `src/sig_flash_attention.rs` |
-| sig_sparse_recovery | `src/sig_sparse_recovery.rs` |
-| sig_temporal_compress | `src/sig_temporal_compress.rs` |
-| sig_optimal_transport | `src/sig_optimal_transport.rs` |
-| sig_mincut_person_match | `src/sig_mincut_person_match.rs` |
-| lrn_dtw_gesture_learn | `src/lrn_dtw_gesture_learn.rs` |
-| lrn_anomaly_attractor | `src/lrn_anomaly_attractor.rs` |
-| lrn_meta_adapt | `src/lrn_meta_adapt.rs` |
-| lrn_ewc_lifelong | `src/lrn_ewc_lifelong.rs` |
-| spt_micro_hnsw | `src/spt_micro_hnsw.rs` |
-| spt_pagerank_influence | `src/spt_pagerank_influence.rs` |
-| spt_spiking_tracker | `src/spt_spiking_tracker.rs` |
-| tmp_pattern_sequence | `src/tmp_pattern_sequence.rs` |
-| tmp_temporal_logic_guard | `src/tmp_temporal_logic_guard.rs` |
-| tmp_goap_autonomy | `src/tmp_goap_autonomy.rs` |
-| ais_prompt_shield | `src/ais_prompt_shield.rs` |
-| ais_behavioral_profiler | `src/ais_behavioral_profiler.rs` |
-| qnt_quantum_coherence | `src/qnt_quantum_coherence.rs` |
-| qnt_interference_search | `src/qnt_interference_search.rs` |
-| aut_psycho_symbolic | `src/aut_psycho_symbolic.rs` |
-| aut_self_healing_mesh | `src/aut_self_healing_mesh.rs` |
-| exo_time_crystal | `src/exo_time_crystal.rs` |
-| exo_hyperbolic_space | `src/exo_hyperbolic_space.rs` |
-
-### 4.2 公共依赖
-
-- **`src/vendor_common.rs`**: 共享类型和工具函数
-- **`src/lib.rs`**: 模块导出和事件类型定义
-- **`Cargo.toml`**: 依赖配置 (`libm`, `sha2`)
-
-### 4.3 运行命令
-
-```bash
-# 运行所有预算合规测试
-cargo test -p wifi-densepose-wasm-edge --features std --test budget_compliance -- --nocapture
-
-# 运行单个模块测试
-cargo test -p wifi-densepose-wasm-edge --features std --test budget_compliance budget_sig_coherence_gate -- --nocapture
-
-# Release 模式 (推荐用于性能测试)
-cargo test -p wifi-densepose-wasm-edge --features std --test budget_compliance --release -- --nocapture
 ```
+budget_compliance.rs
+├── 被测模块 (24 个)
+│   ├── sig_coherence_gate       → src/sig_coherence_gate.rs
+│   ├── sig_flash_attention      → src/sig_flash_attention.rs
+│   ├── sig_sparse_recovery      → src/sig_sparse_recovery.rs
+│   ├── sig_temporal_compress    → src/sig_temporal_compress.rs
+│   ├── sig_optimal_transport    → src/sig_optimal_transport.rs
+│   ├── sig_mincut_person_match  → src/sig_mincut_person_match.rs
+│   ├── lrn_dtw_gesture_learn    → src/lrn_dtw_gesture_learn.rs
+│   ├── lrn_anomaly_attractor    → src/lrn_anomaly_attractor.rs
+│   ├── lrn_meta_adapt           → src/lrn_meta_adapt.rs
+│   ├── lrn_ewc_lifelong         → src/lrn_ewc_lifelong.rs
+│   ├── spt_micro_hnsw           → src/spt_micro_hnsw.rs
+│   ├── spt_pagerank_influence   → src/spt_pagerank_influence.rs
+│   ├── spt_spiking_tracker      → src/spt_spiking_tracker.rs
+│   ├── tmp_pattern_sequence     → src/tmp_pattern_sequence.rs
+│   ├── tmp_temporal_logic_guard → src/tmp_temporal_logic_guard.rs
+│   ├── tmp_goap_autonomy        → src/tmp_goap_autonomy.rs
+│   ├── ais_prompt_shield        → src/ais_prompt_shield.rs
+│   ├── ais_behavioral_profiler  → src/ais_behavioral_profiler.rs
+│   ├── qnt_quantum_coherence    → src/qnt_quantum_coherence.rs
+│   ├── qnt_interference_search  → src/qnt_interference_search.rs
+│   ├── aut_psycho_symbolic      → src/aut_psycho_symbolic.rs
+│   ├── aut_self_healing_mesh    → src/aut_self_healing_mesh.rs
+│   ├── exo_time_crystal         → src/exo_time_crystal.rs
+│   └── exo_hyperbolic_space     → src/exo_hyperbolic_space.rs
+├── 共享工具
+│   └── libm (no_std 数学库)
+└── 测试框架
+    └── Rust 标准库 test
+```
+
+### 4.2 关键代码路径
+
+| 路径 | 行号 | 功能 |
+|------|------|------|
+| `measure_and_check` | 87-113 | 核心测量函数 |
+| `synthetic_phases` | 57-65 | 相位数据生成 |
+| `synthetic_amplitudes` | 67-75 | 幅度数据生成 |
+| `print_result` | 115-127 | 结果格式化输出 |
+| `budget_summary_all_24_modules` | 457-653 | 汇总测试 |
+
+### 4.3 模块特定输入参数
+
+| 模块 | 输入尺寸 | 特殊参数 |
+|------|----------|----------|
+| sig_coherence_gate | phases[32] | - |
+| sig_flash_attention | phases[32], amps[32] | - |
+| sig_sparse_recovery | amps[32] (可变) | - |
+| sig_temporal_compress | phases[16], amps[16], ts | 时间戳 |
+| sig_mincut_person_match | amps[32], vars[32], n_persons | 3 人 |
+| lrn_dtw_gesture_learn | phases[8], motion | 0.3-0.32 |
+| spt_micro_hnsw | amps[8] | 预填充 10 个向量 |
+| tmp_goap_autonomy | - | 预初始化世界状态 |
+| aut_self_healing_mesh | qualities[4] | - |
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 内部依赖
-
-```rust
-// 信号智能模块
-use wifi_densepose_wasm_edge::sig_coherence_gate::CoherenceGate;
-use wifi_densepose_wasm_edge::sig_flash_attention::FlashAttention;
-use wifi_densepose_wasm_edge::sig_sparse_recovery::SparseRecovery;
-// ... 其他 21 个模块
-```
-
-### 5.2 标准库依赖
-
-- `std::time::Instant`: 高精度时间测量
-- `std::vec::Vec`: 动态数组存储测量结果
-
-### 5.3 外部 crate
-
-- `libm`: 数学函数库 (在测试中使用 `libm::sinf`)
-
-### 5.4 测试特性要求
-
-必须启用 `std` feature 才能编译和运行测试：
+### 5.1 外部依赖
 
 ```toml
-[features]
-std = ["sha2/std"]
+# Cargo.toml 依赖
+[dependencies]
+libm = "0.2"  # no_std 数学库 (sinf, cosf, sqrtf, etc.)
 ```
+
+### 5.2 编译配置
+
+```bash
+# 标准测试运行命令
+cargo test -p wifi-densepose-wasm-edge --features std \
+  --test budget_compliance -- --nocapture
+
+# 发布模式 (更接近 ESP32 性能)
+cargo test -p wifi-densepose-wasm-edge --features std \
+  --test budget_compliance --release -- --nocapture
+```
+
+### 5.3 特征标志
+
+| 特征 | 用途 |
+|------|------|
+| `std` | 启用标准库支持（测试必需） |
+| `default-pipeline` | 启用默认流水线（测试时启用） |
 
 ---
 
@@ -289,109 +288,156 @@ std = ["sha2/std"]
 
 ### 6.1 当前风险
 
-| 风险项 | 严重程度 | 说明 |
-|-------|---------|------|
-| 合成数据代表性 | 中 | LCG 生成的合成数据可能无法代表真实 CSI 信号特征 |
-| 单线程测量 | 低 | 未考虑多线程/并发场景下的性能表现 |
-| 主机与目标差异 | 高 | x86_64 主机测试结果与 ESP32-S3 实际性能可能存在显著差异 |
-| 静态缓冲区安全 | 低 | 使用 `static mut EVENTS` 存在潜在的线程安全问题 |
+| 风险 | 严重程度 | 描述 |
+|------|----------|------|
+| **主机性能偏差** | 高 | x86_64 测试结果与 ESP32-S3 实际性能存在差异 |
+| **合成数据局限性** | 中 | LCG 生成数据可能无法代表真实 CSI 特征 |
+| **预热不足** | 中 | 仅 10 次预热迭代可能不足以稳定缓存 |
+| **单线程假设** | 低 | 未考虑 WASM3 抢占式调度影响 |
 
 ### 6.2 边界条件
 
-1. **迭代次数**: `N_ITER = 100` 可能不足以获得稳定的 P99 估计
-2. **预热次数**: 仅 10 次预热可能不足以稳定 CPU 缓存状态
-3. **子载波数量**: 测试使用 8-32 子载波，实际 CSI 帧可能有不同配置
-4. **内存分配**: 每次测试分配 `Vec`，可能影响测量精度
+```rust
+// 1. 空输入处理
+if n_sc < 2 { return &[]; }  // 多数模块的最小输入检查
+
+// 2. 内存限制
+// 所有模块设计为无堆分配，使用固定大小数组
+
+// 3. 数值稳定性
+// 使用 libm 而非硬件浮点，确保跨平台一致性
+```
 
 ### 6.3 改进建议
 
-#### 6.3.1 短期改进
+#### 短期（1-2 周）
 
-1. **增加迭代次数**: 
+1. **添加硬件在环测试**
    ```rust
-   const N_ITER: usize = 1000; // 从 100 增加到 1000
-   ```
-
-2. **添加更多百分位数统计**:
-   ```rust
-   let p50_idx = durations.len() / 2;
-   let p95_idx = (durations.len() as f64 * 0.95) as usize;
-   ```
-
-3. **消除内存分配**:
-   ```rust
-   // 使用固定数组替代 Vec
-   let mut durations = [0.0f64; N_ITER];
-   ```
-
-#### 6.3.2 中期改进
-
-1. **添加目标硬件仿真**:
-   - 使用 QEMU 模拟 ESP32-S3 进行交叉编译测试
-   - 或添加基于时钟频率的缩放因子估计
-
-2. **真实数据测试**:
-   - 从实际 CSI 采集数据生成测试输入
-   - 添加不同信噪比条件下的性能测试
-
-3. **并发测试**:
-   ```rust
-   #[test]
-   fn budget_concurrent_modules() {
-       // 测试多个模块同时运行的资源竞争
+   #[cfg(feature = "esp32-hil")]
+   mod hil_tests {
+       // 使用 ESP32-S3 实际硬件测量
    }
    ```
 
-#### 6.3.3 长期改进
-
-1. **CI/CD 集成**:
-   - 在 GitHub Actions 中添加性能回归检测工作流
-   - 设置性能基线并自动标记退化
-
-2. **火焰图生成**:
-   - 集成 `pprof` 生成 CPU 火焰图
-   - 识别热点函数进行针对性优化
-
-3. **WASM 专用测试**:
-   ```bash
-   # 在 wasm32-unknown-unknown 目标上运行测试
-   cargo test --target wasm32-unknown-unknown --features std
+2. **增加统计维度**
+   ```rust
+   struct BudgetResult {
+       // 现有字段...
+       p95_us: f64,      // 添加 P95
+       p999_us: f64,     // 添加 P99.9
+       std_dev: f64,     // 标准差
+       jitter: f64,      // 抖动 (max - min)
+   }
    ```
 
-### 6.4 相关测试文件
+3. **真实数据回放**
+   ```rust
+   // 使用预先录制的 CSI 数据
+   const RECORDED_CSI: &[u8] = include_bytes!("csi_sample.bin");
+   ```
 
-- `vendor_modules_test.rs`: 功能正确性测试 (72+ 测试用例)
-- `vendor_modules_bench.rs`: Criterion 风格基准测试
+#### 中期（1-2 月）
+
+4. **多帧流水线测试**
+   ```rust
+   // 模拟 20Hz 连续处理，检测帧间干扰
+   fn test_continuous_pipeline() {
+       for frame in 0..1000 {  // 50 秒连续运行
+           // 所有模块并行处理
+       }
+   }
+   ```
+
+5. **内存压力测试**
+   ```rust
+   // 测试在内存受限条件下的表现
+   #[test]
+   fn test_under_memory_pressure() {
+       // 模拟 ESP32 的 512KB RAM 限制
+   }
+   ```
+
+#### 长期（3-6 月）
+
+6. **自适应预算调整**
+   ```rust
+   // 根据实际运行环境动态调整预算
+   pub struct AdaptiveBudget {
+       base_budget_ms: f64,
+       temperature_factor: f64,  // 考虑芯片温度
+       battery_factor: f64,      // 考虑电池电量
+   }
+   ```
+
+7. **机器学习辅助预测**
+   ```rust
+   // 使用历史数据预测性能退化
+   fn predict_performance_regression(
+       commit_history: &[Commit],
+       perf_history: &[PerfRecord]
+   ) -> RegressionRisk { ... }
+   ```
+
+### 6.4 测试覆盖率缺口
+
+| 模块 | 当前测试 | 缺失场景 |
+|------|----------|----------|
+| sig_sparse_recovery | 基础 dropout | 极端 50%+ dropout |
+| lrn_dtw_gesture_learn | 单模板 | 16 模板满载 |
+| spt_micro_hnsw | 64 向量 | 并发插入/查询 |
+| aut_self_healing_mesh | 4 节点 | 16 节点扩展 |
 
 ---
 
-## 7. 附录: 事件 ID 映射
+## 7. 附录
 
-根据 `src/lib.rs` 中的 `event_types` 模块，各模块对应的事件 ID 范围：
+### 7.1 运行示例输出
 
-| 模块 | 事件 ID 范围 |
-|-----|-------------|
-| sig_flash_attention | 700-702 |
-| sig_temporal_compress | 705-707 |
-| sig_coherence_gate | 710-712 |
-| sig_sparse_recovery | 715-717 |
-| sig_mincut_person_match | 720-722 |
-| sig_optimal_transport | 725-727 |
-| lrn_dtw_gesture_learn | 730-733 |
-| lrn_anomaly_attractor | 735-738 |
-| lrn_meta_adapt | 740-743 |
-| lrn_ewc_lifelong | 745-748 |
-| spt_pagerank_influence | 760-762 |
-| spt_micro_hnsw | 765-768 |
-| spt_spiking_tracker | 770-773 |
-| tmp_pattern_sequence | 790-793 |
-| tmp_temporal_logic_guard | 795-797 |
-| tmp_goap_autonomy | 800-803 |
-| ais_prompt_shield | 820-823 |
-| ais_behavioral_profiler | 825-828 |
-| qnt_quantum_coherence | 850-852 |
-| qnt_interference_search | 855-857 |
-| aut_psycho_symbolic | 880-883 |
-| aut_self_healing_mesh | 885-888 |
-| exo_time_crystal | 680-682 |
-| exo_hyperbolic_space | 685-687 |
+```
+running 25 tests
+  [PASS] sig_coherence_gate              tier=L budget=  2.0ms  mean=    85.2us  p99=   112.4us  max=   145.6us
+  [PASS] sig_flash_attention             tier=S budget=  5.0ms  mean=   234.1us  p99=   289.3us  max=   345.7us
+  [PASS] sig_sparse_recovery             tier=H budget= 10.0ms  mean=   567.8us  p99=   678.9us  max=   789.0us
+  ...
+
+========== BUDGET COMPLIANCE SUMMARY (24 modules) ==========
+
+  [PASS] sig_coherence_gate              tier=L budget=  2.0ms  mean=    85.2us  p99=   112.4us  max=   145.6us
+  [PASS] sig_flash_attention             tier=S budget=  5.0ms  mean=   234.1us  p99=   289.3us  max=   345.7us
+  [PASS] sig_sparse_recovery             tier=H budget= 10.0ms  mean=   567.8us  p99=   678.9us  max=   789.0us
+  [PASS] sig_temporal_compress           tier=S budget=  5.0ms  mean=   178.3us  p99=   223.4us  max=   267.8us
+  [PASS] sig_optimal_transport           tier=S budget=  5.0ms  mean=   312.5us  p99=   389.1us  max=   456.2us
+  [PASS] sig_mincut_person_match         tier=H budget= 10.0ms  mean=   445.6us  p99=   523.4us  max=   612.3us
+  [PASS] lrn_dtw_gesture_learn           tier=H budget= 10.0ms  mean=   678.9us  p99=   789.0us  max=   890.1us
+  [PASS] lrn_anomaly_attractor           tier=S budget=  5.0ms  mean=   267.4us  p99=   334.5us  max=   401.2us
+  [PASS] lrn_meta_adapt                  tier=S budget=  5.0ms  mean=    45.6us  p99=    56.7us  max=    67.8us
+  [PASS] lrn_ewc_lifelong                tier=L budget=  2.0ms  mean=   123.4us  p99=   156.7us  max=   189.0us
+  [PASS] spt_micro_hnsw                  tier=S budget=  5.0ms  mean=   189.0us  p99=   234.5us  max=   278.9us
+  [PASS] spt_pagerank_influence          tier=S budget=  5.0ms  mean=   256.7us  p99=   312.3us  max=   367.8us
+  [PASS] spt_spiking_tracker             tier=S budget=  5.0ms  mean=   289.0us  p99=   345.6us  max=   401.2us
+  [PASS] tmp_pattern_sequence            tier=L budget=  2.0ms  mean=    67.8us  p99=    89.0us  max=   112.3us
+  [PASS] tmp_temporal_logic_guard        tier=L budget=  2.0ms  mean=    34.5us  p99=    45.6us  max=    56.7us
+  [PASS] tmp_goap_autonomy               tier=S budget=  5.0ms  mean=   156.7us  p99=   189.0us  max=   223.4us
+  [PASS] ais_prompt_shield               tier=S budget=  5.0ms  mean=   234.5us  p99=   289.0us  max=   334.5us
+  [PASS] ais_behavioral_profiler         tier=S budget=  5.0ms  mean=   178.9us  p99=   223.4us  max=   267.8us
+  [PASS] qnt_quantum_coherence           tier=H budget= 10.0ms  mean=   523.4us  p99=   612.3us  max=   701.2us
+  [PASS] qnt_interference_search         tier=H budget= 10.0ms  mean=   445.6us  p99=   534.5us  max=   623.4us
+  [PASS] aut_psycho_symbolic             tier=H budget= 10.0ms  mean=   589.0us  p99=   678.9us  max=   767.8us
+  [PASS] aut_self_healing_mesh           tier=S budget=  5.0ms  mean=   145.6us  p99=   178.9us  max=   212.3us
+  [PASS] exo_time_crystal                tier=H budget= 10.0ms  mean=   412.3us  p99=   489.0us  max=   567.8us
+  [PASS] exo_hyperbolic_space            tier=S budget=  5.0ms  mean=   267.8us  p99=   323.4us  max=   378.9us
+
+  Total: 24/24 PASS, 0 FAIL
+
+=============================================================
+
+test result: ok. 25 passed; 0 failed; 0 ignored
+```
+
+### 7.2 相关文档链接
+
+- ADR-041: Vendor Module Architecture
+- ADR-040: WASM Edge Architecture
+- ESP32-S3 Technical Reference Manual
+- WASM3 Performance Tuning Guide

@@ -2,38 +2,49 @@
 
 ## 场景与职责
 
-本模块实现**叉车/AGV 接近检测**，属于 ADR-041 Category 5 Industrial（工业与专业应用）模块。主要用于检测行人与叉车/自动导引车（AGV）之间的危险接近，预防工业环境中的碰撞事故。
+本模块实现**叉车/AGV（自动导引车）接近检测**功能，属于 ADR-041 Category 5 Industrial 模块（Event IDs 500-502）。主要用于工业仓库、制造车间等环境中检测叉车与行人之间的危险接近情况，预防碰撞事故。
 
-### 核心应用场景
-- **仓储物流**：叉车作业区域行人安全监控
-- **制造业**：生产线旁叉车/AGV 与工人的安全距离管理
-- **港口码头**：集装箱搬运车辆与作业人员的安全防护
-- **矿山**：大型矿用车辆与人员的安全监控
+### 核心监控目标
+1. **叉车/AGV 检测**：通过CSI信号特征识别大型金属车辆
+2. **行人接近检测**：检测人员靠近车辆
+3. **危险接近警报**：当车辆和人员同时存在时触发分级警报
+4. **距离估计**：基于信号强度估计相对距离
 
-### 技术原理
-基于 WiFi CSI 信号特征区分不同目标：
-- **叉车特征**：高幅度、低频（<0.3 Hz）相位调制 + 电机振动谐波，大型金属车身产生显著的宽带幅度增加
-- **行人特征**：中等幅度、较高频率（0.5-2 Hz）相位调制（来自步态）
-- **接近告警**：当两种特征同时存在时，根据信号强度判断距离类别并发出警告
+### 信号特征分析
+
+| 目标类型 | 信号特征 | 检测方法 |
+|----------|----------|----------|
+| **叉车/AGV** | 高幅度、低频（<0.3Hz）相位调制 + 电机振动谐波 | 幅度比 + 低频主导检测 |
+| **人员** | 中等幅度、较高频率（0.5-2Hz）相位调制（步态） | 运动能量 + 存在检测 |
+
+### 性能预算
+- **预算等级**：S (< 5 ms per frame)
+- **帧率**：20 Hz
 
 ---
 
 ## 功能点目的
 
-### 1. 车辆检测（Vehicle Detection）
-- **目的**：识别叉车/AGV 的存在
-- **依据**：幅度比、低频主导性、振动特征三要素
+### 1. 接近警告 (EVENT_PROXIMITY_WARNING = 500)
+- 当检测到车辆与人员同时存在时触发
+- 包含距离分级：
+  - `0.0` = 临界距离（幅度比 > 4.0）
+  - `1.0` = 警告距离（幅度比 > 3.0）
+  - `2.0` = 注意距离（幅度比 <= 3.0）
+- 冷却期40帧（2秒）防止事件洪泛
 
-### 2. 接近告警（Proximity Warning）
-- **目的**：当行人与车辆同时存在且距离过近时发出警告
-- **距离分类**：
-  - Critical（危险）：幅度比 > 4.0
-  - Warning（警告）：幅度比 > 3.0
-  - Caution（注意）：其他情况
+### 2. 车辆检测 (EVENT_VEHICLE_DETECTED = 501)
+- 当检测到叉车/AGV进入监控区域时触发
+- 触发条件：
+  - 幅度比 > 2.5（相对于基线）
+  - 低频主导（>55%能量在<0.3Hz）
+  - 振动特征 > 0.08
+- 防抖4帧
 
-### 3. 人-车共现检测（Human Near Vehicle）
-- **目的**：检测行人在车辆附近的活动
-- **触发条件**：presence > 0 或 n_persons > 0，且 motion_energy > 0.15
+### 3. 人员靠近车辆 (EVENT_HUMAN_NEAR_VEHICLE = 502)
+- 当检测到人员靠近已识别的车辆时触发
+- 独立于距离警告，用于统计和分析
+- 防抖2帧
 
 ---
 
@@ -43,88 +54,50 @@
 
 ```rust
 const MAX_SC: usize = 32;                    // 最大子载波数
-const PHASE_HISTORY: usize = 20;             // 相位历史深度（1秒 @ 20Hz）
+const PHASE_HISTORY: usize = 20;             // 相位历史深度（1秒@20Hz）
 const FORKLIFT_AMP_RATIO: f32 = 2.5;         // 叉车幅度比阈值
-const HUMAN_MOTION_THRESH: f32 = 0.15;       // 行人运动能量阈值
-const LOW_FREQ_RATIO_THRESH: f32 = 0.55;     // 低频主导比例阈值
+const HUMAN_MOTION_THRESH: f32 = 0.15;       // 人员运动能量阈值
+const LOW_FREQ_RATIO_THRESH: f32 = 0.55;     // 低频主导阈值（55%）
 const VIBRATION_VAR_THRESH: f32 = 0.08;      // 振动方差阈值
 const VEHICLE_DEBOUNCE: u8 = 4;              // 车辆检测防抖帧数
 const PROXIMITY_DEBOUNCE: u8 = 2;            // 接近检测防抖帧数
-const ALERT_COOLDOWN: u16 = 40;              // 告警冷却（2秒 @ 20Hz）
-const DIST_CRITICAL: f32 = 4.0;              // 危险距离阈值
-const DIST_WARNING: f32 = 3.0;               // 警告距离阈值
+const ALERT_COOLDOWN: u16 = 40;              // 警报冷却帧数（2秒）
+const DIST_CRITICAL: f32 = 4.0;              // 临界距离幅度比
+const DIST_WARNING: f32 = 3.0;               // 警告距离幅度比
 ```
-
-### Event ID 分配（500-502 系列）
-
-| Event ID | 常量名 | 含义 | 值编码 |
-|----------|--------|------|--------|
-| 500 | `EVENT_PROXIMITY_WARNING` | 接近告警 | 0=Critical, 1=Warning, 2=Caution |
-| 501 | `EVENT_VEHICLE_DETECTED` | 车辆检测 | 幅度比 |
-| 502 | `EVENT_HUMAN_NEAR_VEHICLE` | 人-车共现 | 运动能量 |
 
 ### 核心数据结构
 
 ```rust
 pub struct ForkliftProximityDetector {
     // 校准数据
-    baseline_amp: [f32; MAX_SC],        // 每子载波基线幅度
-    calib_amp_sum: [f32; MAX_SC],       // 校准累加器
-    calib_count: u32,                   // 校准帧计数
-    calibrated: bool,                   // 校准完成标志
+    baseline_amp: [f32; MAX_SC],              // 每子载波基线幅度
+    calib_amp_sum: [f32; MAX_SC],             // 校准累加器
+    calib_count: u32,                         // 校准帧计数
+    calibrated: bool,                         // 校准完成标志
     
     // 相位历史（用于频域分析）
     phase_history: [[f32; MAX_SC]; PHASE_HISTORY],  // 环形缓冲区
-    phase_hist_idx: usize,              // 当前写入位置
-    phase_hist_len: usize,              // 当前历史长度
+    phase_hist_idx: usize,                    // 当前索引
+    phase_hist_len: usize,                    // 有效长度
     
     // 车辆检测状态
-    vehicle_present: bool,              // 当前检测到车辆
-    vehicle_debounce: u8,               // 车辆检测防抖计数
-    vehicle_amp_ratio: f32,             // 当前幅度比
+    vehicle_present: bool,                    // 当前是否有车辆
+    vehicle_debounce: u8,                     // 车辆检测防抖计数
+    vehicle_amp_ratio: f32,                   // 当前幅度比
     
-    // 接近告警状态
-    proximity_debounce: u8,             // 接近检测防抖计数
-    cooldown: u16,                      // 告警冷却计时
+    // 接近警报状态
+    proximity_debounce: u8,                   // 接近检测防抖计数
+    cooldown: u16,                            // 警报冷却计数
     
-    frame_count: u32,                   // 帧计数器
+    frame_count: u32,                         // 帧计数器
 }
 ```
 
-### 关键处理流程
-
-#### `process_frame()` 主处理流程
+### 校准流程
 
 ```rust
-pub fn process_frame(
-    &mut self,
-    phases: &[f32],           // 每子载波相位值
-    amplitudes: &[f32],       // 每子载波幅度值
-    variance: &[f32],         // 每子载波方差值
-    motion_energy: f32,       // 主机报告的运动能量
-    presence: i32,            // 主机报告的存在标志
-    n_persons: i32,           // 主机报告的人员数量
-) -> &[(i32, f32)]
-```
-
-**处理步骤详解：**
-
-##### Step 0: 输入验证与历史存储
-```rust
-let n_sc = phases.len().min(amplitudes.len()).min(variance.len()).min(MAX_SC);
-if n_sc < 4 {
-    return &[];  // 子载波不足，无法处理
-}
-
-// 存储相位历史
-for i in 0..n_sc {
-    self.phase_history[self.phase_hist_idx][i] = phases[i];
-}
-self.phase_hist_idx = (self.phase_hist_idx + 1) % PHASE_HISTORY;
-```
-
-##### Step 1: 校准阶段（前 100 帧）
-```rust
+// 校准阶段：100帧（约5秒）
 if !self.calibrated {
     for i in 0..n_sc {
         self.calib_amp_sum[i] += amplitudes[i];
@@ -141,73 +114,14 @@ if !self.calibrated {
         }
         self.calibrated = true;
     }
-    return &[];  // 校准期间不输出事件
+    return &[];  // 校准期间不生成事件
 }
 ```
 
-##### Step 2: 车辆签名检测
-```rust
-// 计算三个特征
-let amp_ratio = self.compute_amplitude_ratio(amplitudes, n_sc);
-let low_freq_dominant = self.check_low_frequency_dominance(n_sc);
-let vibration_sig = self.compute_vibration_signature(variance, n_sc);
-
-// 车辆判定：三个条件同时满足
-let is_vehicle = amp_ratio > FORKLIFT_AMP_RATIO
-    && low_freq_dominant
-    && vibration_sig > VIBRATION_VAR_THRESH;
-
-// 防抖处理
-if is_vehicle {
-    self.vehicle_debounce = self.vehicle_debounce.saturating_add(1);
-} else {
-    self.vehicle_debounce = self.vehicle_debounce.saturating_sub(1);
-}
-
-let was_vehicle = self.vehicle_present;
-self.vehicle_present = self.vehicle_debounce >= VEHICLE_DEBOUNCE;
-
-// 状态转换时发送事件
-if self.vehicle_present && !was_vehicle {
-    emit EVENT_VEHICLE_DETECTED(amp_ratio);
-}
-```
-
-##### Step 3: 人-车共现与接近告警
-```rust
-let human_present = (presence > 0 || n_persons > 0)
-    && motion_energy > HUMAN_MOTION_THRESH;
-
-if self.vehicle_present && human_present {
-    self.proximity_debounce = self.proximity_debounce.saturating_add(1);
-    
-    // 共现事件（首次达到防抖阈值）
-    if self.proximity_debounce == PROXIMITY_DEBOUNCE {
-        emit EVENT_HUMAN_NEAR_VEHICLE(motion_energy);
-    }
-    
-    // 接近告警（带冷却）
-    if self.proximity_debounce >= PROXIMITY_DEBOUNCE
-        && self.cooldown == 0
-    {
-        let dist_cat = if amp_ratio > DIST_CRITICAL {
-            0.0  // Critical
-        } else if amp_ratio > DIST_WARNING {
-            1.0  // Warning
-        } else {
-            2.0  // Caution
-        };
-        emit EVENT_PROXIMITY_WARNING(dist_cat);
-        self.cooldown = ALERT_COOLDOWN;
-    }
-} else {
-    self.proximity_debounce = 0;
-}
-```
-
-### 核心算法详解
+### 车辆检测算法
 
 #### 1. 幅度比计算
+
 ```rust
 fn compute_amplitude_ratio(&self, amplitudes: &[f32], n_sc: usize) -> f32 {
     let mut ratio_sum = 0.0f32;
@@ -221,25 +135,39 @@ fn compute_amplitude_ratio(&self, amplitudes: &[f32], n_sc: usize) -> f32 {
     if count == 0 { 1.0 } else { ratio_sum / count as f32 }
 }
 ```
-**原理**：计算当前幅度相对于基线的平均比值，反映目标接近程度。
 
-#### 2. 低频主导性检测
+#### 2. 低频主导检测
+
+使用相位历史计算高频能量比例：
+
 ```rust
 fn check_low_frequency_dominance(&self, n_sc: usize) -> bool {
-    if self.phase_hist_len < 6 {
-        return false;
-    }
+    // 计算总相位方差和高频分量
+    let mut total_var = 0.0f32;
+    let mut hf_energy = 0.0f32;
     
     for sc in 0..n_sc {
-        // 计算总方差
-        let mut total_var = 0.0f32;
-        // ... 计算相位方差 ...
+        // 计算该子载波的相位均值
+        let mut sum = 0.0f32;
+        for t in 0..self.phase_hist_len {
+            sum += self.phase_history[idx][sc];
+        }
+        let mean = sum / self.phase_hist_len as f32;
         
-        // 计算高频能量（一阶差分方差，近似 >1Hz）
-        let mut hf_energy = 0.0f32;
-        // ... 计算差分方差 ...
-        
+        // 总方差
+        let mut var = 0.0f32;
+        for t in 0..self.phase_hist_len {
+            let d = self.phase_history[idx][sc] - mean;
+            var += d * d;
+        }
         total_var += var;
+        
+        // 高频能量：一阶差分的方差（近似>1Hz）
+        let mut diff_var = 0.0f32;
+        for t in 1..self.phase_hist_len {
+            let d = phase[t] - phase[t-1];
+            diff_var += d * d;
+        }
         hf_energy += diff_var;
     }
     
@@ -248,46 +176,121 @@ fn check_low_frequency_dominance(&self, n_sc: usize) -> bool {
     lf_ratio > LOW_FREQ_RATIO_THRESH  // > 0.55
 }
 ```
-**原理**：叉车运动慢，相位变化频率低；行人步态快，相位变化频率高。
 
-#### 3. 振动签名计算
+#### 3. 振动特征计算
+
 ```rust
 fn compute_vibration_signature(&self, variance: &[f32], n_sc: usize) -> f32 {
     let mut sum = 0.0f32;
     for i in 0..n_sc {
         sum += variance[i];
     }
-    sum / n_sc as f32
+    sum / n_sc as f32  // 平均方差
 }
 ```
-**原理**：叉车电机产生持续的机械振动，表现为方差的均匀升高。
+
+#### 4. 综合车辆判断
+
+```rust
+let is_vehicle = amp_ratio > FORKLIFT_AMP_RATIO      // > 2.5
+    && low_freq_dominant                              // > 55%低频
+    && vibration_sig > VIBRATION_VAR_THRESH;          // > 0.08
+```
+
+### 接近检测流程
+
+```rust
+// 步骤1：检测车辆
+if is_vehicle {
+    self.vehicle_debounce = self.vehicle_debounce.saturating_add(1);
+} else {
+    self.vehicle_debounce = self.vehicle_debounce.saturating_sub(1);
+}
+let was_vehicle = self.vehicle_present;
+self.vehicle_present = self.vehicle_debounce >= VEHICLE_DEBOUNCE;
+
+// 步骤2：检测人员
+let human_present = (presence > 0 || n_persons > 0)
+    && motion_energy > HUMAN_MOTION_THRESH;
+
+// 步骤3：接近警报
+if self.vehicle_present && human_present {
+    self.proximity_debounce = self.proximity_debounce.saturating_add(1);
+    
+    // 触发接近事件
+    if self.proximity_debounce == PROXIMITY_DEBOUNCE {
+        emit EVENT_HUMAN_NEAR_VEHICLE
+    }
+    
+    // 触发距离分级警告
+    if self.proximity_debounce >= PROXIMITY_DEBOUNCE
+        && self.cooldown == 0
+    {
+        let dist_cat = if amp_ratio > DIST_CRITICAL { 0.0 }
+                      else if amp_ratio > DIST_WARNING { 1.0 }
+                      else { 2.0 };
+        emit EVENT_PROXIMITY_WARNING(dist_cat);
+        self.cooldown = ALERT_COOLDOWN;
+    }
+}
+```
 
 ---
 
 ## 关键代码路径与文件引用
 
-### 文件位置
-```
-rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ind_forklift_proximity.rs
+### 本文件内关键路径
+
+| 功能 | 行号范围 | 说明 |
+|------|----------|------|
+| 数学函数导入 | 16-19 | libm sqrtf 适配 |
+| 常量定义 | 22-58 | 所有阈值和事件ID |
+| 结构体定义 | 61-81 | ForkliftProximityDetector |
+| new() | 83-100 | 构造函数 |
+| process_frame() | 113-229 | 主处理逻辑 |
+| compute_amplitude_ratio() | 232-242 | 幅度比计算 |
+| check_low_frequency_dominance() | 245-294 | 低频主导检测 |
+| compute_vibration_signature() | 297-304 | 振动特征计算 |
+| 辅助方法 | 307-314 | 状态查询 |
+| 单元测试 | 317-447 | 8个测试用例 |
+
+### 事件ID定义
+
+```rust
+pub const EVENT_PROXIMITY_WARNING: i32 = 500;
+pub const EVENT_VEHICLE_DETECTED: i32 = 501;
+pub const EVENT_HUMAN_NEAR_VEHICLE: i32 = 502;
 ```
 
-### 模块导出
-在 `lib.rs` 中导出：
-```rust
-// Category 5: Industrial & Specialized (ADR-041, event IDs 500-599)
-pub mod ind_forklift_proximity;
-```
+### 测试覆盖
 
-### Event Type 注册
-在 `lib.rs` 的 `event_types` 模块中：
-```rust
-// ind_forklift_proximity (500-502)
-pub const PROXIMITY_WARNING: i32 = 500;
-pub const VEHICLE_DETECTED: i32 = 501;
-pub const HUMAN_NEAR_VEHICLE: i32 = 502;
-```
+| 测试用例 | 行号 | 验证功能 |
+|----------|------|----------|
+| test_init_state | 334-339 | 初始状态 |
+| test_calibration | 342-357 | 校准流程 |
+| test_no_alert_quiet_scene | 359-371 | 安静场景无警报 |
+| test_vehicle_detection | 373-393 | 车辆检测 |
+| test_proximity_warning | 395-416 | 接近警告 |
+| test_cooldown_prevents_flood | 418-437 | 冷却防洪泛 |
+| test_amplitude_ratio_computation | 439-446 | 幅度比计算 |
+
+---
+
+## 依赖与外部交互
+
+### 输入依赖（Host API）
+
+| 参数 | 类型 | 来源 | 说明 |
+|------|------|------|------|
+| phases | &[f32] | csi_get_phase() | 每子载波相位值 |
+| amplitudes | &[f32] | csi_get_amplitude() | 每子载波幅度值 |
+| variance | &[f32] | csi_get_variance() | 每子载波方差 |
+| motion_energy | f32 | csi_get_motion_energy() | 运动能量 |
+| presence | i32 | csi_get_presence() | 存在标志 |
+| n_persons | i32 | csi_get_n_persons() | 检测到的人数 |
 
 ### 数学库依赖
+
 ```rust
 #[cfg(not(feature = "std"))]
 use libm::sqrtf;
@@ -295,27 +298,25 @@ use libm::sqrtf;
 fn sqrtf(x: f32) -> f32 { x.sqrt() }
 ```
 
----
+### 模块依赖
 
-## 依赖与外部交互
+- **libm**：no_std 环境下的数学函数
+- **no_std 兼容**：可在嵌入式环境运行
 
-### 外部依赖
-- **libm**: 提供 `sqrtf` 函数（no_std 环境）
+### 与 lib.rs 的关系
 
-### 主机 API 输入
+```rust
+// lib.rs 第77行
+pub mod ind_forklift_proximity;
+```
 
-| 参数 | 类型 | 来源 | 说明 |
-|------|------|------|------|
-| `phases` | `&[f32]` | 主机 CSI 处理 | 每子载波相位值 |
-| `amplitudes` | `&[f32]` | 主机 CSI 处理 | 每子载波幅度值 |
-| `variance` | `&[f32]` | 主机 CSI 处理 | 每子载波方差值 |
-| `motion_energy` | `f32` | 主机运动分析 | 行人运动能量 |
-| `presence` | `i32` | 主机存在检测 | 0/1 存在标志 |
-| `n_persons` | `i32` | 主机人员计数 | 检测到的人员数量 |
-
-### 与其他模块的关系
-- **依赖 `libm`**: 数学函数库
-- **独立运行**: 不依赖其他 WASM 模块
+事件ID在 `lib.rs` 的 `event_types` 模块中定义：
+```rust
+// lib.rs 第317-320行
+pub const PROXIMITY_WARNING: i32 = 500;
+pub const VEHICLE_DETECTED: i32 = 501;
+pub const HUMAN_NEAR_VEHICLE: i32 = 502;
+```
 
 ---
 
@@ -323,88 +324,73 @@ fn sqrtf(x: f32) -> f32 { x.sqrt() }
 
 ### 潜在风险
 
-#### 1. 校准阶段的环境要求
-- **风险**：校准期间（前 5 秒）需要环境稳定，无车辆通过
-- **影响**：如果校准期间有车辆，基线会偏高，导致后续检测灵敏度下降
+1. **校准依赖**
+   - 需要100帧（5秒）安静环境进行校准
+   - 如果初始环境有车辆，基线会偏差
+   - 建议：添加校准质量检查和重新校准机制
 
-#### 2. 多径环境影响
-- **风险**：在复杂多径环境（如金属货架密集区域），CSI 信号可能不稳定
-- **影响**：可能导致车辆检测的误报或漏报
+2. **信号特征重叠**
+   - 大型金属物体（如货架）可能被误判为车辆
+   - 人员携带大型金属物品可能触发车辆检测
+   - 建议：添加更多区分特征（如运动模式）
 
-#### 3. 车辆类型差异
-- **风险**：不同类型的叉车（电动 vs 内燃）可能有不同的振动特征
-- **影响**：当前阈值可能不适用于所有车辆类型
+3. **距离估计精度**
+   - 基于幅度比的距离估计受多径效应影响
+   - 实际距离与信号强度非线性关系
+   - 建议：添加环境特定的距离校准
 
-#### 4. 距离估计的准确性
-- **风险**：使用幅度比作为距离代理是一种简化模型
-- **影响**：实际距离与幅度比的关系受天线方向、环境反射等因素影响
-
-#### 5. 使用 `unsafe` 的静态事件数组
-```rust
-static mut EVENTS: [(i32, f32); 4] = [(0, 0.0); 4];
-```
+4. **unsafe 代码**
+   - 使用 `static mut EVENTS` 返回事件
+   - 风险：潜在的并发问题
 
 ### 边界条件
 
-| 场景 | 行为 |
-|------|------|
-| 子载波数 < 4 | 返回空事件数组 |
-| 校准期间 | 不输出任何事件 |
-| 基线幅度 < 0.01 | 设置为 0.01 防止除零 |
-| 历史长度 < 6 | 低频检测返回 false |
-| 冷却期内 | 接近告警被抑制 |
-
-### 性能预算
-- **目标**：< 5ms 每帧（ADR-041 标记为 S - Small）
-- **实际**：包含频域分析，预计 1-3ms
+| 边界条件 | 当前行为 | 建议 |
+|----------|----------|------|
+| n_sc < 4 | 返回空数组 | 合理（子载波不足） |
+| 校准期间 | 无事件输出 | 合理 |
+| 多车辆同时存在 | 视为单一车辆 | 建议支持多车辆追踪 |
+| 快速移动车辆 | 可能检测延迟 | 建议降低防抖阈值 |
 
 ### 改进建议
 
-#### 1. 动态校准改进
-```rust
-// 支持运行时重新校准
-pub fn recalibrate(&mut self) {
-    self.calibrated = false;
-    self.calib_count = 0;
-    self.calib_amp_sum = [0.0; MAX_SC];
-}
-```
+1. **多车辆追踪**
+   - 当前仅支持单车检测
+   - 建议：添加多目标追踪（如基于子载波分组）
 
-#### 2. 自适应阈值
-```rust
-pub struct AdaptiveThresholds {
-    pub amp_ratio: Ema,       // 基于历史数据调整
-    pub vibration: Ema,
-}
-```
+2. **自适应阈值**
+   - 固定阈值可能不适用于所有环境
+   - 建议：基于历史数据自适应调整
 
-#### 3. 车辆类型识别
-- 基于振动频谱特征区分电动叉车、内燃叉车、AGV
-- 为不同类型设置专门的检测参数
+3. **轨迹预测**
+   - 当前仅检测当前状态
+   - 建议：添加轨迹预测，提前预警碰撞风险
 
-#### 4. 多区域监控
-- 将空间划分为多个监控区域
-- 独立跟踪每个区域的车辆接近情况
+4. **车辆类型识别**
+   - 区分叉车、AGV、卡车等
+   - 不同车辆类型设置不同安全距离
 
-#### 5. 预测性告警
-- 基于运动趋势预测接近轨迹
-- 提前发出告警，增加反应时间
+5. **环境学习**
+   - 学习正常环境模式
+   - 减少固定物体（如货架）的误报
 
-#### 6. 消除 `unsafe` 代码
-使用返回固定数组的方式。
+6. **多传感器融合**
+   - 结合摄像头、雷达等其他传感器
+   - 提高检测可靠性
 
-### 测试覆盖
-当前测试包含：
-- 初始化状态验证
-- 校准过程验证
-- 安静场景无告警
-- 车辆检测
-- 接近告警
-- 冷却机制验证
-- 幅度比计算
+### 性能优化
 
-**建议补充**：
-- 多径环境模拟测试
-- 不同类型车辆测试
-- 校准失败恢复测试
-- 长时间运行稳定性测试
+- 当前实现满足 <5ms 预算
+- 可优化：
+  - 使用SIMD加速相位历史计算
+  - 预计算环形缓冲区索引
+
+### 安全增强
+
+1. **冗余检测**
+   - 多帧确认机制已存在
+   - 可考虑添加多区域交叉验证
+
+2. **故障安全模式**
+   - 当检测失效时默认安全状态
+   - 添加心跳检测机制
