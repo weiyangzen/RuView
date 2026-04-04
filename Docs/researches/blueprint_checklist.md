@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:50:17 +0800
+Generated at: 2026-04-05 05:50:23 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -265,7 +265,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/guidance-hook.sh
 - [x] [FILE] .claude/helpers/guidance-hooks.sh
 - [x] [FILE] .claude/helpers/health-monitor.sh
-- [ ] [FILE] .claude/helpers/hook-handler.cjs
+- [x] [FILE] .claude/helpers/hook-handler.cjs
 - [ ] [FILE] .claude/helpers/intelligence.cjs
 - [ ] [FILE] .claude/helpers/learning-hooks.sh
 - [x] [FILE] .claude/helpers/learning-optimizer.sh
@@ -288,7 +288,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/swarm-monitor.sh
 - [x] [FILE] .claude/helpers/sync-v3-metrics.sh
 - [x] [FILE] .claude/helpers/update-v3-progress.sh
-- [ ] [FILE] .claude/helpers/v3-quick-status.sh
+- [x] [FILE] .claude/helpers/v3-quick-status.sh
 - [ ] [FILE] .claude/helpers/v3.sh
 - [ ] [FILE] .claude/helpers/validate-v3-config.sh
 - [x] [FILE] .claude/helpers/worker-manager.sh
@@ -299,14 +299,14 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/skills/skill-builder/.claude-flow/metrics/task-metrics.json
 - [x] [FILE] .github/workflows/cd.yml
 - [x] [FILE] .github/workflows/ci.yml
-- [ ] [FILE] .github/workflows/desktop-release.yml
+- [x] [FILE] .github/workflows/desktop-release.yml
 - [ ] [FILE] .github/workflows/firmware-ci.yml
 - [ ] [FILE] .github/workflows/firmware-qemu.yml
 - [ ] [FILE] .github/workflows/security-scan.yml
 - [ ] [FILE] .github/workflows/update-submodules.yml
 - [ ] [FILE] .github/workflows/verify-pipeline.yml
 - [x] [FILE] .mcp.json
-- [ ] [FILE] .swarm/schema.sql
+- [x] [FILE] .swarm/schema.sql
 - [ ] [FILE] .swarm/state.json
 - [ ] [FILE] .vscode/launch.json
 - [x] [FILE] Makefile
