@@ -1,83 +1,58 @@
 # lib.rs 深度研究文档
 
-## 场景与职责
+## 1. 场景与职责
 
-`lib.rs` 是 `wifi-densepose-nn` crate 的库根模块，负责组织和暴露 crate 的公共 API。该模块采用 Rust 的标准库结构模式，通过模块声明、重导出和预导入模块来提供清晰的使用接口。
+### 1.1 模块定位
+`lib.rs` 是 `wifi-densepose-nn` crate 的**库入口文件**，承担以下核心职责：
+1. **模块组织**：声明和导出所有子模块
+2. **公共 API 定义**：定义 crate 对外暴露的接口
+3. **文档入口**：提供 crate 级别的文档和示例
+4. **预导入模块**：提供 `prelude` 模块简化导入
+5. **常量定义**：定义 crate 级别的共享常量
 
-### 核心职责
-1. **模块组织**：声明和组织 crate 的所有子模块
-2. **公共 API 暴露**：通过 `pub use` 重导出核心类型，简化调用方使用
-3. **预导入模块**：提供 `prelude` 模块，方便一次性导入常用类型
-4. **文档和示例**：提供 crate 级别的文档和使用示例
-5. **编译配置**：设置编译警告和代码安全属性
-
-### 在项目中的位置
+### 1.2 架构地位
 ```
 wifi-densepose-nn crate
-    ├── lib.rs (根模块，API 入口)
-    ├── densepose.rs
-    ├── error.rs
-    ├── inference.rs
-    ├── onnx.rs (条件编译)
-    ├── tensor.rs
-    └── translator.rs
+│
+├── lib.rs (入口/组织层)
+│   ├── pub mod densepose
+│   ├── pub mod error
+│   ├── pub mod inference
+│   ├── pub mod onnx (cfg feature)
+│   ├── pub mod tensor
+│   └── pub mod translator
+│
+└── 外部使用者
+    ├── wifi-densepose-mat (废墟检测)
+    ├── benches (性能测试)
+    └── examples (使用示例)
 ```
 
----
-
-## 功能点目的
-
-### 1. 模块声明（mod）
-- **目的**：组织代码结构，控制可见性
-- **设计**：
-  - `pub mod`：公开模块，外部可访问
-  - `#[cfg(feature = "onnx")]`：条件编译，仅在启用 onnx feature 时包含
-
-### 2. 重导出（pub use）
-- **目的**：简化调用方的导入路径
-- **效果**：调用方可以直接使用 `wifi_densepose_nn::DensePoseConfig` 而非 `wifi_densepose_nn::densepose::DensePoseConfig`
-
-### 3. Prelude 模块
-- **目的**：提供常用类型的便捷导入
-- **使用方式**：`use wifi_densepose_nn::prelude::*;`
-
-### 4. 编译属性
-- **目的**：强制执行代码质量和安全标准
-- **属性**：
-  - `#![warn(missing_docs)]`：警告缺少文档
-  - `#![warn(rustdoc::missing_doc_code_examples)]`：警告缺少文档示例
-  - `#![deny(unsafe_code)]`：禁止不安全代码
-
-### 5. 常量定义
-- **目的**：定义 crate 级别的共享常量
-- **常量**：
-  - `VERSION`: 从 Cargo.toml 读取的版本号
-  - `NUM_BODY_PARTS`: 人体部位数量（24）
-  - `NUM_UV_COORDINATES`: UV 坐标维度（2）
-  - `DEFAULT_HIDDEN_CHANNELS`: 默认隐藏层通道配置
+### 1.3 设计哲学
+1. **显式导出**：所有公共 API 必须通过 `pub use` 显式导出
+2. **条件编译**：ONNX 支持通过 feature flag 控制
+3. **预导入便利**：`prelude` 模块提供一站式导入
+4. **文档优先**：详细的模块级文档和代码示例
 
 ---
 
-## 具体技术实现
+## 2. 功能点目的
 
-### 模块结构
+### 2.1 模块声明与导出
+
+| 模块 | 声明方式 | 导出内容 | 条件编译 |
+|------|---------|---------|---------|
+| `densepose` | `pub mod` | DensePose 预测头 | 无 |
+| `error` | `pub mod` | 错误类型 | 无 |
+| `inference` | `pub mod` | 推理引擎 | 无 |
+| `onnx` | `#[cfg(feature = "onnx")]` | ONNX 后端 | `feature = "onnx"` |
+| `tensor` | `pub mod` | 张量类型 | 无 |
+| `translator` | `pub mod` | 模态转换器 | 无 |
+
+### 2.2 公共 API 导出
 
 ```rust
-// 编译属性
-#![warn(missing_docs)]
-#![warn(rustdoc::missing_doc_code_examples)]
-#![deny(unsafe_code)]
-
-// 模块声明
-pub mod densepose;
-pub mod error;
-pub mod inference;
-#[cfg(feature = "onnx")]
-pub mod onnx;
-pub mod tensor;
-pub mod translator;
-
-// 重导出
+// 核心类型重导出
 pub use densepose::{DensePoseConfig, DensePoseHead, DensePoseOutput};
 pub use error::{NnError, NnResult};
 pub use inference::{Backend, InferenceEngine, InferenceOptions};
@@ -85,8 +60,11 @@ pub use inference::{Backend, InferenceEngine, InferenceOptions};
 pub use onnx::{OnnxBackend, OnnxSession};
 pub use tensor::{Tensor, TensorShape};
 pub use translator::{ModalityTranslator, TranslatorConfig, TranslatorOutput};
+```
 
-// Prelude 模块
+### 2.3 Prelude 模块
+
+```rust
 pub mod prelude {
     pub use crate::densepose::{DensePoseConfig, DensePoseHead, DensePoseOutput};
     pub use crate::error::{NnError, NnResult};
@@ -96,27 +74,49 @@ pub mod prelude {
     pub use crate::tensor::{Tensor, TensorShape};
     pub use crate::translator::{ModalityTranslator, TranslatorConfig, TranslatorOutput};
 }
-
-// 常量
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const NUM_BODY_PARTS: usize = 24;
-pub const NUM_UV_COORDINATES: usize = 2;
-pub const DEFAULT_HIDDEN_CHANNELS: &[usize] = &[256, 128, 64];
 ```
 
-### 条件编译机制
+用途：
+```rust
+// 简化导入
+use wifi_densepose_nn::prelude::*;
+
+// 替代冗长的单独导入
+// use wifi_densepose_nn::{DensePoseConfig, DensePoseHead, ...};
+```
+
+### 2.4 常量定义
+
+| 常量 | 值 | 用途 |
+|------|-----|------|
+| `VERSION` | `env!("CARGO_PKG_VERSION")` | crate 版本号 |
+| `NUM_BODY_PARTS` | `24` | DensePose 人体部位数 |
+| `NUM_UV_COORDINATES` | `2` | UV 坐标维度（U 和 V） |
+| `DEFAULT_HIDDEN_CHANNELS` | `&[256, 128, 64]` | 默认隐藏层通道配置 |
+
+---
+
+## 3. 具体技术实现
+
+### 3.1 编译器指令
 
 ```rust
-// 仅在启用 "onnx" feature 时编译 onnx 模块
-#[cfg(feature = "onnx")]
-pub mod onnx;
-
-// 仅在启用 "onnx" feature 时重导出 onnx 类型
-#[cfg(feature = "onnx")]
-pub use onnx::{OnnxBackend, OnnxSession};
+#![warn(missing_docs)]                    // 警告缺失文档
+#![warn(rustdoc::missing_doc_code_examples)] // 警告缺失代码示例
+#![deny(unsafe_code)]                     // 禁止 unsafe 代码
 ```
 
-### 文档结构
+### 3.2 条件编译
+
+```rust
+#[cfg(feature = "onnx")]
+pub mod onnx;
+```
+
+- 仅在启用 `onnx` feature 时编译 `onnx` 模块
+- 对应的导出也使用 `#[cfg(feature = "onnx")]`
+
+### 3.3 文档结构
 
 ```rust
 //! # WiFi-DensePose Neural Network Crate
@@ -150,182 +150,203 @@ pub use onnx::{OnnxBackend, OnnxSession};
 
 ---
 
-## 关键代码路径与文件引用
+## 4. 关键代码路径与文件引用
 
-### 核心定义路径
-| 定义 | 行号 | 描述 |
-|------|------|------|
-| 编译属性 | 29-31 | 警告和拒绝属性 |
-| 模块声明 | 33-39 | 子模块声明 |
-| 重导出 | 42-48 | 公共 API 暴露 |
-| prelude 模块 | 51-59 | 预导入模块 |
-| VERSION | 62 | 版本常量 |
-| NUM_BODY_PARTS | 65 | 人体部位数量 |
-| NUM_UV_COORDINATES | 68 | UV 坐标维度 |
-| DEFAULT_HIDDEN_CHANNELS | 71 | 默认隐藏层通道 |
-
-### 模块依赖图
+### 4.1 模块依赖图
 ```
 lib.rs
-    ├── densepose.rs
+├── densepose.rs
+│   ├── error.rs (NnError, NnResult)
+│   └── tensor.rs (Tensor, TensorShape)
+├── error.rs (无内部依赖)
+├── inference.rs
+│   ├── error.rs
+│   ├── tensor.rs
+│   ├── densepose.rs (DensePoseOutput)
+│   └── translator.rs (TranslatorConfig)
+├── onnx.rs (条件编译)
+│   ├── error.rs
+│   ├── inference.rs (Backend, InferenceOptions)
+│   └── tensor.rs
+├── tensor.rs
+│   └── error.rs
+└── translator.rs
     ├── error.rs
-    ├── inference.rs
-    ├── onnx.rs (条件)
-    ├── tensor.rs
-    └── translator.rs
+    └── tensor.rs
+```
+
+### 4.2 外部调用方
+| 调用方 | 路径 | 使用方式 |
+|-------|------|---------|
+| `inference_bench.rs` | `benches/` | `use wifi_densepose_nn::{...}` |
+| `mod.rs` | `wifi-densepose-mat/src/ml/` | `use wifi_densepose_nn::NnError` |
+| `vital_signs_classifier.rs` | `wifi-densepose-mat/src/ml/` | `use wifi_densepose_nn::{OnnxBackend, ...}` |
+| `debris_model.rs` | `wifi-densepose-mat/src/ml/` | `use wifi_densepose_nn::{OnnxBackend, ...}` |
+
+### 4.3 关键代码路径
+```
+lib.rs
+├── 模块级文档                        [行 1-27]
+├── 编译器指令                         [行 29-31]
+│   ├── #![warn(missing_docs)]        [行 29]
+│   ├── #![warn(rustdoc::missing_doc_code_examples)] [行 30]
+│   └── #![deny(unsafe_code)]         [行 31]
+├── 模块声明                           [行 33-39]
+│   ├── pub mod densepose             [行 33]
+│   ├── pub mod error                 [行 34]
+│   ├── pub mod inference             [行 35]
+│   ├── #[cfg(feature = "onnx")]      [行 36]
+│   │   └── pub mod onnx              [行 37]
+│   ├── pub mod tensor                [行 38]
+│   └── pub mod translator            [行 39]
+├── 公共重导出                         [行 41-48]
+│   ├── densepose 导出                [行 42]
+│   ├── error 导出                    [行 43]
+│   ├── inference 导出                [行 44]
+│   ├── onnx 条件导出                 [行 45-46]
+│   ├── tensor 导出                   [行 47]
+│   └── translator 导出               [行 48]
+├── prelude 模块                       [行 50-59]
+│   └── pub mod prelude               [行 51-59]
+└── 常量定义                            [行 61-71]
+    ├── VERSION                       [行 62]
+    ├── NUM_BODY_PARTS                [行 65]
+    ├── NUM_UV_COORDINATES            [行 68]
+    └── DEFAULT_HIDDEN_CHANNELS       [行 71]
 ```
 
 ---
 
-## 依赖与外部交互
+## 5. 依赖与外部交互
 
-### 内部模块
-| 模块 | 暴露类型 | 用途 |
-|------|----------|------|
-| densepose | DensePoseConfig, DensePoseHead, DensePoseOutput | DensePose 预测头 |
-| error | NnError, NnResult | 错误处理 |
-| inference | Backend, InferenceEngine, InferenceOptions | 推理引擎 |
-| onnx | OnnxBackend, OnnxSession | ONNX 后端（条件） |
-| tensor | Tensor, TensorShape | 张量抽象 |
-| translator | ModalityTranslator, TranslatorConfig, TranslatorOutput | 模态翻译器 |
+### 5.1 Cargo.toml 配置
 
-### 外部调用方
-```
-lib.rs (公共 API)
-    ↓ 被使用
-    ├── 其他 crates (通过依赖)
-    ├── benches/inference_bench.rs (基准测试)
-    └── examples/ (示例代码)
-```
-
----
-
-## 风险、边界与改进建议
-
-### 已知风险
-
-#### 1. API 稳定性
-- **问题**：当前重导出所有子模块的公共类型，可能导致 API 泄漏
-- **影响**：内部重构可能破坏调用方代码
-- **建议**：明确标记稳定 API，考虑使用 `#[doc(hidden)]` 隐藏内部类型
-
-#### 2. 条件编译复杂性
-- **问题**：ONNX 相关的导出使用条件编译，调用方代码需要处理不同 feature 组合
-- **代码**：行 36-37, 46-47, 56-57
-- **影响**：编译错误可能在不同 feature 组合下表现不同
-
-#### 3. 文档示例不完整
-- **问题**：文档中的示例使用 `ignore` 属性，不会被测试
-- **代码**：行 16-27
-- **影响**：示例代码可能过时或错误
-
-#### 4. 常量硬编码
-- **问题**：`NUM_BODY_PARTS` 和 `NUM_UV_COORDINATES` 是硬编码常量
-- **影响**：不同模型配置可能需要修改源码
-- **建议**：考虑从配置文件读取
-
-### 边界条件
-
-| 场景 | 处理 | 建议 |
-|------|------|------|
-| Feature 组合冲突 | 编译器检查 | 添加 feature 兼容性检查 |
-| 模块循环依赖 | 编译器检查 | 保持当前无循环依赖设计 |
-| 文档构建失败 | 警告 | 修复文档示例 |
-
-### 改进建议
-
-#### 高优先级
-1. **添加 API 版本控制**
-   ```rust
-   // 使用 semver 进行 API 版本管理
-   pub const API_VERSION: (u32, u32, u32) = (1, 0, 0);
-   ```
-
-2. **改进文档示例**
-   ```rust
-   /// ## Example
-   /// ```
-   /// use wifi_densepose_nn::DensePoseConfig;
-   /// let config = DensePoseConfig::default();
-   /// ```
-   ```
-
-3. **添加 feature 兼容性检查**
-   ```rust
-   #[cfg(all(feature = "onnx", feature = "candle-backend"))]
-   compile_error!("Features 'onnx' and 'candle-backend' cannot be used together");
-   ```
-
-#### 中优先级
-4. **组织子模块导出**
-   ```rust
-   // 按功能组织导出
-   pub mod densepose {
-       pub use crate::densepose::{DensePoseConfig, DensePoseHead, DensePoseOutput};
-   }
-   ```
-
-5. **添加构建时信息**
-   ```rust
-   pub const BUILD_INFO: &str = concat!(
-       "Version: ", env!("CARGO_PKG_VERSION"),
-       ", Built: ", env!("BUILD_DATE"),
-       ", Features: ", env!("CARGO_FEATURES"),
-   );
-   ```
-
-6. **条件编译文档**
-   ```rust
-   #[cfg(feature = "onnx")]
-   #[cfg_attr(docsrs, doc(cfg(feature = "onnx")))]
-   pub mod onnx;
-   ```
-
-#### 低优先级
-7. **添加弃用标记**
-   ```rust
-   #[deprecated(since = "0.2.0", note = "Use NewType instead")]
-   pub type OldType = NewType;
-   ```
-
-8. **添加内部特性门控**
-   ```rust
-   #![cfg_attr(feature = "unstable", feature(specialization))]
-   ```
-
-### 最佳实践建议
-
-#### 模块组织
-```rust
-// ✅ 推荐：清晰的模块层次
-pub mod core {
-    pub use crate::tensor::Tensor;
-    pub use crate::error::NnResult;
-}
-
-pub mod backends {
-    #[cfg(feature = "onnx")]
-    pub use crate::onnx::OnnxBackend;
-}
-```
-
-#### 重导出策略
-```rust
-// ✅ 推荐：选择性重导出，避免命名空间污染
-pub use densepose::DensePoseConfig;
-pub use densepose::DensePoseHead;
-// 不导出内部实现细节
-// pub use densepose::ConvLayerWeights;  // 保持私有
-```
-
-### Cargo.toml 配合
 ```toml
 [features]
 default = ["onnx"]
-onnx = ["dep:ort"]
-tch-backend = ["dep:tch"]
-candle-backend = ["dep:candle-core", "dep:candle-nn"]
-
-[package.metadata.docs.rs]
-features = ["onnx", "tch-backend", "candle-backend"]
+onnx = ["ort"]
+tch-backend = ["tch"]
+candle-backend = ["candle-core", "candle-nn"]
+cuda = ["onnx"]
+tensorrt = ["onnx"]
+all-backends = ["onnx", "tch-backend", "candle-backend"]
 ```
+
+### 5.2 Feature 与模块对应关系
+
+| Feature | 影响的模块 | 说明 |
+|---------|-----------|------|
+| `onnx` | `onnx.rs` | 启用 ONNX Runtime 支持 |
+| `tch-backend` | 未来扩展 | PyTorch C++ 后端 |
+| `candle-backend` | 未来扩展 | Hugging Face Candle 后端 |
+| `cuda` | `onnx.rs` | ONNX CUDA Execution Provider |
+| `tensorrt` | `onnx.rs` | ONNX TensorRT Execution Provider |
+
+### 5.3 与 workspace 的关系
+```toml
+[package]
+name = "wifi-densepose-nn"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+documentation.workspace = true
+```
+
+从 workspace 继承配置，保持多 crate 项目的一致性。
+
+---
+
+## 6. 风险、边界与改进建议
+
+### 6.1 已知风险
+
+#### 6.1.1 API 稳定性
+| 风险 | 说明 | 影响 |
+|------|------|------|
+| 公共导出过多 | 所有子模块类型都直接导出 | 未来重构可能破坏兼容性 |
+| 无版本化 API | 缺乏 API 版本控制机制 | 重大变更影响所有用户 |
+
+#### 6.1.2 文档边界
+| 边界 | 说明 |
+|------|------|
+| 示例代码未执行 | ` ```rust,ignore ` 标记的示例不会编译测试 |
+| 无 doctests | 缺乏文档测试验证示例正确性 |
+
+### 6.2 改进建议
+
+#### 6.2.1 API 版本控制
+```rust
+// 添加版本化模块
+pub mod v1 {
+    pub use crate::densepose::{DensePoseConfig, DensePoseHead};
+    // ...
+}
+
+pub mod v2 {
+    // 未来版本的新 API
+}
+```
+
+#### 6.2.2 可执行文档示例
+```rust
+/// ## Example
+/// ```
+/// use wifi_densepose_nn::DensePoseConfig;
+/// let config = DensePoseConfig::default();
+/// assert_eq!(config.num_body_parts, 24);
+/// ```
+```
+
+#### 6.2.3 模块可见性优化
+```rust
+// 减少公共 API 表面积
+mod densepose;
+pub use densepose::{DensePoseConfig, DensePoseHead, DensePoseOutput};
+// 不导出内部实现细节
+```
+
+#### 6.2.4 添加 feature 文档
+```rust
+//! ## Feature Flags
+//!
+//! - `onnx` (default): Enable ONNX Runtime backend
+//! - `tch-backend`: Enable PyTorch C++ backend
+//! - `candle-backend`: Enable Candle backend
+//! - `cuda`: Enable CUDA execution provider (requires `onnx`)
+//! - `tensorrt`: Enable TensorRT execution provider (requires `onnx`)
+```
+
+### 6.3 测试建议
+当前 `lib.rs` 无测试代码，建议添加：
+```rust
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_version() {
+        assert!(!VERSION.is_empty());
+    }
+
+    #[test]
+    fn test_constants() {
+        assert_eq!(NUM_BODY_PARTS, 24);
+        assert_eq!(NUM_UV_COORDINATES, 2);
+        assert_eq!(DEFAULT_HIDDEN_CHANNELS, &[256, 128, 64]);
+    }
+
+    #[test]
+    fn test_prelude_imports() {
+        use prelude::*;
+        // 验证所有类型可导入
+        let _: DensePoseConfig = DensePoseConfig::default();
+    }
+}
+```
+
+### 6.4 扩展性考虑
+1. **新后端支持**：添加新后端时需要在 `lib.rs` 中添加条件编译和导出
+2. **新模块添加**：遵循现有模式，在 `lib.rs` 中声明并导出
+3. **Feature 管理**：复杂功能应通过 feature flag 控制，避免编译时依赖膨胀
