@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 04:42:29 +0800
+Generated at: 2026-04-05 04:42:59 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -156,7 +156,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/.cargo
 - [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/.claude-flow
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src
-- [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/bin
+- [x] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/bin
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/tests
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm/src
 - [ ] [DIR] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan
