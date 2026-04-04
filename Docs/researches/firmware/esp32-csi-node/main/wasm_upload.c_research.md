@@ -3,161 +3,188 @@
 ## 1. 场景与职责
 
 ### 1.1 功能定位
-`wasm_upload.c` 是 **ADR-040** WASM 可编程感知架构的管理接口层。它通过 HTTP REST API 提供 WASM 模块的上传、查询、启动、停止和卸载功能，使运维人员能够远程管理设备上的感知算法。
+`wasm_upload.c` 是 ADR-040 Tier 3 架构的 HTTP 管理接口实现，提供 RESTful API 用于 WASM 模块的上传、查询、启动、停止和卸载。它是固件与外部世界交互的桥梁，使远程部署和管理感知算法成为可能。
 
-### 1.2 运行环境
-- **硬件平台**: ESP32-S3
-- **网络协议**: HTTP/1.1 over TCP (端口 8032，与 OTA 共享)
-- **执行上下文**: HTTP 服务器回调（独立任务上下文）
-- **安全机制**: Ed25519 签名验证（可配置跳过）
+### 1.2 架构位置
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│                         外部客户端                                   │
+│  (CLI 工具、Web 界面、自动化部署系统)                                  │
+└───────────────────────────┬─────────────────────────────────────────┘
+                            │ HTTP POST/GET/DELETE
+                            │ Port 8032 (与 OTA 共享)
+┌───────────────────────────▼─────────────────────────────────────────┐
+│                         wasm_upload.c                                │
+│  ┌───────────────────────────────────────────────────────────────┐  │
+│  │  HTTP 端点:                                                    │  │
+│  │  - POST   /wasm/upload    ← 上传 RVF 或原始 WASM               │  │
+│  │  - GET    /wasm/list      ← 查询模块列表                       │  │
+│  │  - POST   /wasm/start/:id ← 启动模块                           │  │
+│  │  - POST   /wasm/stop/:id  ← 停止模块                           │  │
+│  │  - DELETE /wasm/:id       ← 卸载模块                           │  │
+│  └───────────────────────────────────────────────────────────────┘  │
+│                              │                                       │
+│                              ▼                                       │
+│  ┌───────────────────────────────────────────────────────────────┐  │
+│  │                    wasm_runtime.c                              │  │
+│  │              (模块加载/启动/停止/卸载)                          │  │
+│  └───────────────────────────────────────────────────────────────┘  │
+│                              │                                       │
+│                              ▼                                       │
+│  ┌───────────────────────────────────────────────────────────────┐  │
+│  │                    rvf_parser.c                                │  │
+│  │              (RVF 解析和签名验证)                               │  │
+│  └───────────────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────────────┘
+```
 
 ### 1.3 核心职责
-1. **模块上传**: 支持 RVF 容器和原始 WASM 两种格式
-2. **签名验证**: 验证 RVF 容器的 Ed25519 签名
-3. **模块管理**: 启动、停止、卸载已加载的模块
-4. **状态查询**: 列出所有模块槽位的状态和统计信息
-5. **格式检测**: 自动识别 RVF ("RVF\x01") 和 WASM ("\0asm") 魔数
+1. **文件上传处理**: 接收 HTTP POST 请求，解析请求体
+2. **格式识别**: 区分 RVF 容器和原始 WASM 二进制
+3. **安全验证**: Ed25519 签名验证（生产环境强制）
+4. **模块生命周期管理**: 通过 HTTP API 控制模块状态
+5. **状态查询**: 提供模块列表和详细信息的 JSON 接口
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 HTTP API 端点
+### 2.1 HTTP 端点概览
 
-| 方法 | 端点 | 功能 | 认证 |
-|------|------|------|------|
-| POST | `/wasm/upload` | 上传 RVF 或 WASM | 可选签名验证 |
-| GET | `/wasm/list` | 列出所有模块 | 无 |
-| POST | `/wasm/start/:id` | 启动指定模块 | 无 |
-| POST | `/wasm/stop/:id` | 停止指定模块 | 无 |
-| DELETE | `/wasm/:id` | 卸载指定模块 | 无 |
+| 方法 | 路径 | 功能 | 响应格式 |
+|------|------|------|---------|
+| POST | `/wasm/upload` | 上传模块 | JSON |
+| GET | `/wasm/list` | 列出所有模块 | JSON |
+| POST | `/wasm/start/:id` | 启动指定模块 | JSON |
+| POST | `/wasm/stop/:id` | 停止指定模块 | JSON |
+| DELETE | `/wasm/:id` | 卸载指定模块 | JSON |
 
 ### 2.2 上传格式支持
+
+#### 格式 1: RVF 容器（推荐）
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                     上传格式选择                             │
-├─────────────────────────────────────────────────────────────┤
-│  格式 1: RVF 容器 (推荐)                                     │
-│  ├── 魔数: "RVF\x01" (0x01465652)                           │
-│  ├── 结构: Header + Manifest + WASM + Signature             │
-│  ├── 安全: Ed25519 签名验证                                 │
-│  └── 用途: 生产环境                                         │
-│                                                             │
-│  格式 2: 原始 WASM (开发/实验室)                             │
-│  ├── 魔数: "\0asm" (0x6D736100)                             │
-│  ├── 结构: 纯 WASM 二进制                                   │
-│  ├── 安全: 需设置 CONFIG_WASM_SKIP_SIGNATURE                │
-│  └── 用途: 快速迭代开发                                     │
-└─────────────────────────────────────────────────────────────┘
+[Header: 32 bytes] [Manifest: 96 bytes] [WASM payload: N bytes]
+[Ed25519 signature: 64 bytes] [Test vectors: M bytes]
+```
+- **魔数**: `RVF\x01` (0x01465652)
+- **安全**: 强制签名验证（除非 CONFIG_WASM_SKIP_SIGNATURE）
+- **元数据**: 模块名称、能力、预算等
+
+#### 格式 2: 原始 WASM（仅开发）
+- **魔数**: `\0asm` (0x6D736100)
+- **限制**: 仅在 `CONFIG_WASM_SKIP_SIGNATURE` 时允许
+- **用途**: 快速迭代开发，不用于生产
+
+### 2.3 签名验证流程
+```c
+#ifndef CONFIG_WASM_SKIP_SIGNATURE
+    // 1. 检查 NVS 中是否有公钥
+    if (!g_nvs_config.wasm_pubkey_valid) {
+        return 403 Forbidden;
+    }
+    // 2. 检查 RVF 是否包含签名
+    if (parsed.signature == NULL) {
+        return 403 Forbidden;
+    }
+    // 3. 验证签名
+    err = rvf_verify_signature(&parsed, buf, g_nvs_config.wasm_pubkey);
+    if (err != ESP_OK) {
+        return 403 Forbidden;
+    }
+#endif
 ```
 
-### 2.3 安全模型
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    签名验证流程                              │
-├─────────────────────────────────────────────────────────────┤
-│  1. 检查 CONFIG_WASM_SKIP_SIGNATURE                         │
-│     └── 如设置，跳过验证（仅开发）                          │
-│                                                             │
-│  2. 检查 g_nvs_config.wasm_pubkey_valid                     │
-│     └── 如无效，返回 403 Forbidden                          │
-│                                                             │
-│  3. 调用 rvf_verify_signature()                             │
-│     └── 使用 SHA-256-HMAC 验证签名                          │
-│                                                             │
-│  4. 验证失败返回 403 Forbidden                              │
-│     验证成功继续加载                                        │
-└─────────────────────────────────────────────────────────────┘
-```
+### 2.4 自动启动流程
+上传成功后自动：
+1. 调用 `wasm_runtime_load()` 加载模块
+2. 调用 `wasm_runtime_set_manifest()` 应用清单
+3. 调用 `wasm_runtime_start()` 启动模块
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 关键常量
+### 3.1 请求体接收
 ```c
-// 最大上传大小计算
-#define MAX_UPLOAD_SIZE (RVF_HEADER_SIZE + RVF_MANIFEST_SIZE + \
-                         WASM_MAX_MODULE_SIZE + RVF_SIGNATURE_LEN + 4096)
-// = 32 + 96 + 131072 + 64 + 4096 = ~135KB
-```
-
-### 3.2 请求体接收流程
-```
-receive_body(req, out_len)
-├── 检查 content_len > 0
-├── 检查 content_len <= MAX_UPLOAD_SIZE
-├── heap_caps_malloc() 分配 PSRAM 缓冲区
-└── httpd_req_recv() 循环接收直到完整
-```
-
-### 3.3 上传处理流程
-```
-wasm_upload_handler(req)
-├── receive_body() 接收完整请求体
-├── 检测格式
-│   ├── rvf_is_rvf() → RVF 路径
-│   └── rvf_is_raw_wasm() → 原始 WASM 路径
-│   └── 否则返回 400 Bad Request
-│
-├── RVF 路径:
-│   ├── rvf_parse() 解析容器
-│   ├── 签名验证 (如启用)
-│   ├── wasm_runtime_load() 加载 WASM
-│   ├── wasm_runtime_set_manifest() 应用清单
-│   ├── wasm_runtime_start() 自动启动
-│   └── 返回 JSON 响应
-│
-└── 原始 WASM 路径 (仅开发):
-    ├── 检查 CONFIG_WASM_SKIP_SIGNATURE
-    ├── wasm_runtime_load() 加载
-    ├── wasm_runtime_start() 启动
-    └── 返回 JSON 响应
-```
-
-### 3.4 响应格式示例
-
-**成功响应 (RVF)**:
-```json
+static uint8_t *receive_body(httpd_req_t *req, int *out_len)
 {
-  "status": "ok",
-  "format": "rvf",
-  "module_id": 0,
-  "name": "presence-detector",
-  "wasm_size": 45231,
-  "caps": "0x001f",
-  "budget_us": 5000,
-  "started": true
+    // 1. 检查 content_len
+    if (req->content_len <= 0) return NULL;
+    if (req->content_len > MAX_UPLOAD_SIZE) return NULL;
+    
+    // 2. 分配 PSRAM（优先）或堆内存
+    uint8_t *buf = heap_caps_malloc(req->content_len, MALLOC_CAP_SPIRAM);
+    if (buf == NULL) buf = malloc(req->content_len);
+    
+    // 3. 循环接收直到完整
+    while (total < req->content_len) {
+        received = httpd_req_recv(req, buf + total, remaining);
+        if (received <= 0) {
+            if (received == HTTPD_SOCK_ERR_TIMEOUT) continue;
+            free(buf);
+            return NULL;
+        }
+        total += received;
+    }
 }
 ```
 
-**成功响应 (原始 WASM)**:
-```json
+### 3.2 上传处理流程
+```c
+static esp_err_t wasm_upload_handler(httpd_req_t *req)
 {
-  "status": "ok",
-  "format": "raw",
-  "module_id": 1,
-  "size": 45231,
-  "started": true
+    // 1. 接收请求体
+    buf = receive_body(req, &total);
+    
+    // 2. 格式检测
+    if (rvf_is_rvf(buf, total)) {
+        // ── RVF 路径 ──
+        rvf_parse(buf, total, &parsed);
+        
+        // 签名验证 (除非 CONFIG_WASM_SKIP_SIGNATURE)
+        #ifndef CONFIG_WASM_SKIP_SIGNATURE
+            verify_signature(&parsed, buf, pubkey);
+        #endif
+        
+        // 加载和启动
+        wasm_runtime_load(parsed.wasm_data, parsed.wasm_len, &module_id);
+        wasm_runtime_set_manifest(module_id, parsed.manifest->module_name, ...);
+        wasm_runtime_start(module_id);
+        
+        // 返回成功响应
+        return JSON response;
+        
+    } else if (rvf_is_raw_wasm(buf, total)) {
+        // ── 原始 WASM 路径 ──
+        #ifndef CONFIG_WASM_SKIP_SIGNATURE
+            return 403 Forbidden;  // 生产环境拒绝
+        #else
+            wasm_runtime_load(buf, total, &module_id);
+            wasm_runtime_start(module_id);
+            return JSON response;
+        #endif
+    } else {
+        return 400 Bad Request;  // 未知格式
+    }
 }
 ```
 
-**列表响应**:
+### 3.3 模块列表响应格式
 ```json
 {
   "modules": [
     {
       "id": 0,
       "state": "running",
-      "name": "presence-detector",
+      "name": "presence_detector",
       "binary_size": 45231,
-      "caps": "0x001f",
+      "caps": "0x003F",
       "frame_count": 12345,
       "event_count": 678,
       "error_count": 0,
-      "mean_us": 2345,
-      "max_us": 4567,
-      "budget_us": 5000,
+      "mean_us": 5234,
+      "max_us": 8921,
+      "budget_us": 10000,
       "budget_faults": 0
     }
   ],
@@ -166,19 +193,30 @@ wasm_upload_handler(req)
 }
 ```
 
-### 3.5 URI 解析
+### 3.4 URI 解析
 ```c
-// 从 URI 解析模块 ID
-// "/wasm/start/0" → 0
-// "/wasm/stop/1" → 1
-// "/wasm/2" → 2 (DELETE)
-
-static int parse_module_id_from_uri(const char *uri, const char *prefix) {
-    const char *id_str = uri + strlen(prefix);
-    if (*id_str == '\0') return -1;
-    int id = atoi(id_str);
+static int parse_module_id_from_uri(const char *uri, const char *prefix)
+{
+    // 例如: uri = "/wasm/start/2", prefix = "/wasm/start/"
+    const char *id_str = uri + strlen(prefix);  // "2"
+    int id = atoi(id_str);  // 2
     if (id < 0 || id >= WASM_MAX_MODULES) return -1;
     return id;
+}
+```
+
+### 3.5 端点注册
+```c
+esp_err_t wasm_upload_register(httpd_handle_t server)
+{
+    // 精确匹配端点
+    httpd_register_uri_handler(server, &upload_uri);   // POST /wasm/upload
+    httpd_register_uri_handler(server, &list_uri);     // GET /wasm/list
+    
+    // 通配符端点 (ID 从 URI 解析)
+    httpd_register_uri_handler(server, &start_uri);    // POST /wasm/start/*
+    httpd_register_uri_handler(server, &stop_uri);     // POST /wasm/stop/*
+    httpd_register_uri_handler(server, &delete_uri);   // DELETE /wasm/*
 }
 ```
 
@@ -189,160 +227,82 @@ static int parse_module_id_from_uri(const char *uri, const char *prefix) {
 ### 4.1 内部调用关系
 ```
 wasm_upload.c
-├── receive_body()              [辅助函数]
-├── wasm_upload_handler()       [POST /wasm/upload]
-├── wasm_list_handler()         [GET /wasm/list]
-├── wasm_start_handler()        [POST /wasm/start/*]
-├── wasm_stop_handler()         [POST /wasm/stop/*]
-├── wasm_delete_handler()       [DELETE /wasm/*]
-├── state_name()                [状态枚举转字符串]
-├── parse_module_id_from_uri()  [URI 解析辅助]
-└── wasm_upload_register()      [注册所有端点]
+├── receive_body(req, &len)
+│   ├── httpd_req_recv()          // ESP-IDF HTTP Server
+│   └── heap_caps_malloc()        // PSRAM 分配
+│
+├── wasm_upload_handler()
+│   ├── receive_body()
+│   ├── rvf_is_rvf() / rvf_is_raw_wasm()
+│   ├── rvf_parse()               // rvf_parser.c
+│   ├── rvf_verify_signature()    // rvf_parser.c (条件编译)
+│   ├── wasm_runtime_load()       // wasm_runtime.c
+│   ├── wasm_runtime_set_manifest() // wasm_runtime.c
+│   └── wasm_runtime_start()      // wasm_runtime.c
+│
+├── wasm_list_handler()
+│   ├── wasm_runtime_get_info()   // wasm_runtime.c
+│   └── 构建 JSON 响应
+│
+├── wasm_start_handler()
+│   ├── parse_module_id_from_uri()
+│   └── wasm_runtime_start()
+│
+├── wasm_stop_handler()
+│   └── wasm_runtime_stop()
+│
+├── wasm_delete_handler()
+│   └── wasm_runtime_unload()
+│
+└── wasm_upload_register(server)
+    └── httpd_register_uri_handler()  // 注册所有端点
 ```
 
-### 4.2 外部调用
-| 被调用模块 | 函数 | 用途 |
-|-----------|------|------|
-| `wasm_runtime.c` | `wasm_runtime_load()` | 加载 WASM |
-| `wasm_runtime.c` | `wasm_runtime_start()` | 启动模块 |
-| `wasm_runtime.c` | `wasm_runtime_stop()` | 停止模块 |
-| `wasm_runtime.c` | `wasm_runtime_unload()` | 卸载模块 |
-| `wasm_runtime.c` | `wasm_runtime_get_info()` | 获取状态 |
-| `wasm_runtime.c` | `wasm_runtime_set_manifest()` | 应用清单 |
-| `rvf_parser.c` | `rvf_is_rvf()` | 检测 RVF |
-| `rvf_parser.c` | `rvf_is_raw_wasm()` | 检测 WASM |
-| `rvf_parser.c` | `rvf_parse()` | 解析 RVF |
-| `rvf_parser.c` | `rvf_verify_signature()` | 验证签名 |
+### 4.2 被调用方
+| 调用者文件 | 调用函数 | 场景 |
+|-----------|---------|------|
+| `ota_update.c` (可能) | `wasm_upload_register()` | OTA 服务器初始化后注册 WASM 端点 |
+| `main.c` | `wasm_upload_register()` | 系统启动时注册端点 |
 
-### 4.3 关键代码片段
-
-**格式检测与分支** (行 97-211):
+### 4.3 依赖的头文件
 ```c
-if (rvf_is_rvf(buf, (uint32_t)total)) {
-    // RVF 路径
-    format = "rvf";
-    rvf_parsed_t parsed;
-    err = rvf_parse(buf, (uint32_t)total, &parsed);
-    // ... 签名验证 ...
-    err = wasm_runtime_load(parsed.wasm_data, parsed.wasm_len, &module_id);
-    wasm_runtime_set_manifest(module_id, ...);
-    err = wasm_runtime_start(module_id);
-} else if (rvf_is_raw_wasm(buf, (uint32_t)total)) {
-    // 原始 WASM 路径
-#ifndef CONFIG_WASM_SKIP_SIGNATURE
-    free(buf);
-    httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, ...);
-    return ESP_FAIL;
-#else
-    format = "raw";
-    err = wasm_runtime_load(buf, (uint32_t)total, &module_id);
-    err = wasm_runtime_start(module_id);
-#endif
-}
-```
-
-**签名验证** (行 110-137):
-```c
-#ifndef CONFIG_WASM_SKIP_SIGNATURE
-{
-    extern nvs_config_t g_nvs_config;
-    if (!g_nvs_config.wasm_pubkey_valid) {
-        free(buf);
-        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
-            "wasm_verify enabled but no pubkey in NVS. "
-            "Provision with: provision.py --wasm-pubkey <hex>");
-        return ESP_FAIL;
-    }
-    if (parsed.signature == NULL) {
-        free(buf);
-        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
-            "RVF has no signature (wasm_verify is enabled)");
-        return ESP_FAIL;
-    }
-    err = rvf_verify_signature(&parsed, buf, g_nvs_config.wasm_pubkey);
-    if (err != ESP_OK) {
-        free(buf);
-        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
-            "Signature verification failed");
-        return ESP_FAIL;
-    }
-}
-#endif
-```
-
-**端点注册** (行 366-419):
-```c
-esp_err_t wasm_upload_register(httpd_handle_t server) {
-    httpd_uri_t upload_uri = {
-        .uri      = "/wasm/upload",
-        .method   = HTTP_POST,
-        .handler  = wasm_upload_handler,
-    };
-    httpd_register_uri_handler(server, &upload_uri);
-    
-    httpd_uri_t list_uri = {
-        .uri      = "/wasm/list",
-        .method   = HTTP_GET,
-        .handler  = wasm_list_handler,
-    };
-    httpd_register_uri_handler(server, &list_uri);
-    
-    // 通配符端点用于 start/stop/delete
-    httpd_uri_t start_uri = {
-        .uri      = "/wasm/start/*",
-        .method   = HTTP_POST,
-        .handler  = wasm_start_handler,
-    };
-    httpd_register_uri_handler(server, &start_uri);
-    
-    // ... stop, delete
-}
+#include "sdkconfig.h"           // 编译配置
+#include "wasm_upload.h"         // 自身接口
+#include "wasm_runtime.h"        // WASM 运行时 API
+#include "rvf_parser.h"          // RVF 解析
+#include "nvs_config.h"          // 全局配置 (公钥)
+#include "esp_log.h"
+#include "esp_heap_caps.h"       // PSRAM 分配
+#include "esp_http_server.h"     // HTTP Server API
 ```
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 头文件依赖
-| 头文件 | 用途 |
-|--------|------|
-| `sdkconfig.h` | Kconfig 配置 (CONFIG_WASM_ENABLE) |
-| `wasm_upload.h` | 自身接口 |
-| `wasm_runtime.h` | WASM 运行时 API |
-| `rvf_parser.h` | RVF 解析和验证 |
-| `nvs_config.h` | 全局配置 (g_nvs_config) |
-| `<string.h>` | 字符串操作 |
-| `<stdio.h>` | snprintf |
-| `esp_log.h` | 日志 |
-| `esp_heap_caps.h` | PSRAM 分配 |
-| `esp_http_server.h` | HTTP 服务器 |
+### 5.1 外部系统交互
+| 系统 | 交互方式 | 用途 |
+|------|---------|------|
+| HTTP 客户端 | HTTP/1.1 | 接收上传请求 |
+| WASM 运行时 | 函数调用 | 模块生命周期管理 |
+| RVF 解析器 | 函数调用 | 格式解析和签名验证 |
+| NVS 配置 | 全局变量 | 获取 Ed25519 公钥 |
+| PSRAM | heap_caps_malloc | 大文件缓冲 |
 
-### 5.2 ESP-IDF 组件依赖
-- **esp_http_server**: HTTP 服务器框架
-- **heap**: PSRAM 分配支持
-
-### 5.3 与 OTA 服务器的集成
-```
-main.c
-├── ota_update_init_ex(&ota_server)  // 创建 HTTP 服务器
-├── wasm_runtime_init()              // 初始化 WASM 运行时
-└── wasm_upload_register(ota_server) // 在 OTA 服务器上注册 WASM 端点
+### 5.2 安全依赖
+```c
+// 从 nvs_config 获取的公钥
+extern nvs_config_t g_nvs_config;
+g_nvs_config.wasm_pubkey[32]       // Ed25519 公钥
+g_nvs_config.wasm_pubkey_valid     // 公钥是否有效
 ```
 
-共享服务器配置：
-- **端口**: 8032
-- **任务**: 独立 HTTP 服务器任务
-- **上下文**: 与 OTA 共享同一服务器实例
-
-### 5.4 安全配置来源
-```
-NVS (通过 nvs_config.h)
-├── wasm_verify        // 是否启用签名验证
-├── wasm_pubkey[32]    // Ed25519 公钥
-└── wasm_pubkey_valid  // 公钥是否有效
-
-Kconfig
-└── CONFIG_WASM_SKIP_SIGNATURE  // 编译时跳过签名（开发）
+### 5.3 配置宏
+```c
+// 最大上传大小计算
+#define MAX_UPLOAD_SIZE (RVF_HEADER_SIZE + RVF_MANIFEST_SIZE + \
+                         WASM_MAX_MODULE_SIZE + RVF_SIGNATURE_LEN + 4096)
+// 约 32 + 96 + 131072 + 64 + 4096 = 135 KB
 ```
 
 ---
@@ -351,136 +311,109 @@ Kconfig
 
 ### 6.1 已知风险
 
-#### 风险 1: 大文件上传导致内存耗尽
-- **描述**: MAX_UPLOAD_SIZE (~135KB) 的缓冲区在 PSRAM 中分配
-- **影响**: 如果 PSRAM 已满，上传会失败
-- **缓解**: 优先使用 PSRAM，失败时回退到内部 RAM
-- **建议**: 添加流式解析，避免一次性加载整个文件
+#### 风险 1: 大文件 DoS
+- **问题**: 单个大文件上传可能耗尽 PSRAM
+- **缓解**: `MAX_UPLOAD_SIZE` 限制 (~135KB)
+- **残余风险**: 并发上传可能耗尽内存
 
-#### 风险 2: 并发上传冲突
-- **描述**: 无互斥保护，并发上传可能冲突
-- **影响**: 模块状态不一致
-- **缓解**: HTTP 服务器通常是单线程处理请求
-- **建议**: 显式添加互斥锁保护关键操作
+#### 风险 2: 签名绕过
+- **问题**: `CONFIG_WASM_SKIP_SIGNATURE` 可能意外启用
+- **影响**: 恶意模块可任意加载
+- **缓解**: 生产构建应强制禁用此选项
 
-#### 风险 3: 签名验证绕过
-- **描述**: `CONFIG_WASM_SKIP_SIGNATURE` 编译选项可完全禁用验证
-- **影响**: 生产固件如意外启用，存在安全风险
-- **缓解**: 仅在开发配置中启用
-- **建议**: 添加运行时强制验证模式，无法通过配置禁用
+#### 风险 3: 公钥未配置
+- **问题**: 首次部署时可能忘记配置公钥
+- **影响**: 合法模块无法上传
+- **错误信息**: "Provision with: provision.py --wasm-pubkey <hex>"
 
-#### 风险 4: 无速率限制
-- **描述**: 无上传频率限制，可能被滥用
-- **影响**: 频繁上传导致 Flash/PSRAM 磨损
-- **建议**: 添加上传间隔限制（如每分钟最多 1 次）
+#### 风险 4: 无身份验证
+- **问题**: HTTP 端点无身份验证
+- **影响**: 网络内任何人可管理模块
+- **缓解**: 依赖 WiFi 网络安全，建议添加 Token
+
+#### 风险 5: 内存泄漏
+- **问题**: 上传失败时 `buf` 释放路径复杂
+- **代码审查**: 每个错误返回前都调用 `free(buf)`
 
 ### 6.2 边界条件
 
-| 边界条件 | 行为 |
-|---------|------|
-| content_len = 0 | 返回 400 Bad Request |
-| content_len > MAX_UPLOAD_SIZE | 返回 400 Bad Request |
-| 无法识别的格式 | 返回 400 Bad Request |
-| 无空闲模块槽位 | wasm_runtime_load 返回 ESP_ERR_NO_MEM |
-| 模块 ID 越界 | 返回 400 Bad Request |
-| 启动已运行模块 | wasm_runtime_start 返回 ESP_ERR_INVALID_STATE |
-| 停止已停止模块 | wasm_runtime_stop 返回 ESP_ERR_INVALID_STATE |
+| 边界条件 | 当前行为 | 评估 |
+|---------|---------|------|
+| content_len = 0 | 400 Bad Request | 正确 |
+| content_len > MAX_UPLOAD_SIZE | 400 Bad Request | 正确 |
+| 接收超时 | 重试，最终 500 | 合理 |
+| 无效模块 ID | 400 Bad Request | 正确 |
+| 模块不存在时操作 | 400 (由 runtime 返回) | 合理 |
+| 并发上传 | 无限制，可能冲突 | 应添加锁 |
 
 ### 6.3 改进建议
 
-#### 建议 1: 分块上传支持
+#### 建议 1: 添加身份验证
+```c
+// 从 Header 验证 Token
+static bool verify_auth_token(httpd_req_t *req) {
+    char token[64];
+    httpd_req_get_hdr_value_str(req, "X-Auth-Token", token, sizeof(token));
+    return strcmp(token, g_nvs_config.admin_token) == 0;
+}
+```
+
+#### 建议 2: 分块上传支持
 ```c
 // 支持大文件分块上传
-POST /wasm/upload/chunk
-{
-  "session_id": "uuid",
-  "chunk_index": 0,
-  "total_chunks": 10,
-  "data": "base64..."
-}
-
-POST /wasm/upload/complete
-{
-  "session_id": "uuid"
-}
+POST /wasm/upload/chunk/:session_id
+// 最后一块时组装并验证
 ```
 
-#### 建议 2: 上传进度回调
+#### 建议 3: 上传进度反馈
 ```c
-// WebSocket 或 SSE 推送上传/加载进度
-typedef void (*wasm_upload_progress_cb_t)(int percent, const char *stage);
-
-esp_err_t wasm_upload_set_progress_callback(wasm_upload_progress_cb_t cb);
+// WebSocket 或 SSE 推送进度
+// 或支持 Expect: 100-continue
 ```
 
-#### 建议 3: 模块回滚
+#### 建议 4: 模块依赖管理
 ```c
-// 保留上一个模块，支持快速回滚
-#define WASM_KEEP_PREVIOUS 1
-
-// 回滚接口
-POST /wasm/rollback/:id
-{
-  "status": "ok",
-  "action": "rolled_back",
-  "previous_version": "1.0.0"
-}
-```
-
-#### 建议 4: 更细粒度的权限控制
-```c
-// 基于 Token 的权限控制
-typedef enum {
-    WASM_PERM_UPLOAD = 1 << 0,
-    WASM_PERM_START = 1 << 1,
-    WASM_PERM_STOP = 1 << 2,
-    WASM_PERM_DELETE = 1 << 3,
-    WASM_PERM_LIST = 1 << 4,
-} wasm_permission_t;
-
-// 请求头携带 JWT
-Authorization: Bearer <jwt_with_wasm_permissions>
-```
-
-#### 建议 5: 模块健康检查
-```c
-// 添加健康检查端点
-GET /wasm/health/:id
-{
-  "module_id": 0,
-  "healthy": true,
-  "last_frame_ms": 50,
-  "error_rate": 0.0,
-  "budget_compliance": 0.98
-}
-```
-
-#### 建议 6: 自动重启策略
-```c
-// 模块崩溃后自动重启
+// 清单中声明依赖的其他模块
+// 自动加载依赖
 typedef struct {
-    bool auto_restart;
-    uint8_t max_restarts;      // 最大重启次数
-    uint32_t restart_window_s; // 时间窗口
-    uint32_t backoff_ms;       // 退避时间
-} wasm_restart_policy_t;
+    char depends_on[4][32];  // 依赖的模块名称
+} rvf_manifest_v2_t;
+```
+
+#### 建议 5: 回滚机制
+```c
+// 保留上一个模块版本
+POST /wasm/rollback/:id  // 回滚到上一版本
+```
+
+#### 建议 6: 更详细的错误信息
+```c
+// 当前仅返回错误码
+// 建议添加详细诊断信息
+{
+  "status": "error",
+  "code": "SIGNATURE_INVALID",
+  "message": "Ed25519 signature verification failed",
+  "details": "Key fingerprint: a1b2c3..."
+}
+```
+
+#### 建议 7: 速率限制
+```c
+// 防止暴力破解签名
+static uint32_t s_upload_attempts = 0;
+static int64_t s_last_upload_time = 0;
+
+if (now - s_last_upload_time < 1000000) {  // 1 秒内
+    if (++s_upload_attempts > 5) {
+        return 429 Too Many Requests;
+    }
+}
 ```
 
 ### 6.4 测试建议
-1. **上传测试**: 各种大小、格式的文件上传
-2. **签名测试**: 有效/无效签名、缺失签名的处理
-3. **并发测试**: 同时上传多个模块
-4. **边界测试**: 空文件、超大文件、损坏文件
-5. **安全测试**: 未授权访问、越权操作
-6. **压力测试**: 高频上传/删除循环
-
----
-
-## 7. 相关文档与参考
-
-- `wasm_upload.h`: 接口定义
-- `wasm_runtime.c/h`: WASM 运行时
-- `rvf_parser.c/h`: RVF 容器解析
-- `ota_update.c`: HTTP 服务器创建
-- **ADR-040**: Tier 3 WASM 架构
-- **ESP-IDF HTTP Server**: https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/protocols/esp_http_server.html
+1. **安全测试**: 尝试上传无效签名、篡改的 RVF
+2. **压力测试**: 并发上传多个大文件
+3. **边界测试**: 正好 128KB、129KB 的 WASM
+4. **故障恢复**: 上传中断后系统状态
+5. **格式测试**: 各种畸形 RVF 和 WASM
