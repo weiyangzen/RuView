@@ -2,103 +2,82 @@
 
 ## 1. 场景与职责
 
-`embedding.rs` 实现 **ADR-024 对比学习 CSI Embedding 模型**，是 WiFi-DensePose Rust 端口的核心特征提取模块。其主要职责包括：
+`embedding.rs` 是 WiFi-DensePose Rust 端口中的核心对比学习模块，实现了 ADR-024 规范的自监督对比学习框架。该模块负责从 WiFi CSI（Channel State Information）数据中提取高质量的特征嵌入（embeddings），用于：
 
-- **自监督对比学习**：通过 SimCLR 风格的预训练从 WiFi CSI 数据中学习鲁棒特征表示
-- **跨模态对齐**：将 CSI 信号嵌入与姿态嵌入对齐，实现跨模态检索
-- **环境自适应**：集成 LoRA 适配器和漂移检测，适应不同环境变化
-- **指纹索引**：构建可搜索的嵌入索引用于环境识别和活动模式匹配
-- **边缘部署优化**：支持 INT8 量化验证和硬负样本挖掘
+- **环境指纹识别**：识别和区分不同的 WiFi 环境/房间
+- **人体姿态特征提取**：将 CSI 信号映射到低维稠密向量空间
+- **跨模态对齐**：对齐 CSI 信号与人体姿态（pose）的表示空间
+- **环境漂移检测**：检测 WiFi 环境的变化（如家具移动、人员变化）
 
-该模块完全使用纯 Rust 实现，不依赖外部 ML 框架，适用于资源受限的边缘设备部署。
+该模块是整个 sensing-server 的"特征引擎"，为下游的指纹识别、人员追踪和姿态估计提供统一的向量表示。
 
 ## 2. 功能点目的
 
 ### 2.1 ProjectionHead - 投影头
-
-**目的**：将 Transformer 输出的 d_model 维特征映射到对比学习嵌入空间
-
-**设计决策**：
+**目的**：将 Transformer 输出的高维特征映射到对比学习空间
 - 2层 MLP 结构：d_model → d_proj → d_proj
 - 使用 ReLU 激活和 L2 归一化
-- 支持可选的 LoRA 适配器进行环境特定微调
-
-**关键参数**：
-```rust
-pub struct EmbeddingConfig {
-    pub d_model: usize,      // 默认 64，与 Transformer 输出维度匹配
-    pub d_proj: usize,       // 默认 128，投影/嵌入维度
-    pub temperature: f32,    // 默认 0.07，InfoNCE 温度参数
-    pub normalize: bool,     // 默认 true，输出 L2 归一化
-}
-```
+- 支持 LoRA（Low-Rank Adaptation）微调以适应不同环境
 
 ### 2.2 CsiAugmenter - CSI 数据增强器
-
-**目的**：为对比学习生成两个不同视角的增强 CSI 样本
-
-**增强策略**：
-| 增强类型 | View A | View B | 参数 |
-|---------|--------|--------|------|
-| 时间抖动 (temporal_jitter) | ✓ | ✓ | ±2 帧 |
-| 子载波掩码 (subcarrier_mask) | ✓ | - | 15% 置零 |
-| 高斯噪声 (noise) | ✓ | ✓ | σ=0.05 |
-| 幅度缩放 (amplitude_scale) | - | ✓ | 0.8-1.2x |
-| 相位旋转 (phase_rotation) | - | ✓ | ±π/4 |
+**目的**：为 SimCLR 风格的对比学习生成多样化视图
+- 时序抖动（temporal jitter）：模拟时间偏移
+- 子载波掩码（subcarrier mask）：随机遮挡部分子载波
+- 高斯噪声注入：增强鲁棒性
+- 相位旋转和幅度缩放：模拟信号变化
 
 ### 2.3 InfoNCE Loss - 对比损失
-
-**目的**：最大化正样本对（同一样本的两个视图）的相似度，最小化负样本对相似度
-
-**数学公式**：
-```
-loss = -1/N Σᵢ log( exp(sim(aᵢ, bᵢ)/t) / Σⱼ exp(sim(aᵢ, bⱼ)/t) )
-```
-
-**硬负样本挖掘 (HardNegativeMiner)**：
-- warmup_epochs：前 N 个 epoch 使用所有负样本
-- ratio：选择最难负样本的比例（默认 50%）
--  hardest negatives = 最高相似度的负样本对
+**目的**：最大化正样本对的相似度，最小化负样本对的相似度
+- 使用余弦相似度计算样本间距离
+- 温度参数控制分布锐度
+- 支持硬负样本挖掘（Hard Negative Mining）
 
 ### 2.4 FingerprintIndex - 指纹索引
-
-**目的**：存储和检索 CSI 嵌入向量，支持环境识别和活动模式匹配
-
-**索引类型**：
-- `EnvironmentFingerprint`：环境指纹
-- `ActivityPattern`：活动模式
-- `TemporalBaseline`：时间基线
-- `PersonTrack`：人员轨迹
-
-**搜索方式**：暴力最近邻（余弦距离），接口兼容 HNSW 替换
+**目的**：存储和检索环境/人员的嵌入向量
+- 暴力搜索实现（HNSW 兼容接口）
+- 支持异常检测（anomaly detection）
+- 标记漂移期间的异常条目
 
 ### 2.5 PoseEncoder - 姿态编码器
+**目的**：将 3D 人体姿态（17 keypoints × 3 coords = 51 dim）编码到嵌入空间
+- 用于跨模态对比学习
+- 支持 CSI-姿态对齐训练
 
-**目的**：将 51 维姿态向量（17 关键点 × 3 坐标）编码到 d_proj 维嵌入空间
-
-**跨模态损失**：`cross_modal_loss()` 对齐 CSI 和姿态嵌入
-
-### 2.6 EmbeddingExtractor - 完整提取管道
-
-**目的**：端到端 CSI 特征提取（Transformer backbone + ProjectionHead）
-
-**漂移检测集成**：
-- 可选的 `EnvironmentDetector` 监控 CSI 统计量
-- 当均值漂移超过 3σ 时触发漂移标记
-- 支持 `insert_with_drift()` 标记异常条目
+### 2.6 EmbeddingExtractor - 完整提取流水线
+**目的**：整合 Transformer backbone + ProjectionHead，提供端到端特征提取
+- 集成环境漂移检测
+- 支持批量处理
+- 权重序列化/反序列化
 
 ## 3. 具体技术实现
 
-### 3.1 关键数据结构
+### 3.1 核心数据结构
 
 ```rust
-// 投影头（带 LoRA 支持）
+// 嵌入配置
+pub struct EmbeddingConfig {
+    pub d_model: usize,      // Transformer 输出维度（默认 64）
+    pub d_proj: usize,       // 投影维度（默认 128）
+    pub temperature: f32,    // InfoNCE 温度参数（默认 0.07）
+    pub normalize: bool,     // 是否 L2 归一化（默认 true）
+}
+
+// 投影头（支持 LoRA）
 pub struct ProjectionHead {
     pub proj_1: Linear,              // 第一层线性变换
     pub proj_2: Linear,              // 第二层线性变换
     pub config: EmbeddingConfig,
-    pub lora_1: Option<LoraAdapter>, // 第一层 LoRA
-    pub lora_2: Option<LoraAdapter>, // 第二层 LoRA
+    pub lora_1: Option<LoraAdapter>, // 第一层 LoRA 适配器
+    pub lora_2: Option<LoraAdapter>, // 第二层 LoRA 适配器
+}
+
+// CSI 增强器配置
+pub struct CsiAugmenter {
+    pub temporal_jitter: i32,           // 时序偏移范围
+    pub subcarrier_mask_ratio: f32,     // 子载波掩码比例
+    pub noise_std: f32,                 // 高斯噪声标准差
+    pub phase_rotation_max: f32,        // 最大相位旋转
+    pub amplitude_scale_range: (f32, f32), // 幅度缩放范围
 }
 
 // 指纹索引条目
@@ -107,325 +86,312 @@ pub struct IndexEntry {
     pub metadata: String,
     pub timestamp_ms: u64,
     pub index_type: IndexType,
-    pub anomalous: bool,  // 漂移期间插入标记
-}
-
-// 搜索结果
-pub struct SearchResult {
-    pub entry: usize,
-    pub distance: f32,    // 余弦距离 (1 - 相似度)
-    pub metadata: String,
+    pub anomalous: bool,  // 是否在漂移期间插入
 }
 ```
 
-### 3.2 关键流程
+### 3.2 关键算法流程
 
-#### 3.2.1 前向传播流程（ProjectionHead）
+#### 3.2.1 对比学习训练流程
+```
+1. 输入 CSI 窗口数据 [n_frames, n_subcarriers]
+2. 使用 CsiAugmenter 生成两个增强视图 (view_a, view_b)
+3. 通过 EmbeddingExtractor 提取嵌入:
+   - Transformer.embed(): CSI → [17, d_model] 身体部位特征
+   - Mean-pool: [17, d_model] → [d_model]
+   - ProjectionHead.forward(): [d_model] → [d_proj]
+4. 计算 InfoNCE loss:
+   - 计算 batch 内所有样本对的余弦相似度
+   - 正样本：同一原始 CSI 的两个视图
+   - 负样本：不同原始 CSI 的视图
+   - loss = -log(exp(sim+/τ) / Σ exp(sim/τ))
+```
 
+#### 3.2.2 LoRA 微调流程
 ```rust
-pub fn forward(&self, x: &[f32]) -> Vec<f32> {
-    // 1. 第一层线性 + 可选 LoRA
-    let mut h = self.proj_1.forward(x);
-    if let Some(ref lora) = self.lora_1 {
-        let delta = lora.forward(x);
-        for (h_i, &d_i) in h.iter_mut().zip(delta.iter()) { *h_i += d_i; }
-    }
-    
-    // 2. ReLU 激活
-    for v in h.iter_mut() { if *v < 0.0 { *v = 0.0; } }
-    
-    // 3. 第二层线性 + 可选 LoRA
-    let mut out = self.proj_2.forward(&h);
-    if let Some(ref lora) = self.lora_2 {
-        let delta = lora.forward(&h);
-        for (o_i, &d_i) in out.iter_mut().zip(delta.iter()) { *o_i += d_i; }
-    }
-    
-    // 4. L2 归一化
-    if self.config.normalize { l2_normalize(&mut out); }
-    out
+// LoRA 前向传播（冻结基权重，只训练低秩适配器）
+fn freeze_base_train_lora(&self, input: &[f32]) -> Vec<f32> {
+    // 只使用 LoRA 路径，基权重输出被忽略
+    let delta_1 = lora_1.forward(input);
+    let h = relu(delta_1);
+    let delta_2 = lora_2.forward(&h);
+    l2_normalize(&delta_2)
+}
+
+// LoRA 合并（推理时加速）
+fn merge_lora(&mut self) {
+    // delta = A * B * scale
+    // 将 delta 加到基权重上
+    base_weights += delta_weights();
 }
 ```
 
-#### 3.2.2 嵌入提取流程（EmbeddingExtractor）
-
+#### 3.2.3 硬负样本挖掘
 ```rust
-pub fn extract(&mut self, csi_features: &[Vec<f32>]) -> Vec<f32> {
-    // 1. 更新漂移检测器（如启用）
-    if let Some(ref mut detector) = self.drift_detector {
-        let (mean, var) = csi_feature_stats(csi_features);
-        detector.update(mean, var);
-    }
-    
-    // 2. Transformer 提取身体部位特征
-    let body_feats = self.transformer.embed(csi_features);  // [17, d_model]
-    
-    // 3. 跨 17 个关键点平均池化
-    let mut pooled = vec![0.0f32; d];
-    for feat in &body_feats {
-        for (p, &f) in pooled.iter_mut().zip(feat.iter()) { *p += f; }
-    }
-    for p in pooled.iter_mut() { *p /= n; }
-    
-    // 4. 投影头生成最终嵌入
-    self.projection.forward(&pooled)
+pub struct HardNegativeMiner {
+    pub ratio: f32,         // 选择最难负样本的比例
+    pub warmup_epochs: usize, // 预热期（使用所有负样本）
 }
+
+// 挖掘流程
+1. 构建相似度矩阵 [N, N]
+2. 收集所有负样本对 (i, j) 其中 i ≠ j
+3. 按相似度降序排序（最难负样本 = 相似度最高）
+4. 取 top ratio% 的负样本对
+5. 只使用这些负样本计算 loss
 ```
 
-#### 3.2.3 LoRA 合并/解合并
+### 3.3 数学公式
 
-```rust
-// 合并 LoRA delta 到基础权重（推理加速）
-pub fn merge_lora(&mut self) {
-    if let Some(ref lora) = self.lora_1 {
-        let delta = lora.delta_weights();  // (in, out)
-        let mut w = self.proj_1.weights().to_vec();  // (out, in)
-        for i in 0..delta.len() {
-            for j in 0..delta[i].len() {
-                w[j][i] += delta[i][j];  // 注意维度转置
-            }
-        }
-        self.proj_1.set_weights(w);
-    }
-    // ... proj_2 同理
-}
+#### InfoNCE Loss
+```
+对于 batch 中 N 个样本对 (a_i, b_i):
+loss = -1/N Σ_i log( exp(sim(a_i, b_i)/τ) / Σ_j exp(sim(a_i, b_j)/τ) )
 
-// 解合并（恢复训练）
-pub fn unmerge_lora(&mut self) { /* 减去 delta */ }
+其中:
+- sim(u, v) = (u·v) / (||u|| ||v||)  [余弦相似度]
+- τ = temperature  [温度参数]
 ```
 
-#### 3.2.4 INT8 量化验证
+#### LoRA 低秩更新
+```
+W' = W + ΔW = W + BA
 
-```rust
-pub fn validate_quantized_embeddings(
-    embeddings_fp32: &[Vec<f32>],
-    query_fp32: &[f32],
-    _quantizer: &Quantizer,
-) -> f32 {
-    // 1. 计算 FP32 余弦距离
-    let fp32_distances: Vec<f32> = embeddings_fp32.iter()
-        .map(|e| 1.0 - cosine_similarity(query_fp32, e))
-        .collect();
-    
-    // 2. INT8 量化并计算近似距离
-    let query_quant = Quantizer::quantize_symmetric(query_fp32);
-    let query_deq = Quantizer::dequantize(&query_quant);
-    let int8_distances: Vec<f32> = embeddings_fp32.iter()
-        .map(|e| {
-            let eq = Quantizer::quantize_symmetric(e);
-            let ed = Quantizer::dequantize(&eq);
-            1.0 - cosine_similarity(&query_deq, &ed)
-        })
-        .collect();
-    
-    // 3. 计算 Spearman 秩相关系数
-    let fp32_ranks = rank_array(&fp32_distances);
-    let int8_ranks = rank_array(&int8_distances);
-    // ρ = 1 - 6*Σd² / (n*(n²-1))
-}
+其中:
+- W ∈ R^(d×k): 原始权重矩阵
+- B ∈ R^(d×r): 低秩矩阵 B
+- A ∈ R^(r×k): 低秩矩阵 A
+- r << min(d, k): 秩（通常 r=4）
+- 参数量从 d×k 减少到 r×(d+k)
 ```
 
-### 3.3 PRNG 实现
+#### Spearman 秩相关系数（量化验证）
+```
+ρ = 1 - 6Σd_i² / (n(n²-1))
 
-使用 xorshift64 算法实现确定性随机数生成：
-
-```rust
-struct SimpleRng { state: u64 }
-
-fn next_u64(&mut self) -> u64 {
-    let mut x = self.state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    self.state = x;
-    x
-}
-
-// Box-Muller 高斯近似
-fn next_gaussian(&mut self) -> f32 {
-    let u1 = self.next_f32_unit().max(1e-10);
-    let u2 = self.next_f32_unit();
-    (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
-}
+其中:
+- d_i = rank(x_i) - rank(y_i): 秩差
+- n: 样本数
+- 用于验证 INT8 量化是否保持嵌入向量的相对排序
 ```
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 内部依赖
-
+### 4.1 模块依赖图
 ```
 embedding.rs
-├── graph_transformer.rs  # CsiToPoseTransformer, TransformerConfig, Linear
-├── sona.rs              # LoraAdapter, EnvironmentDetector, DriftInfo
-└── sparse_inference.rs  # Quantizer (用于量化验证)
+├── graph_transformer.rs  (CsiToPoseTransformer, Linear, TransformerConfig)
+├── sona.rs               (LoraAdapter, EnvironmentDetector, DriftInfo)
+├── sparse_inference.rs   (Quantizer - 用于量化验证)
+└── lib.rs                (模块导出)
 ```
 
-### 4.2 外部调用方
+### 4.2 关键函数调用链
 
-```
-main.rs
-├── embedding::EmbeddingExtractor    # 提取 CSI 嵌入
-├── embedding::FingerprintIndex      # 构建指纹索引
-└── embedding::info_nce_loss         # 对比学习训练
-
-trainer.rs
-├── embedding::ProjectionHead        # 训练投影头
-├── embedding::CsiAugmenter          # 数据增强
-└── embedding::HardNegativeMiner     # 硬负样本挖掘
-```
-
-### 4.3 关键函数调用链
-
-**推理路径**：
-```
-main.rs:handle_csi_frame()
-  └── EmbeddingExtractor::extract()
-      ├── transformer.embed()           [graph_transformer.rs]
-      │   ├── csi_embed.forward()
-      │   ├── cross_attn.forward()
-      │   └── gnn.forward()
-      └── projection.forward()          [embedding.rs]
-          ├── proj_1.forward() + lora_1?
-          ├── ReLU
-          ├── proj_2.forward() + lora_2?
-          └── L2_normalize
+#### 嵌入提取流程
+```rust
+// 入口
+EmbeddingExtractor::extract(&mut self, csi_features: &[Vec<f32>]) -> Vec<f32>
+    ├── csi_feature_stats(csi_features)           // 计算 CSI 统计信息
+    │   └── 更新 drift_detector（如果存在）
+    ├── transformer.embed(csi_features)           // [n_antennas, n_subcarriers] → [17, d_model]
+    │   ├── csi_embed.forward()                   // 线性嵌入
+    │   ├── cross_attn.forward()                  // 交叉注意力
+    │   └── gnn.forward()                         // GNN 消息传递
+    ├── mean_pool(body_feats)                     // [17, d_model] → [d_model]
+    └── projection.forward(&pooled)               // [d_model] → [d_proj]
+        ├── proj_1.forward() + lora_1 (可选)      // 第一层
+        ├── relu()                                // 激活
+        ├── proj_2.forward() + lora_2 (可选)      // 第二层
+        └── l2_normalize()                        // 归一化
 ```
 
-**训练路径**：
+#### 对比学习训练流程
+```rust
+// 数据增强
+CsiAugmenter::augment_pair(csi_window, rng_seed) -> (view_a, view_b)
+    ├── apply_temporal_jitter()      // View A: 时序抖动
+    ├── apply_gaussian_noise()       // View A: 高斯噪声
+    ├── apply_subcarrier_mask()      // View A: 子载波掩码
+    ├── apply_amplitude_scaling()    // View B: 幅度缩放
+    ├── apply_phase_rotation()       // View B: 相位旋转
+    └── apply_gaussian_noise()       // View B: 不同噪声
+
+// 损失计算
+info_nce_loss(embeddings_a, embeddings_b, temperature)
+    ├── cosine_similarity()          // 计算所有样本对相似度
+    ├── softmax normalization        // 数值稳定的 log-softmax
+    └── 计算正样本的负对数似然
 ```
-trainer.rs:contrastive_pretrain()
-  ├── CsiAugmenter::augment_pair()      # 生成两个视图
-  ├── EmbeddingExtractor::extract()     # 提取嵌入
-  ├── info_nce_loss_mined()             # 计算对比损失
-  │   └── HardNegativeMiner::mine()     # 挖掘硬负样本
-  └── ProjectionHead::flatten_lora()    # 保存 LoRA 权重
+
+### 4.3 权重序列化格式
+```
+EmbeddingExtractor::flatten_weights() 布局:
+[transformer weights][projection weights]
+
+Transformer weights 布局:
+[csi_embed | keypoint_queries | cross_attn | gnn | xyz_head | conf_head]
+
+ProjectionHead weights 布局:
+[proj_1.weights | proj_1.bias | proj_2.weights | proj_2.bias]
 ```
 
 ## 5. 依赖与外部交互
 
-### 5.1 模块依赖
+### 5.1 内部依赖
 
-| 依赖模块 | 使用内容 | 用途 |
-|---------|---------|------|
-| `graph_transformer` | `CsiToPoseTransformer`, `Linear` | Transformer backbone |
-| `sona` | `LoraAdapter`, `EnvironmentDetector` | 自适应学习和漂移检测 |
-| `sparse_inference` | `Quantizer` | INT8 量化验证 |
+| 模块 | 路径 | 用途 |
+|------|------|------|
+| graph_transformer | `src/graph_transformer.rs` | Transformer backbone 用于特征提取 |
+| sona | `src/sona.rs` | LoRA 适配器、环境漂移检测器 |
+| sparse_inference | `src/sparse_inference.rs` | Quantizer 用于 INT8 量化验证 |
 
-### 5.2 数据流
+### 5.2 外部 crate 依赖
 
-```
-CSI 原始数据 [n_antenna_pairs, n_subcarriers]
-    ↓
-CsiAugmenter → (view_a, view_b)
-    ↓
-CsiToPoseTransformer::embed() → [17, d_model] 身体部位特征
-    ↓
-Mean Pooling → [d_model]
-    ↓
-ProjectionHead::forward() → [d_proj] 嵌入向量
-    ↓
-├─→ FingerprintIndex::insert() 存储
-├─→ FingerprintIndex::search() 检索
-└─→ cosine_similarity() 计算相似度
-```
+本模块**无外部 ML 依赖**，所有计算使用纯 Rust 和标准库实现：
+- 使用自定义的 `SimpleRng`（xorshift64）进行随机数生成
+- 使用纯 Rust 实现的矩阵运算（无 BLAS/OpenBLAS 依赖）
 
-### 5.3 配置接口
-
-通过 `EmbeddingConfig` 进行参数化：
+### 5.3 与主程序的交互
 
 ```rust
-let config = EmbeddingConfig {
-    d_model: 64,       // 与 Transformer 配置一致
-    d_proj: 128,       // 嵌入维度（越大表达能力越强）
-    temperature: 0.07, // 对比学习温度（越小分布越尖锐）
-    normalize: true,   // L2 归一化（余弦相似度必需）
-};
+// main.rs 中的使用场景
+
+// 1. 预训练模式 (--pretrain)
+use wifi_densepose_sensing_server::embedding;
+// 使用 CsiAugmenter + InfoNCE loss 进行自监督预训练
+
+// 2. 嵌入提取模式 (--embed)
+let mut extractor = EmbeddingExtractor::new(t_config, e_config);
+let embedding = extractor.extract(&csi_features);
+
+// 3. 指纹索引构建 (--build-index)
+let mut index = FingerprintIndex::new(IndexType::EnvironmentFingerprint);
+index.insert(embedding, metadata, timestamp);
+
+// 4. 漂移检测
+let mut extractor = EmbeddingExtractor::with_drift_detection(t_config, e_config, window_size);
+if extractor.drift_detected() {
+    // 触发环境适应或重新校准
+}
 ```
 
 ## 6. 风险、边界与改进建议
 
 ### 6.1 已知风险
 
-| 风险 | 影响 | 缓解措施 |
-|-----|------|---------|
-| **暴力搜索 O(N)** | 大数据集时检索慢 | 已实现 HNSW 兼容接口，可替换 |
-| **LoRA 合并维度转置** | 权重更新错误 | 代码中有边界检查，但需仔细验证 |
-| **量化精度损失** | 嵌入质量下降 | 提供 `validate_quantized_embeddings()` 验证 |
-| **漂移检测误报** | 频繁触发环境适应 | 3σ 阈值 + 持续帧数确认 |
-| **内存占用** | 大索引时内存高 | 当前无持久化，需定期清理 |
+| 风险 | 严重程度 | 说明 |
+|------|----------|------|
+| 暴力搜索性能瓶颈 | 中 | FingerprintIndex 使用 O(N) 线性搜索，大数据集时需要替换为 HNSW |
+| 数值稳定性 | 低 | InfoNCE 使用 log-sum-exp 技巧，但极端温度值可能导致数值溢出 |
+| 内存占用 | 中 | 存储所有指纹条目可能导致内存增长，需定期清理或限制容量 |
+| LoRA 合并不可逆 | 低 | merge_lora() 修改基权重，虽然支持 unmerge，但多次合并/取消可能累积误差 |
 
 ### 6.2 边界条件
 
-1. **空索引搜索**：`FingerprintIndex::search()` 在空索引时返回空结果
-2. **零向量输入**：`l2_normalize()` 对接近零向量有保护（norm > 1e-10）
-3. **温度参数**：`info_nce_loss()` 自动限制 temperature >= 1e-6 避免除零
-4. **LoRA 秩**：`LoraAdapter` 创建时 rank >= 1，否则 scale 无穷大
+```rust
+// 1. 空输入处理
+embedding.extract(&[]) → 返回零向量或 panic（取决于 Transformer 实现）
+
+// 2. 单样本 batch
+info_nce_loss(&[emb], &[emb], τ) → loss = 0.0（无负样本）
+
+// 3. 温度参数边界
+temperature → 0: 梯度消失，训练不稳定
+temperature → ∞: 所有样本被视为等概率，失去区分能力
+
+// 4. LoRA 秩限制
+rank = 0: 无适配能力
+rank >= min(in_features, out_features): 退化为全量微调
+
+// 5. 漂移检测阈值
+EnvironmentDetector 使用 3-sigma 规则，可能对缓慢漂移响应不及时
+```
 
 ### 6.3 改进建议
 
 #### 短期（高优先级）
-
-1. **HNSW 索引替换**：
+1. **替换暴力搜索为 HNSW**：
    ```rust
-   // 当前：O(N) 暴力搜索
-   pub fn search(&self, query: &[f32], top_k: usize) -> Vec<SearchResult>
-   
-   // 建议：集成 hnsw_rs 或类似库实现 O(log N)
+   // 当前
+   pub struct FingerprintIndex { entries: Vec<IndexEntry> }
+   // 改进
+   pub struct FingerprintIndex { hnsw: Hnsw<Embedding, CosineDistance> }
    ```
 
-2. **批量嵌入提取优化**：
+2. **添加指纹条目过期机制**：
    ```rust
-   // 当前：逐个处理
-   pub fn extract_batch(&mut self, batch: &[Vec<Vec<f32>>]) -> Vec<Vec<f32>>
-   
-   // 建议：利用 SIMD 或并行处理加速
-   ```
-
-3. **持久化指纹索引**：
-   ```rust
-   impl FingerprintIndex {
-       pub fn save(&self, path: &Path) -> Result<(), io::Error>;
-       pub fn load(path: &Path) -> Result<Self, io::Error>;
+   pub struct IndexEntry {
+       // ...
+       pub ttl_ms: u64,  // 生存时间
    }
    ```
 
+3. **LoRA 权重压缩**：
+   - 当前使用 f32 存储，可考虑 INT8 量化 LoRA 权重
+   - rank=4 时，lora_param_count = 1792，压缩后可减少 75% 存储
+
 #### 中期（中优先级）
+4. **多尺度嵌入**：
+   - 当前使用单一 mean-pool，可考虑金字塔池化（pyramid pooling）
+   - 捕获不同尺度的身体部位关系
 
-4. **动态温度调整**：
-   - 实现温度退火策略，训练初期高温度，后期低温度
-   - 自适应温度基于批次难度
+5. **动态温度调整**：
+   ```rust
+   // 类似 SimCLR 的 warmup + 余弦退火
+   temperature = base_temp * cos(π * epoch / max_epochs)
+   ```
 
-5. **多尺度嵌入**：
-   - 支持不同 d_proj 的多层嵌入
-   - 粗粒度用于快速检索，细粒度用于精确匹配
-
-6. **增量索引更新**：
-   - 支持在线添加/删除条目而不重建索引
-   - 实现索引版本控制
+6. **增强策略自适应**：
+   - 根据环境噪声水平动态调整 augmentation 强度
+   - 高噪声环境减少噪声注入，低噪声环境增加 mask 比例
 
 #### 长期（低优先级）
+7. **在线学习支持**：
+   - 当前 LoRA 需要离线训练，支持在线增量更新
+   - 结合 EWC++（已在 sona.rs 中实现）防止灾难性遗忘
 
-7. **GPU 加速**：
-   - 矩阵运算使用 GPU（通过 wgpu 或 CUDA）
-   - 大批量嵌入提取显著加速
+8. **跨设备迁移**：
+   - 不同 WiFi 设备（ESP32/Intel/Qualcomm）的 CSI 特征差异
+   - 添加 domain adaptation 层
 
-8. **联邦学习支持**：
-   - 分布式嵌入学习
-   - 隐私保护的对比学习
+### 6.4 测试覆盖分析
 
-### 6.4 测试覆盖
+当前测试覆盖良好，但以下场景需要加强：
 
-当前测试覆盖良好（约 40+ 测试用例），涵盖：
-- ✅ ProjectionHead 前向/反向/LoRA
-- ✅ InfoNCE 损失计算
-- ✅ CsiAugmenter 数据增强
-- ✅ FingerprintIndex 插入/搜索/异常检测
-- ✅ PoseEncoder 编码
-- ✅ EmbeddingExtractor 端到端
-- ✅ 量化验证
-- ✅ 漂移检测
+```rust
+// 缺失测试场景
+#[test]
+fn test_large_batch_info_nce() {
+    // 测试大 batch 下的数值稳定性
+}
 
-**建议补充**：
-- 大规模索引性能测试（10k+ 条目）
-- 并发访问测试（多线程安全）
-- 长时间运行稳定性测试
+#[test]
+fn test_drift_detection_edge_cases() {
+    // 测试边界：刚好 3-sigma、连续小幅漂移、突然大幅漂移
+}
+
+#[test]
+fn test_lora_merge_unmerge_precision() {
+    // 测试多次 merge/unmerge 后的数值精度
+}
+
+#[test]
+fn test_fingerprint_index_concurrent_access() {
+    // 测试多线程环境下的索引操作（当前未实现 Sync）
+}
+```
+
+### 6.5 性能基准
+
+基于代码中的测试配置（d_model=64, d_proj=128）：
+
+| 操作 | 时间复杂度 | 空间复杂度 | 估计延迟（单线程） |
+|------|-----------|-----------|------------------|
+| ProjectionHead.forward | O(d_model × d_proj) | O(d_proj) | ~10 μs |
+| CsiAugmenter.augment_pair | O(n_frames × n_subcarriers) | O(n_frames × n_subcarriers) | ~50 μs |
+| info_nce_loss (batch=32) | O(batch² × d_proj) | O(batch²) | ~100 μs |
+| FingerprintIndex.search | O(N × d_proj) | O(1) | ~N × 1 μs |
+| EmbeddingExtractor.extract | O(n_antennas × n_subcarriers × d_model) | O(d_model) | ~500 μs |
+
+**注**：FingerprintIndex 在 N > 1000 时需要 HNSW 优化，否则搜索延迟将超过 1ms。

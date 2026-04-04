@@ -1,110 +1,103 @@
 # rvf_pipeline.rs 深度研究文档
 
-## 1. 场景与职责
+## 文件信息
+- **路径**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/rvf_pipeline.rs`
+- **大小**: 35,864 bytes
+- **所属模块**: wifi-densepose-sensing-server
+- **关联 ADR**: ADR-023 Phases 7-8
 
-### 1.1 文件定位
-`rvf_pipeline.rs` 是 WiFi-DensePose Rust 端口中的**扩展 RVF 构建管道**实现，对应 ADR-023 架构决策记录的第 7-8 阶段。该文件建立在基础 `rvf_container` 模块之上，增加了高级功能以支持生产级模型部署。
+---
+
+## 一、场景与职责
+
+### 1.1 模块定位
+`rvf_pipeline.rs` 是 WiFi-DensePose 感知服务器的 **扩展 RVF 构建管道** 实现，基于基础 `rvf_container` 模块之上，添加了以下高级功能：
+- HNSW 索引（稀疏神经元路由）
+- 覆盖图（Overlay Graph）结构
+- SONA 环境适应配置
+- 渐进式加载（Progressive Loading）
 
 ### 1.2 核心职责
-- **HNSW 索引管理**: 实现分层可导航小世界图索引，用于稀疏推理中的神经元路由
-- **Overlay 图结构**: 预计算 min-cut 图结构，支持子载波/天线/人体图的多层感知
-- **SONA 配置管理**: 存储和管理环境自适应的 LoRA delta 权重配置
-- **渐进式加载**: 实现三层渐进加载机制（Layer A/B/C），优化模型启动性能
-- **模型构建器**: 提供高级 API 封装 `RvfBuilder`，简化 WiFi-DensePose 专用模型的打包流程
-
-### 1.3 架构上下文
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    RVF Pipeline Architecture                 │
-├─────────────────────────────────────────────────────────────┤
-│  rvf_pipeline.rs (扩展层)                                    │
-│  ├── HnswIndex (稀疏神经元路由)                              │
-│  ├── OverlayGraph (min-cut 图结构)                          │
-│  ├── RvfModelBuilder (高级构建器)                           │
-│  └── ProgressiveLoader (渐进加载器)                         │
-├─────────────────────────────────────────────────────────────┤
-│  rvf_container.rs (基础层)                                   │
-│  ├── RvfBuilder (基础构建器)                                │
-│  ├── RvfReader (容器读取器)                                 │
-│  └── SegmentHeader (段头定义)                               │
-└─────────────────────────────────────────────────────────────┘
-```
+1. **模型打包**: 将模型权重、HNSW索引、覆盖图、量化信息、SONA配置等打包为单一 RVF 二进制文件
+2. **渐进加载**: 支持三层渐进式模型加载（Layer A/B/C），实现快速启动与完整精度的平衡
+3. **环境适应**: 集成 SONA (Self-Optimizing Neural Adapter) 多环境配置支持
+4. **图结构序列化**: 预计算 min-cut 图结构的序列化与反序列化
 
 ---
 
-## 2. 功能点目的
+## 二、功能点目的
 
 ### 2.1 段类型常量定义
-| 常量 | 值 | 用途 |
-|------|-----|------|
-| `SEG_INDEX` | 0x02 | HNSW 索引层，用于稀疏神经元路由 |
-| `SEG_OVERLAY` | 0x03 | 预计算 min-cut 图结构 |
-| `SEG_AGGREGATE_WEIGHTS` | 0x36 | SONA LoRA delta 配置（每环境） |
-| `SEG_CRYPTO` | 0x0C | 完整性签名（当前为占位符） |
-| `SEG_WASM` | 0x10 | WASM 推理引擎字节码 |
-| `SEG_DASHBOARD` | 0x11 | 嵌入式 UI 仪表板资源 |
+```rust
+pub const SEG_INDEX: u8 = 0x02;           // HNSW 索引层
+pub const SEG_OVERLAY: u8 = 0x03;         // 预计算 min-cut 图结构
+pub const SEG_AGGREGATE_WEIGHTS: u8 = 0x36; // SONA LoRA deltas
+pub const SEG_CRYPTO: u8 = 0x0C;          // 完整性签名
+pub const SEG_WASM: u8 = 0x10;            // WASM 推理引擎
+pub const SEG_DASHBOARD: u8 = 0x11;       // 嵌入式 UI 仪表板资源
+```
 
-### 2.2 HNSW 索引系统
-**目的**: 实现高效的近似最近邻搜索，用于在稀疏推理中快速定位"热"神经元。
+**设计目的**: 扩展 RVF 格式以支持 WiFi-DensePose 特有的数据结构，同时保持与基础格式的兼容性。
 
-**核心设计**:
-- 多层图结构，每层节点数量递减
-- 第 0 层包含所有节点，连接度最高
-- 入口点（entry_point）从最高层开始搜索
-- 参数 `ef_construction` 控制构建时的搜索范围
-- 参数 `m` 控制每个节点的最大邻居数
+### 2.2 HNSW 索引 (Hierarchical Navigable Small World)
+**目的**: 为稀疏推理提供高效的神经元路由索引，支持近似最近邻搜索。
 
-### 2.3 Overlay 图系统
-**目的**: 预计算感知相关的图结构，支持隐私保护和结构化推理。
+**核心结构**:
+- `HnswNode`: 单个节点包含 ID、邻居列表、向量
+- `HnswLayer`: 单层图结构
+- `HnswIndex`: 完整索引，包含多层、入口点、构建参数
 
-**三层图结构**:
-1. **subcarrier_graph**: 子载波间的关系图（WiFi CSI 通道相关性）
-2. **antenna_graph**: 天线阵列的拓扑关系
-3. **body_graph**: 人体关键点连接图
+### 2.3 覆盖图 (OverlayGraph)
+**目的**: 预计算 subcarrier/antenna/body 三种图结构的 min-cut 分区，用于隐私保护和计算优化。
 
-**Min-cut 分区**: 将节点划分为敏感（sensitive）和非敏感（insensitive）集合，支持隐私保护推理。
+**包含图类型**:
+- `subcarrier_graph`: 子载波间关系图
+- `antenna_graph`: 天线阵列关系图  
+- `body_graph`: 人体关键点关系图
+- `mincut_partitions`: 敏感/非敏感分区结果
 
-### 2.4 渐进式加载系统
-**目的**: 优化模型启动时间，实现即时响应（目标 <5ms 首屏）。
+### 2.4 渐进式加载器 (ProgressiveLoader)
+**目的**: 解决边缘设备模型加载延迟问题，实现 <5ms 的即时启动。
 
 **三层加载策略**:
-| 层级 | 内容 | 目标延迟 | 用途 |
-|------|------|----------|------|
-| Layer A | Manifest + 索引 | <5ms | 即时启动，UI 可用 |
-| Layer B | 热神经元权重子集 | 中等 | 快速推理，近似结果 |
-| Layer C | 完整权重 + 图结构 | 完整 | 精确推理，全功能 |
+| 层级 | 加载内容 | 目标延迟 | 用途 |
+|------|---------|---------|------|
+| Layer A | Manifest + 索引 | <5ms | 即时启动、UI 响应 |
+| Layer B | 热神经元权重子集 | 中等 | 快速推理启动 |
+| Layer C | 完整权重 + 图结构 | 完整 | 全精度推理 |
 
 ---
 
-## 3. 具体技术实现
+## 三、具体技术实现
 
 ### 3.1 HNSW 索引序列化格式
 
-```rust
-// Wire format (little-endian):
-// [entry_point: u64][ef_construction: u64][m: u64][n_layers: u32]
-// per layer:
-//   [n_nodes: u32]
-//   per node:
-//     [id: u64][n_neighbors: u32][neighbors: u64*n][vec_len: u32][vector: f32*vec_len]
+**Wire Format (Little-Endian)**:
+```
+[entry_point: u64][ef_construction: u64][m: u64][n_layers: u32]
+per layer:
+  [n_nodes: u32]
+  per node:
+    [id: u64][n_neighbors: u32][neighbors: u64*n][vec_len: u32][vector: f32*vec_len]
 ```
 
-**序列化实现** (`HnswIndex::to_bytes`):
-1. 写入入口点、构建参数、层数（固定头部）
-2. 逐层序列化节点数据
-3. 每个节点包含：ID、邻居列表、特征向量
+**关键代码** (`HnswIndex::to_bytes` / `from_bytes`):
+- 使用小端序保证跨平台兼容性
+- 动态容量预分配优化序列化性能
+- 边界检查防止缓冲区溢出
 
-**反序列化实现** (`HnswIndex::from_bytes`):
-1. 使用闭包辅助函数读取基本类型（u32/u64/f32）
-2. 边界检查防止截断数据导致的 panic
-3. 逐层重建节点结构
+### 3.2 覆盖图序列化
 
-### 3.2 Overlay 图序列化格式
+**序列化顺序**:
+1. Subcarrier 邻接表
+2. Antenna 邻接表  
+3. Body 邻接表
+4. Min-cut 分区列表
 
-```rust
-// Format: three adjacency lists followed by partitions
-// AdjacencyList: [n_nodes: u32][n_edges: u32][(src, dst, weight): (u64, u64, f32)*]
-// Partition: [n_sensitive: u32][sensitive: u64*][n_insensitive: u32][insensitive: u64*]
+**邻接表格式**:
+```
+[n_nodes: u32][n_edges: u32]
+per edge: [src: u64][dst: u64][weight: f32]
 ```
 
 ### 3.3 RvfModelBuilder 构建流程
@@ -113,291 +106,238 @@
 pub fn build(&self) -> Result<Vec<u8>, String> {
     let mut rvf = RvfBuilder::new();
     
-    // 1. Manifest - 模型元数据
+    // 1. Manifest
     rvf.add_manifest(&self.model_name, &self.version, "RvfModelBuilder output");
     
-    // 2. Weights - 基础模型权重
+    // 2. Weights
     if let Some(ref w) = self.weights { rvf.add_weights(w); }
     
-    // 3. HNSW 索引 - 稀疏路由
+    // 3. HNSW index segment
     if let Some(ref idx) = self.hnsw { rvf.add_raw_segment(SEG_INDEX, &idx.to_bytes()); }
     
-    // 4. Overlay 图 - 结构化感知
+    // 4. Overlay graph segment
     if let Some(ref ov) = self.overlay { rvf.add_raw_segment(SEG_OVERLAY, &ov.to_bytes()); }
     
-    // 5. 量化信息 - INT8/FP16 支持
-    if let Some(ref mode) = self.quant_mode { rvf.add_quant_info(mode, self.quant_scale, self.quant_zero); }
-    
-    // 6. SONA 配置 - 环境自适应
-    for (env, lora_a, lora_b) in &self.sona_profiles { ... }
-    
-    // 7. 训练证明 - 可审计性
-    if let Some(ref hash) = self.training_hash { rvf.add_witness(hash, &metrics); }
-    
-    // 8. 生命体征配置 - 专用检测参数
-    if let Some((br_lo, br_hi, hr_lo, hr_hi)) = self.vital_config { ... }
-    
-    // 9. 模型配置元数据
-    if let Some((ref inp, ref out, ref req)) = self.model_profile { ... }
-    
-    // 10. 加密占位符 - 未来扩展
-    rvf.add_raw_segment(SEG_CRYPTO, &[]);
+    // 5-10. 其他段...
     
     Ok(rvf.build())
 }
 ```
 
-### 3.4 ProgressiveLoader 加载逻辑
+**构建阶段**:
+1. Manifest (模型元数据)
+2. 权重向量
+3. HNSW 索引
+4. 覆盖图
+5. 量化信息
+6. SONA 聚合权重
+7. 训练证明 (Witness)
+8. 生命体征配置
+9. 模型配置文件
+10. 加密占位符
 
-**Layer A 加载** (`load_layer_a`):
+### 3.4 渐进式加载实现
+
+**Layer A 加载** (目标 <5ms):
 ```rust
 pub fn load_layer_a(&mut self) -> Result<LayerAData, String> {
     let manifest = self.reader.manifest().unwrap_or_default();
-    let model_name = manifest.get("model_id").and_then(|v| v.as_str()).unwrap_or("unknown");
     // 仅解析 manifest，不加载权重
     self.layer_a_loaded = true;
     Ok(LayerAData { manifest, model_name, version, n_segments })
 }
 ```
 
-**Layer B 加载** (`load_layer_b`):
+**Layer B 加载** (热神经元):
 ```rust
 pub fn load_layer_b(&mut self) -> Result<LayerBData, String> {
-    // 从 HNSW 索引提取热神经元 ID（第 0 层节点）
+    // 从 HNSW 索引提取 layer 0 节点作为热神经元
     let hot_neuron_ids: Vec<usize> = self.reader.find_segment(SEG_INDEX)
         .and_then(|data| HnswIndex::from_bytes(data).ok())
         .map(|idx| idx.layers.first().map(|l| l.nodes.iter().map(|n| n.id).collect()).unwrap_or_default())
         .unwrap_or_default();
     
     // 提取对应权重子集
-    let all_w = self.reader.weights().unwrap_or_default();
     let weights_subset = if hot_neuron_ids.is_empty() {
-        // 无索引时取前 25% 作为热神经元
+        // 回退：取前 25% 权重
         let n = all_w.len() / 4;
         all_w.iter().take(n.max(1)).copied().collect()
     } else {
         hot_neuron_ids.iter().filter_map(|&id| all_w.get(id).copied()).collect()
     };
     
-    self.layer_b_loaded = true;
     Ok(LayerBData { weights_subset, hot_neuron_ids })
 }
 ```
 
+### 3.5 SONA 配置集成
+
+**Profile 存储格式** (JSON):
+```json
+{
+    "env": "office-3f",
+    "lora_a": [0.1, 0.2, ...],
+    "lora_b": [0.3, 0.4, ...]
+}
+```
+
+**多环境支持**:
+- 每个环境对应一个 `SEG_AGGREGATE_WEIGHTS` 段
+- 支持动态切换环境配置
+- 通过 `sona_profile_names()` 列出可用配置
+
 ---
 
-## 4. 关键代码路径与文件引用
+## 四、关键代码路径与文件引用
 
-### 4.1 模块依赖图
+### 4.1 内部依赖关系
 ```
 rvf_pipeline.rs
-├── 依赖:
-│   └── crate::rvf_container::{RvfBuilder, RvfReader}
-│       ├── SegmentHeader
-│       ├── VitalSignConfig
-│       └── SEG_* 常量 (基础类型)
-├── 被依赖:
-│   ├── crate::model_manager (模型加载)
-│   ├── crate::sparse_inference (稀疏推理)
-│   └── 潜在: REST API 层 (渐进加载状态查询)
-└── 测试:
-    └── 内联单元测试 (#[cfg(test)])
+├── rvf_container.rs (RvfBuilder, RvfReader, SegmentHeader)
+│   ├── SEG_VEC, SEG_MANIFEST, SEG_QUANT, SEG_META, SEG_WITNESS, SEG_PROFILE
+│   └── VitalSignConfig
+└── sona.rs (SONA 适配器 - 被 RvfModelBuilder 引用)
 ```
 
-### 4.2 关键数据结构定义
+### 4.2 关键数据结构关系
+```
+RvfModelBuilder
+├── HnswIndex ──► HnswLayer ──► HnswNode
+├── OverlayGraph ──► AdjacencyList + Partition
+└── SONA profiles ──► (env_name, lora_a, lora_b)
 
-**HnswNode** (行 28-33):
-```rust
-pub struct HnswNode {
-    pub id: usize,           // 节点唯一标识
-    pub neighbors: Vec<usize>, // 邻居节点 ID 列表
-    pub vector: Vec<f32>,    // 特征向量（用于相似度计算）
-}
+ProgressiveLoader
+├── LayerAData (manifest only)
+├── LayerBData (hot weights subset)
+└── LayerCData (full weights + overlay + sona)
 ```
 
-**HnswIndex** (行 42-48):
-```rust
-pub struct HnswIndex {
-    pub layers: Vec<HnswLayer>,      // 多层图结构
-    pub entry_point: usize,          // 搜索入口点
-    pub ef_construction: usize,      // 构建时搜索参数
-    pub m: usize,                    // 最大邻居数
-}
-```
-
-**OverlayGraph** (行 160-166):
-```rust
-pub struct OverlayGraph {
-    pub subcarrier_graph: AdjacencyList,  // 子载波图
-    pub antenna_graph: AdjacencyList,     // 天线图
-    pub body_graph: AdjacencyList,        // 人体图
-    pub mincut_partitions: Vec<Partition>, // Min-cut 分区结果
-}
-```
-
-**RvfModelBuilder** (行 285-299):
-```rust
-pub struct RvfModelBuilder {
-    model_name: String,
-    version: String,
-    weights: Option<Vec<f32>>,
-    hnsw: Option<HnswIndex>,
-    overlay: Option<OverlayGraph>,
-    quant_mode: Option<String>,
-    quant_scale: f32,
-    quant_zero: i32,
-    sona_profiles: Vec<(String, Vec<f32>, Vec<f32>)>, // (env, lora_a, lora_b)
-    training_hash: Option<String>,
-    training_metrics: Option<serde_json::Value>,
-    vital_config: Option<(f32, f32, f32, f32)>, // (br_min, br_max, hr_min, hr_max)
-    model_profile: Option<(String, String, String)>, // (input_spec, output_spec, requirements)
-}
-```
-
-### 4.3 测试覆盖
-文件包含 18 个单元测试，覆盖：
-- HNSW 索引序列化/反序列化（含空层边界情况）
-- Overlay 图完整 round-trip 测试
-- ModelBuilder 最小/完整构建场景
-- ProgressiveLoader 三层加载时序和进度跟踪
-- 文件 I/O round-trip 测试
-- 段类型常量唯一性验证
+### 4.3 段类型映射
+| 段类型值 | 名称 | 来源模块 | 用途 |
+|---------|------|---------|------|
+| 0x01 | vec | rvf_container | 基础权重 |
+| 0x02 | index | rvf_pipeline | HNSW 索引 |
+| 0x03 | overlay | rvf_pipeline | 覆盖图 |
+| 0x05 | manifest | rvf_container | 模型元数据 |
+| 0x06 | quant | rvf_container | 量化信息 |
+| 0x07 | meta | rvf_container | 额外元数据 |
+| 0x0A | witness | rvf_container | 训练证明 |
+| 0x0B | profile | rvf_container | 生命体征配置 |
+| 0x0C | crypto | rvf_pipeline | 完整性签名 |
+| 0x10 | wasm | rvf_pipeline | WASM 引擎 |
+| 0x11 | dashboard | rvf_pipeline | UI 资源 |
+| 0x36 | aggregate_weights | rvf_pipeline | SONA 配置 |
 
 ---
 
-## 5. 依赖与外部交互
+## 五、依赖与外部交互
 
-### 5.1 内部依赖
-| 依赖项 | 路径 | 用途 |
-|--------|------|------|
-| `RvfBuilder` | `crate::rvf_container` | 基础 RVF 容器构建 |
-| `RvfReader` | `crate::rvf_container` | 容器读取和解析 |
-| `VitalSignConfig` | `crate::rvf_container` | 生命体征检测配置 |
-
-### 5.2 外部 crate 依赖
-| crate | 用途 |
+### 5.1 外部依赖
+| Crate | 用途 |
 |-------|------|
-| `serde_json` | SONA 配置的 JSON 序列化 |
-| `std::path::Path` | 文件路径处理 |
+| serde_json | SONA profile JSON 序列化 |
+| std::path::Path | 文件路径处理 |
 
-### 5.3 与 SONA 模块的交互
-`rvf_pipeline.rs` 通过 `SEG_AGGREGATE_WEIGHTS` 段类型与 `sona.rs` 模块协作：
-- 存储格式: `{"env": string, "lora_a": [f32], "lora_b": [f32]}`
-- `ProgressiveLoader::load_layer_c()` 解析并返回 SONA 配置列表
-- `RvfModelBuilder::add_sona_profile()` 序列化 SONA 配置到 RVF
+### 5.2 与 rvf_container 的交互
+- **导入**: `RvfBuilder`, `RvfReader`
+- **扩展**: 通过 `add_raw_segment()` 添加自定义段类型
+- **依赖**: `VitalSignConfig` 结构体用于生命体征配置
 
-### 5.4 与稀疏推理的交互
-`sparse_inference.rs` 使用 `ProgressiveLoader` 加载的热神经元信息：
-- `LayerBData::hot_neuron_ids` 决定稀疏计算的目标神经元
-- `LayerCData::overlay` 提供结构化推理的图数据
+### 5.3 调用方分析
+| 调用方 | 用途 |
+|--------|------|
+| model_manager.rs | 通过 RvfReader 加载模型，激活 LoRA 配置 |
+| lib.rs | 公开 `rvf_pipeline` 模块 |
+| 测试模块 | 验证序列化/反序列化正确性 |
 
 ---
 
-## 6. 风险、边界与改进建议
+## 六、风险、边界与改进建议
 
 ### 6.1 已知风险
 
-#### 风险 1: 加密占位符
-**问题**: `SEG_CRYPTO` 段当前为空占位符，无实际完整性保护。
-```rust
-// 行 464-465
-rvf.add_raw_segment(SEG_CRYPTO, &[]); // 空签名
-```
-**影响**: 模型文件可被篡改而不被检测。
-**建议**: 实现基于 Ed25519 的模型签名验证。
+#### 风险 1: 内存使用
+- **问题**: HNSW 索引和覆盖图可能占用大量内存
+- **影响**: 边缘设备上可能导致 OOM
+- **缓解**: ProgressiveLoader 的分层加载机制
 
-#### 风险 2: HNSW 索引无搜索实现
-**问题**: 当前仅实现序列化/反序列化，无实际搜索算法。
-**影响**: 稀疏推理无法利用 HNSW 进行高效路由。
-**建议**: 实现 `HnswIndex::search(query: &[f32], k: usize) -> Vec<usize>`。
+#### 风险 2: 序列化兼容性
+- **问题**: 自定义二进制格式缺乏版本协商机制
+- **影响**: 格式变更可能导致旧版本无法读取
+- **现状**: 依赖 `SEGMENT_VERSION` 常量检查
 
-#### 风险 3: 权重子集提取逻辑简化
-**问题**: `load_layer_b` 中权重子集提取假设热神经元 ID 直接映射到权重索引。
-```rust
-// 行 608-611
-hot_neuron_ids.iter().filter_map(|&id| all_w.get(id).copied()).collect()
-```
-**影响**: 若权重布局与神经元 ID 不对应，提取结果错误。
-**建议**: 添加权重布局元数据，显式定义映射关系。
+#### 风险 3: SONA Profile 完整性
+- **问题**: JSON 序列化不验证 lora_a/lora_b 维度匹配
+- **影响**: 加载后可能导致运行时错误
 
-### 6.2 边界情况
+### 6.2 边界条件
 
-#### 边界 1: 空 HNSW 层
-- **处理**: `HnswIndex::from_bytes` 支持空层解析
-- **测试**: `hnsw_index_empty_layers` 验证
-
-#### 边界 2: 无 HNSW 索引时的降级
-- **处理**: 取前 25% 权重作为热神经元子集
-- **代码**: 行 604-606
-
-#### 边界 3: 段类型冲突
-- **防护**: `segment_type_constants_unique` 测试确保无重复
-- **范围**: 0x01-0x11, 0x36 已分配
+| 边界场景 | 处理方式 |
+|---------|---------|
+| HNSW 索引为空 | `load_layer_b` 回退到前 25% 权重 |
+| OverlayGraph 缺失 | `load_layer_c` 返回 `None` |
+| SONA profile 解析失败 | 静默跳过，不中断加载 |
+| 权重为空 | 正常处理，返回空向量 |
+| 热神经元 ID 越界 | `filter_map` 过滤越界索引 |
 
 ### 6.3 改进建议
 
-#### 建议 1: 实现 HNSW 搜索算法
+#### 建议 1: 添加格式版本协商
 ```rust
-impl HnswIndex {
-    pub fn search(&self, query: &[f32], k: usize, ef: usize) -> Vec<(usize, f32)> {
-        // 从 entry_point 开始，逐层贪婪搜索
-        // 返回 top-k 最近邻及其距离
+// 当前：硬编码版本检查
+if header.version != SEGMENT_VERSION { return Err(...); }
+
+// 建议：支持向后兼容的读取
+match header.version {
+    1 => parse_v1(data),
+    2 => parse_v2(data),
+    _ => Err("unsupported version".into()),
+}
+```
+
+#### 建议 2: HNSW 索引压缩
+- 当前：原始 f32 向量存储
+- 建议：使用量化（INT8）或稀疏编码减少索引大小
+
+#### 建议 3: 异步加载支持
+- 当前：同步加载可能阻塞 UI 线程
+- 建议：添加 `async` 加载接口，支持加载进度回调
+
+#### 建议 4: SONA Profile 验证
+```rust
+pub fn add_sona_profile(&mut self, ...) -> Result<(), ValidationError> {
+    // 验证维度匹配
+    if lora_a.len() != lora_b.len() {
+        return Err(ValidationError::DimensionMismatch);
     }
+    // ...
 }
 ```
 
-#### 建议 2: 添加模型签名验证
-```rust
-pub fn verify_signature(&self, public_key: &[u8]) -> Result<bool, String> {
-    let sig_data = self.reader.find_segment(SEG_CRYPTO)
-        .ok_or("Missing crypto segment")?;
-    // Ed25519 验证
-}
-```
+#### 建议 5: 加密占位符实现
+- 当前：`SEG_CRYPTO` 为空占位符
+- 建议：实现基于 Ed25519 的模型签名验证
 
-#### 建议 3: 优化渐进加载进度计算
-当前使用固定权重（0.33/0.34/0.33），建议基于字节大小计算：
-```rust
-pub fn loading_progress(&self) -> f32 {
-    let total_bytes = self.reader.total_size();
-    let loaded_bytes = self.layer_a_bytes + self.layer_b_bytes + self.layer_c_bytes;
-    loaded_bytes as f32 / total_bytes as f32
-}
-```
+### 6.4 测试覆盖分析
 
-#### 建议 4: 添加 Overlay 图的 min-cut 计算
-当前仅存储预计算结果，建议实现运行时 min-cut：
-```rust
-impl OverlayGraph {
-    pub fn compute_mincut(&self, source: usize, sink: usize) -> Partition {
-        // Stoer-Wagner 或 Edmonds-Karp 算法
-    }
-}
-```
-
-#### 建议 5: 并发加载支持
-`ProgressiveLoader` 当前为顺序加载，建议支持并发：
-```rust
-pub async fn load_layer_b_async(&mut self) -> Result<LayerBData, String> {
-    // 使用 tokio::task::spawn_blocking 进行 CPU 密集型解析
-}
-```
-
-### 6.4 性能考虑
-- **内存**: HNSW 索引和 Overlay 图在 Layer C 才加载，避免启动时大内存分配
-- **延迟**: Layer A 目标 <5ms，当前实现通过仅解析 manifest 实现
-- **吞吐量**: 稀疏推理通过热神经元子集减少计算量，具体收益取决于稀疏度
+| 测试类型 | 覆盖度 | 说明 |
+|---------|-------|------|
+| HNSW 序列化 | ✅ 完整 | 空层、多层的 round-trip 测试 |
+| OverlayGraph | ✅ 完整 | 边、分区的序列化测试 |
+| ModelBuilder | ✅ 完整 | 最小/完整构建场景 |
+| ProgressiveLoader | ✅ 完整 | 三层加载、进度追踪 |
+| 文件 I/O | ✅ 完整 | 临时文件 round-trip |
+| 段类型唯一性 | ✅ 完整 | 与基础类型冲突检查 |
+| 错误处理 | ⚠️ 部分 | 缺少损坏数据的恢复测试 |
 
 ---
 
-## 7. 附录：代码统计
+## 七、总结
 
-| 指标 | 数值 |
-|------|------|
-| 总行数 | ~1027 行 |
-| 代码行 | ~700 行 |
-| 注释行 | ~100 行 |
-| 测试行 | ~227 行 |
-| 公共结构体 | 12 个 |
-| 公共函数 | 35+ 个 |
-| 单元测试 | 18 个 |
+`rvf_pipeline.rs` 是 WiFi-DensePose 模型部署的核心组件，通过扩展 RVF 格式实现了：
+1. **高效的稀疏推理支持**（HNSW 索引）
+2. **隐私保护的图结构**（OverlayGraph）
+3. **多环境适应**（SONA profiles）
+4. **边缘友好的加载策略**（渐进式加载）
+
+代码质量较高，测试覆盖充分，但在格式版本兼容性、异步加载、数据验证方面仍有改进空间。
