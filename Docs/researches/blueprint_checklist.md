@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:58:33 +0800
+Generated at: 2026-04-05 05:58:38 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -329,7 +329,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/csi_collector.h
 - [x] [FILE] firmware/esp32-csi-node/main/display_hal.c
 - [x] [FILE] firmware/esp32-csi-node/main/display_hal.h
-- [ ] [FILE] firmware/esp32-csi-node/main/display_task.c
+- [x] [FILE] firmware/esp32-csi-node/main/display_task.c
 - [ ] [FILE] firmware/esp32-csi-node/main/display_task.h
 - [ ] [FILE] firmware/esp32-csi-node/main/display_ui.c
 - [ ] [FILE] firmware/esp32-csi-node/main/display_ui.h
@@ -340,7 +340,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/main.c
 - [x] [FILE] firmware/esp32-csi-node/main/mmwave_sensor.c
 - [x] [FILE] firmware/esp32-csi-node/main/mmwave_sensor.h
-- [ ] [FILE] firmware/esp32-csi-node/main/mock_csi.c
+- [x] [FILE] firmware/esp32-csi-node/main/mock_csi.c
 - [ ] [FILE] firmware/esp32-csi-node/main/mock_csi.h
 - [ ] [FILE] firmware/esp32-csi-node/main/nvs_config.c
 - [ ] [FILE] firmware/esp32-csi-node/main/nvs_config.h
@@ -379,7 +379,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-hello-world/main/main.c
 - [x] [FILE] install.sh
 - [ ] [FILE] logging/fluentd-config.yml
-- [ ] [FILE] monitoring/alerting-rules.yml
+- [x] [FILE] monitoring/alerting-rules.yml
 - [ ] [FILE] monitoring/grafana-dashboard.json
 - [ ] [FILE] monitoring/prometheus-config.yml
 - [x] [FILE] pyproject.toml
