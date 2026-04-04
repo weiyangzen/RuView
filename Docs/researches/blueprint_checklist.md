@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:34:24 +0800
+Generated at: 2026-04-05 07:36:06 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -947,7 +947,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/components/environment.js
 - [ ] [FILE] ui/components/gaussian-splats.js
 - [ ] [FILE] ui/components/scene.js
-- [ ] [FILE] ui/components/signal-viz.js
+- [x] [FILE] ui/components/signal-viz.js
 - [ ] [FILE] ui/config/api.config.js
 - [ ] [FILE] ui/mobile/.eslintrc.js
 - [ ] [FILE] ui/mobile/App.tsx
