@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 03:59:03 +0800
+Generated at: 2026-04-05 03:59:16 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -19,7 +19,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [DIR] .claude/skills/skill-builder
 - [x] [DIR] .claude/skills/skill-builder/.claude-flow
 - [x] [DIR] .claude/skills/skill-builder/.claude-flow/metrics
-- [ ] [DIR] .github
+- [x] [DIR] .github
 - [ ] [DIR] .github/workflows
 - [x] [DIR] .swarm
 - [ ] [DIR] .vscode
