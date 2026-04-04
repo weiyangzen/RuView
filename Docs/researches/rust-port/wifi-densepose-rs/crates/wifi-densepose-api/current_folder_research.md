@@ -1,9 +1,9 @@
-# wifi-densepose-api Crate 深度研究文档
+# wifi-densepose-api 深度研究文档
 
-**研究范围**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-api`  
-**研究日期**: 2026-04-05  
-**执行器**: kimi (k2p5)  
-**版本**: 0.3.0 (workspace)
+> **研究对象**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-api`  
+> **研究时间**: 2026-04-05  
+> **执行器**: kimi (k2p5)  
+> **仓库根目录**: `/home/sansha/Github/RuView`
 
 ---
 
@@ -11,102 +11,70 @@
 
 ### 1.1 定位与目标
 
-`wifi-densepose-api` 是 WiFi-DensePose Rust 工作空间的 **REST API 层 crate**，设计目标是为基于 WiFi CSI (Channel State Information) 的人体姿态估计系统提供 HTTP/WebSocket 服务边界。
+`wifi-densepose-api` 是 WiFi-DensePose 系统的 **REST API 边界层**，设计目标是为整个姿态估计系统提供 HTTP/WebSocket 服务接口。根据架构设计文档 ADR-001，该 crate 属于 workspace 中的 **API 服务层**，负责：
+
+- 对外暴露 RESTful HTTP 端点，供客户端查询姿态估计结果
+- 提供 WebSocket 实时数据流，支持前端实时展示
+- 接收并处理原始 CSI (Channel State Information) 帧数据
+- 管理扫描区域 (scan zones) 和模型配置
 
 ### 1.2 当前状态
 
-**⚠️ 重要发现**: 该 crate 目前处于 **Stub（占位）状态**，尚未实现实际功能。
+**关键发现**: 该 crate 目前处于 **Stub 状态**（空壳实现），尚未实现具体功能。
 
-- `src/lib.rs` 仅包含单行文档注释：`//! WiFi-DensePose REST API (stub)`
-- `Cargo.toml` 未声明任何 dependencies
-- 无测试代码、无示例、无实际 API 实现
-
-### 1.3 架构定位
-
-根据工作空间架构设计 (ADR-001)，该 crate 的预期职责：
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    WiFi-DensePose 架构                       │
-├─────────────────────────────────────────────────────────────┤
-│  wifi-densepose-sensing-server  (已实现 - Axum + WebSocket) │
-│     └── 实际运行中的 HTTP/WebSocket 服务 (端口 8080/8765)   │
-├─────────────────────────────────────────────────────────────┤
-│  wifi-densepose-api  (本 crate - 规划中)                     │
-│     └── 预期提供标准化 REST API 边界                        │
-├─────────────────────────────────────────────────────────────┤
-│  wifi-densepose-core  (依赖方)                              │
-│     └── 核心类型: CsiFrame, PoseEstimate, Keypoint          │
-├─────────────────────────────────────────────────────────────┤
-│  wifi-densepose-signal  (依赖方)                            │
-│     └── 信号处理: CSI 处理、特征提取                        │
-├─────────────────────────────────────────────────────────────┤
-│  wifi-densepose-nn  (依赖方)                                │
-│     └── 神经网络推理                                        │
-└─────────────────────────────────────────────────────────────┘
+```rust
+// rust-port/wifi-densepose-rs/crates/wifi-densepose-api/src/lib.rs
+//! WiFi-DensePose REST API (stub)
 ```
 
-### 1.4 设计意图
+整个 crate 仅包含一个空的 lib.rs 文件，没有任何实际代码实现。这是一个 **占位符 crate**，用于预留 API 层的接口位置。
 
-根据 README.md，该 crate 计划提供：
+### 1.3 与相关 crate 的关系
 
-| 功能类别 | 描述 |
-|---------|------|
-| REST 端点 | 姿态查询、CSI 帧摄入、模型配置、健康检查 |
-| WebSocket 流 | 实时姿态估计广播、客户端订阅过滤 |
-| 认证 | 基于 Token 的认证中间件 (tower 层) |
-| 限流 | 针对硬件受限部署的每路由限流 |
-| OpenAPI | 通过 utoipa 自动生成文档 |
-| CORS | 浏览器仪表盘的跨域支持 |
-| 优雅关闭 | SIGTERM 信号下的连接清理 |
+```
+Workspace 结构:
+├── wifi-densepose-core          # 核心类型和 trait (已实现)
+├── wifi-densepose-signal        # 信号处理 (已实现，含 RuVector 集成)
+├── wifi-densepose-nn            # 神经网络推理 (部分实现)
+├── wifi-densepose-api           # REST API (本 crate，Stub 状态) ⭐
+├── wifi-densepose-db            # 数据库层 (Stub 状态)
+├── wifi-densepose-config        # 配置管理 (Stub 状态)
+├── wifi-densepose-sensing-server # 感知服务器 (已实现，实际承载 API 功能)
+└── ...
+```
+
+**重要观察**: 实际的 API 功能目前由 `wifi-densepose-sensing-server` crate 承担，该服务器使用 Axum 框架实现了完整的 HTTP/WebSocket 服务。
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 计划中的 API 端点
+### 2.1 设计目标功能
 
-| 方法 | 路径 | 目的 |
-|------|------|------|
-| GET | `/api/v1/health` | 存活性和就绪性探针 |
-| GET | `/api/v1/poses` | 获取最新姿态估计 |
-| POST | `/api/v1/csi` | 摄入原始 CSI 帧数据 |
-| GET | `/api/v1/zones` | 列出扫描区域 |
-| POST | `/api/v1/zones` | 创建扫描区域 |
-| WS | `/ws/poses` | 实时姿态流 |
-| WS | `/ws/vitals` | 实时生命体征流 |
+根据 README.md 和 ADR-001，该 crate 计划实现以下功能：
 
-### 2.2 预期使用模式
+| 功能类别 | 具体功能 | 优先级 |
+|---------|---------|--------|
+| **REST API** | 健康检查 (`/api/v1/health`) | P0 |
+| | 姿态查询 (`/api/v1/poses`) | P0 |
+| | CSI 数据接收 (`/api/v1/csi`) | P0 |
+| | 扫描区域管理 (`/api/v1/zones`) | P1 |
+| **WebSocket** | 实时姿态流 (`/ws/poses`) | P0 |
+| | 实时生命体征流 (`/ws/vitals`) | P1 |
+| **中间件** | Token 认证 | P1 |
+| | 速率限制 | P2 |
+| | CORS 支持 | P1 |
+| **文档** | OpenAPI 自动生成 | P2 |
 
-```rust
-// README.md 中描述的意图用法 (尚未实现)
-use wifi_densepose_api::Server;
+### 2.2 技术选型
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let server = Server::builder()
-        .bind("0.0.0.0:3000")
-        .with_websocket("/ws/poses")
-        .build()
-        .await?;
+根据 `Cargo.toml` 和 workspace 依赖：
 
-    server.run().await
-}
-```
-
-### 2.3 与现有 sensing-server 的关系
-
-**关键发现**: `wifi-densepose-sensing-server` crate 已经实现了类似功能：
-
-- **HTTP 服务**: 端口 8080，静态文件服务
-- **WebSocket**: 端口 8765，实时感知数据流
-- **UDP 接收**: 端口 5005，ESP32 CSI 帧
-- **REST API**: `/api/v1/train/*` 训练端点
-
-这表明 `wifi-densepose-api` 可能是：
-1. 未来替换/重构 sensing-server 的计划
-2. 更标准化、模块化的 API 层提取
-3. 或者已废弃的设计（需要进一步确认）
+- **Web 框架**: Axum (v0.7) - Tokio 生态的异步 Web 框架
+- **中间件**: Tower (v0.4) - 服务组合和中间件
+- **HTTP 工具**: Tower-HTTP (v0.5) - CORS、压缩、追踪等
+- **序列化**: Serde (v1.0) - JSON 序列化
+- **运行时**: Tokio (v1.35) - 异步运行时
 
 ---
 
@@ -114,23 +82,22 @@ async fn main() -> anyhow::Result<()> {
 
 ### 3.1 当前实现状态
 
-**文件结构**:
-```
-wifi-densepose-api/
-├── Cargo.toml          # 基础配置，无依赖
-├── README.md           # 详细设计文档
-└── src/
-    └── lib.rs          # 单行占位注释
+**完全未实现**。代码库仅包含：
+
+```rust
+// src/lib.rs - 唯一源文件
+//! WiFi-DensePose REST API (stub)
 ```
 
-**Cargo.toml 内容**:
+**Cargo.toml 配置**:
+
 ```toml
 [package]
 name = "wifi-densepose-api"
-version.workspace = true      # 0.3.0
-edition.workspace = true      # 2021
+version.workspace = true      # 继承: 0.3.0
+edition.workspace = true      # 继承: 2021
 description = "REST API for WiFi-DensePose"
-license.workspace = true      # MIT OR Apache-2.0
+license.workspace = true
 authors = ["rUv <ruv@ruv.net>", "WiFi-DensePose Contributors"]
 repository.workspace = true
 documentation.workspace = true
@@ -139,30 +106,248 @@ categories = ["web-programming::http-server", "science"]
 readme = "README.md"
 
 [dependencies]
-# 空 - 未实现
+# 当前无任何依赖声明
 ```
 
-### 3.2 计划中的技术栈
+**注意**: `[dependencies]` 节为空，没有声明任何依赖项。
 
-根据 workspace Cargo.toml 的依赖配置，该 crate 预期使用：
+### 3.2 参考实现：wifi-densepose-sensing-server
 
-| 技术 | 版本 | 用途 |
-|------|------|------|
-| axum | 0.7 | Web 框架 (HTTP + WebSocket) |
-| tower | 0.4 | 中间件层 (认证、限流) |
-| tower-http | 0.5 | CORS、压缩、静态文件 |
-| hyper | 1.1 | HTTP 底层 |
-| tokio | 1.35 | 异步运行时 |
-| serde | 1.0 | 序列化/反序列化 |
-| tracing | 0.1 | 日志/追踪 |
+由于本 crate 为 stub，实际 API 功能由 `wifi-densepose-sensing-server` 实现。以下是该实现的关键技术细节，可作为本 crate 开发的参考：
 
-### 3.3 核心数据类型（来自依赖 crate）
+#### 3.2.1 服务器架构
 
-该 crate 预期依赖的核心类型定义在 `wifi-densepose-core`：
-
-**CSI 相关**:
 ```rust
-// types.rs
+// wifi-densepose-sensing-server/src/main.rs
+
+// 核心依赖
+use axum::{
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        Path, State,
+    },
+    response::{Html, IntoResponse, Json},
+    routing::{delete, get, post},
+    Router,
+};
+use tokio::net::UdpSocket;
+use tokio::sync::{broadcast, RwLock};
+use tower_http::services::ServeDir;
+```
+
+#### 3.2.2 数据流架构
+
+```
+ESP32/Windows WiFi → UDP/TCP → sensing-server → WebSocket → Frontend
+                           ↓
+                    Signal Processing (wifi-densepose-signal)
+                           ↓
+                    Pose Estimation / Vital Signs
+```
+
+#### 3.2.3 核心数据结构
+
+**感知更新消息** (WebSocket 广播格式):
+
+```rust
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SensingUpdate {
+    #[serde(rename = "type")]
+    msg_type: String,           // "sensing_update"
+    timestamp: f64,
+    source: String,             // 数据来源标识
+    tick: u64,
+    nodes: Vec<NodeInfo>,
+    features: FeatureInfo,      // CSI 特征
+    classification: ClassificationInfo,  // 分类结果
+    signal_field: SignalField,  // 信号场可视化
+    vital_signs: Option<VitalSigns>,     // 生命体征
+    enhanced_motion: Option<serde_json::Value>,
+    enhanced_breathing: Option<serde_json::Value>,
+    posture: Option<String>,    // 姿态分类
+    signal_quality_score: Option<f64>,
+    quality_verdict: Option<String>,
+    bssid_count: Option<usize>,
+    pose_keypoints: Option<Vec<[f64; 4]>>,  // 姿态关键点
+    model_status: Option<serde_json::Value>,
+    persons: Option<Vec<PersonDetection>>,  // 多人体检测
+    estimated_persons: Option<usize>,
+    node_features: Option<Vec<PerNodeFeatureInfo>>,
+}
+```
+
+**特征信息**:
+
+```rust
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct FeatureInfo {
+    mean_rssi: f64,
+    variance: f64,
+    motion_band_power: f64,
+    breathing_band_power: f64,
+    dominant_freq_hz: f64,
+    change_points: usize,
+    spectral_power: f64,
+}
+```
+
+**分类信息**:
+
+```rust
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ClassificationInfo {
+    motion_level: String,       // "absent" | "present_still" | "present_moving" | "active"
+    presence: bool,
+    confidence: f64,
+}
+```
+
+#### 3.2.4 WebSocket 处理流程
+
+```rust
+// WebSocket 升级处理
+async fn ws_sensing_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<SharedState>,
+) -> impl IntoResponse {
+    ws.on_upgrade(|socket| handle_ws_client(socket, state))
+}
+
+// 客户端连接处理
+async fn handle_ws_client(mut socket: WebSocket, state: SharedState) {
+    let mut rx = {
+        let s = state.read().await;
+        s.tx.subscribe()  // 订阅广播通道
+    };
+
+    loop {
+        tokio::select! {
+            msg = rx.recv() => {
+                match msg {
+                    Ok(json) => {
+                        if socket.send(Message::Text(json.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            msg = socket.recv() => {
+                match msg {
+                    Some(Ok(Message::Close(_))) | None => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+```
+
+#### 3.2.5 特征提取算法
+
+**子载波重要性加权** (RuVector Phase 1):
+
+```rust
+fn compute_subcarrier_importance_weights(sensitivity: &[f64]) -> Vec<f64> {
+    let max_sens = sensitivity.iter().cloned().fold(f64::NEG_INFINITY, f64::max).max(1e-9);
+    
+    // 计算中位数
+    let mut sorted = sensitivity.to_vec();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = sorted[sorted.len() / 2];
+
+    sensitivity
+        .iter()
+        .map(|&s| {
+            if s >= median {
+                1.0 + (s / max_sens).min(1.0)  // 敏感子载波: 1.0-2.0
+            } else {
+                0.5  // 不敏感子载波: 0.5
+            }
+        })
+        .collect()
+}
+```
+
+**运动分数计算**:
+
+```rust
+let temporal_motion_score = if let Some(prev_frame) = frame_history.back() {
+    let diff_energy: f64 = (0..n_cmp)
+        .map(|k| (frame.amplitudes[k] - prev_frame[k]).powi(2))
+        .sum::<f64>() / n_cmp as f64;
+    let ref_energy = mean_amp * mean_amp + 1e-9;
+    (diff_energy / ref_energy).sqrt().clamp(0.0, 1.0)
+} else { 0.0 };
+
+// 综合运动分数
+let motion_score = (
+    temporal_motion_score * 0.4 
+    + variance_motion * 0.2 
+    + mbp_motion * 0.25 
+    + cp_motion * 0.15
+).clamp(0.0, 1.0);
+```
+
+#### 3.2.6 状态平滑与分类
+
+**EMA 平滑**:
+
+```rust
+const MOTION_EMA_ALPHA: f64 = 0.15;  // ~1s 时间常数 @ 10 FPS
+const BASELINE_EMA_ALPHA: f64 = 0.003;  // ~30s 时间常数
+
+// 自适应基线跟踪
+if raw_motion < smoothed_motion + 0.05 {
+    baseline_motion = baseline_motion * (1.0 - BASELINE_EMA_ALPHA)
+                    + raw_motion * BASELINE_EMA_ALPHA;
+}
+
+// 基线减法 + EMA 平滑
+let adjusted = (raw_motion - baseline_motion * 0.7).max(0.0);
+smoothed_motion = smoothed_motion * (1.0 - MOTION_EMA_ALPHA)
+                + adjusted * MOTION_EMA_ALPHA;
+```
+
+**滞后防抖**:
+
+```rust
+const DEBOUNCE_FRAMES: u32 = 4;  // ~0.4s @ 10 FPS
+
+if candidate == current_motion_level {
+    debounce_counter = 0;
+} else if candidate == debounce_candidate {
+    debounce_counter += 1;
+    if debounce_counter >= DEBOUNCE_FRAMES {
+        current_motion_level = candidate;  // 状态转换确认
+        debounce_counter = 0;
+    }
+} else {
+    debounce_candidate = candidate;
+    debounce_counter = 1;
+}
+```
+
+---
+
+## 4. 关键代码路径与文件引用
+
+### 4.1 本 crate 文件结构
+
+```
+wifi-densepose-api/
+├── Cargo.toml          # 包配置 (无依赖)
+├── README.md           # 文档 (描述计划功能)
+└── src/
+    └── lib.rs          # 仅包含 stub 注释
+```
+
+### 4.2 相关核心类型定义
+
+**位置**: `wifi-densepose-core/src/types.rs`
+
+```rust
+// CSI 帧数据
 pub struct CsiFrame {
     pub id: FrameId,
     pub metadata: CsiMetadata,
@@ -171,21 +356,7 @@ pub struct CsiFrame {
     pub phase: Array2<f64>,
 }
 
-pub struct CsiMetadata {
-    pub timestamp: Timestamp,
-    pub device_id: DeviceId,
-    pub frequency_band: FrequencyBand,  // 2.4GHz / 5GHz / 6GHz
-    pub channel: u8,
-    pub bandwidth_mhz: u16,
-    pub antenna_config: AntennaConfig,
-    pub rssi_dbm: i8,
-    pub noise_floor_dbm: i8,
-    pub sequence_number: u32,
-}
-```
-
-**姿态估计相关**:
-```rust
+// 姿态估计结果
 pub struct PoseEstimate {
     pub id: FrameId,
     pub timestamp: Timestamp,
@@ -196,13 +367,15 @@ pub struct PoseEstimate {
     pub model_version: String,
 }
 
+// 人体姿态
 pub struct PersonPose {
     pub id: Option<u32>,
-    pub keypoints: [Option<Keypoint>; 17],  // COCO 格式
+    pub keypoints: [Option<Keypoint>; MAX_KEYPOINTS],  // 17 COCO 关键点
     pub bounding_box: Option<BoundingBox>,
     pub confidence: Confidence,
 }
 
+// 关键点
 pub struct Keypoint {
     pub keypoint_type: KeypointType,  // Nose, LeftEye, RightShoulder, etc.
     pub x: f32,
@@ -212,167 +385,112 @@ pub struct Keypoint {
 }
 ```
 
-**核心 Trait（来自 traits.rs）**:
+### 4.3 核心 Trait 定义
+
+**位置**: `wifi-densepose-core/src/traits.rs`
+
 ```rust
+// 信号处理器
 pub trait SignalProcessor: Send + Sync {
+    fn config(&self) -> &SignalProcessorConfig;
+    fn set_config(&mut self, config: SignalProcessorConfig) -> Result<(), SignalError>;
     fn push_frame(&mut self, frame: CsiFrame) -> Result<(), SignalError>;
     fn try_process(&mut self) -> Result<Option<ProcessedSignal>, SignalError>;
-    // ...
+    fn force_process(&mut self) -> Result<ProcessedSignal, SignalError>;
 }
 
+// 神经网络推理
 pub trait NeuralInference: Send + Sync {
+    fn is_ready(&self) -> bool;
+    fn load_model(&mut self) -> Result<(), InferenceError>;
     fn infer(&self, signal: &ProcessedSignal) -> Result<PoseEstimate, InferenceError>;
-    fn infer_batch(&self, signals: &[ProcessedSignal]) -> Result<Vec<PoseEstimate>, InferenceError>;
-    // ...
+    fn infer_batch(&self, signals: &[ProcessedSignal]) 
+        -> Result<Vec<PoseEstimate>, InferenceError>;
 }
 
+// 数据存储
 pub trait DataStore: Send + Sync {
     fn store_csi_frame(&self, frame: &CsiFrame) -> Result<(), StorageError>;
-    fn store_pose_estimate(&self, estimate: &PoseEstimate) -> Result<(), StorageError>;
-    fn query_pose_estimates(&self, options: &QueryOptions) -> Result<Vec<PoseEstimate>, StorageError>;
-    // ...
+    fn get_pose_estimate(&self, id: &FrameId) -> Result<PoseEstimate, StorageError>;
+    fn query_pose_estimates(&self, options: &QueryOptions) 
+        -> Result<Vec<PoseEstimate>, StorageError>;
 }
 ```
 
-### 3.4 错误处理体系
+### 4.4 参考实现文件
 
-来自 `wifi-densepose-core::error`：
+**实际 API 服务器实现**:
 
-```rust
-pub enum CoreError {
-    Signal(#[from] SignalError),
-    Inference(#[from] InferenceError),
-    Storage(#[from] StorageError),
-    Configuration { message: String },
-    Validation { message: String },
-    NotFound { resource_type: &'static str, id: String },
-    Timeout { operation: String, duration_ms: u64 },
-    InvalidState { expected: String, actual: String },
-    Internal { message: String },
-}
-```
+- `wifi-densepose-sensing-server/src/main.rs` - 完整的服务器实现 (2000+ 行)
+- `wifi-densepose-sensing-server/src/lib.rs` - 库导出 (vital_signs, rvf_container 等)
 
----
+**信号处理实现**:
 
-## 4. 关键代码路径与文件引用
-
-### 4.1 当前代码路径
-
-由于 crate 为 stub 状态，实际代码路径为空：
-
-| 文件 | 行数 | 内容 |
-|------|------|------|
-| `src/lib.rs` | 1 | `//! WiFi-DensePose REST API (stub)` |
-| `Cargo.toml` | 14 | 基础元数据，无依赖 |
-| `README.md` | 71 | 设计文档和计划功能 |
-
-### 4.2 相关实现参考
-
-实际 API 实现位于 `wifi-densepose-sensing-server`，可作为设计参考：
-
-**文件**: `crates/wifi-densepose-sensing-server/src/main.rs`
-
-关键实现模式：
-```rust
-// Axum 路由设置
-let app = Router::new()
-    .route("/", get(index_handler))
-    .route("/ws/sensing", get(ws_sensing_handler))
-    .route("/api/v1/train/start", post(start_training))
-    .route("/api/v1/train/status", get(training_status))
-    .nest_service("/static", ServeDir::new(&args.ui_path))
-    .layer(SetResponseHeaderLayer::if_not_present(...))
-    .with_state(state.clone());
-
-// WebSocket 处理
-async fn ws_sensing_handler(
-    ws: WebSocketUpgrade,
-    State(state): State<SharedState>,
-) -> impl IntoResponse {
-    ws.on_upgrade(|socket| handle_socket(socket, state))
-}
-
-// UDP CSI 帧接收
-async fn udp_listener(state: SharedState, port: u16) {
-    let socket = UdpSocket::bind(format!("0.0.0.0:{}", port)).await.unwrap();
-    let mut buf = vec![0u8; 2048];
-    loop {
-        let (len, _addr) = socket.recv_from(&mut buf).await.unwrap();
-        if let Some(frame) = parse_esp32_frame(&buf[..len]) {
-            // 处理 CSI 帧...
-        }
-    }
-}
-```
-
-### 4.3 训练 API 实现参考
-
-**文件**: `crates/wifi-densepose-sensing-server/src/training_api.rs`
-
-已实现功能：
-- `POST /api/v1/train/start` - 启动训练
-- `POST /api/v1/train/stop` - 停止训练
-- `GET /api/v1/train/status` - 获取状态
-- `POST /api/v1/train/pretrain` - 对比预训练
-- `POST /api/v1/train/lora` - LoRA 微调
-- `WS /ws/train/progress` - 训练进度流
+- `wifi-densepose-signal/src/lib.rs` - 信号处理库入口
+- `wifi-densepose-signal/src/csi_processor.rs` - CSI 处理器
+- `wifi-densepose-signal/src/features.rs` - 特征提取
+- `wifi-densepose-signal/src/ruvsense/` - RuVector 集成 (pose_tracker, multistatic, field_model)
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 Workspace 依赖关系
+### 5.1 Workspace 依赖图
 
 ```
-wifi-densepose-api (本 crate)
-    ├── wifi-densepose-core (预期依赖)
-    │       └── 核心类型: CsiFrame, PoseEstimate, Keypoint, Traits
-    ├── wifi-densepose-config (预期依赖)
-    │       └── 配置加载
-    ├── wifi-densepose-db (预期依赖)
-    │       └── 数据持久化
-    ├── wifi-densepose-nn (预期依赖)
-    │       └── 神经网络推理
-    └── wifi-densepose-signal (预期依赖)
-            └── CSI 信号处理
+wifi-densepose-api (stub)
+│
+├─► wifi-densepose-core (计划依赖)
+│   ├─► ndarray
+│   ├─► num-complex
+│   ├─► chrono
+│   └─► uuid
+│
+├─► wifi-densepose-config (计划依赖, stub)
+├─► wifi-densepose-db (计划依赖, stub)
+├─► wifi-densepose-nn (计划依赖)
+│   ├─► ort (ONNX Runtime)
+│   ├─► tch (PyTorch, optional)
+│   └─► candle-core (optional)
+│
+└─► wifi-densepose-signal (计划依赖)
+    ├─► ruvector-mincut
+    ├─► ruvector-attn-mincut
+    ├─► ruvector-attention
+    ├─► ruvector-solver
+    ├─► midstreamer-temporal-compare
+    └─► midstreamer-attractor
 ```
 
-### 5.2 外部 crate 依赖（计划中）
+### 5.2 外部系统集成
 
-| Crate | 版本 | 用途 |
-|-------|------|------|
-| axum | 0.7 | Web 框架 |
-| tower | 0.4 | 中间件抽象 |
-| tower-http | 0.5 | HTTP 中间件 |
-| tokio | 1.35 | 异步运行时 |
-| serde | 1.0 | JSON 序列化 |
-| tracing | 0.1 | 日志记录 |
-| utoipa | - | OpenAPI 文档生成 (计划中) |
+**硬件接口**:
+- ESP32 CSI 数据流 (UDP 端口 5005)
+- Windows WiFi API (netsh wlan)
 
-### 5.3 与 sensing-server 的潜在关系
+**前端交互**:
+- WebSocket 端口 8765 (`/ws/sensing`, `/ws/pose`)
+- HTTP 端口 8080 (静态文件服务)
+
+**模型格式**:
+- RVF (RuVector Format) - 自定义模型容器格式
+- ONNX - 标准神经网络格式
+
+### 5.3 RuVector 生态集成
 
 ```
-当前架构:
-┌────────────────────────────────────────┐
-│   wifi-densepose-sensing-server        │
-│   ├── HTTP server (8080)               │
-│   ├── WebSocket server (8765)          │
-│   ├── UDP listener (5005)              │
-│   └── Training API                     │
-└────────────────────────────────────────┘
+ruvector-mincut          # 图割算法
+ruvector-attn-mincut     # 注意力加权图割
+ruvector-temporal-tensor # 时序张量处理
+ruvector-solver          # 求解器
+ruvector-attention       # 注意力机制
+ruvector-gnn             # 图神经网络
+ruvector-crv             # 条件随机场
 
-未来可能架构:
-┌────────────────────────────────────────┐
-│   wifi-densepose-api                   │
-│   ├── REST API (标准化)                │
-│   └── WebSocket streaming              │
-└────────────────────────────────────────┘
-            │
-            ▼
-┌────────────────────────────────────────┐
-│   wifi-densepose-sensing-server        │
-│   └── 简化为 CSI 采集 + 信号处理       │
-└────────────────────────────────────────┘
+midstreamer-quic         # QUIC 传输
+midstreamer-scheduler    # 调度器
+midstreamer-temporal-compare # 时序比较
+midstreamer-attractor    # 吸引子模型
 ```
 
 ---
@@ -381,161 +499,165 @@ wifi-densepose-api (本 crate)
 
 ### 6.1 当前风险
 
-| 风险类别 | 严重程度 | 描述 |
-|---------|---------|------|
-| 实现缺失 | 🔴 高 | Crate 为纯 stub，无任何实际功能 |
-| 架构重复 | 🟡 中 | sensing-server 已实现类似功能，存在重复设计风险 |
-| 依赖未声明 | 🟡 中 | Cargo.toml 未声明任何依赖，无法编译使用 |
-| 测试缺失 | 🔴 高 | 无任何测试代码 |
-| 文档脱节 | 🟡 中 | README 描述的功能与实际代码严重不符 |
+| 风险等级 | 描述 | 影响 |
+|---------|------|------|
+| **高** | Crate 完全未实现，仅作为占位符 | 无法直接使用，功能由 sensing-server 临时承担 |
+| **中** | 与 sensing-server 功能重叠 | 架构不清晰，可能导致维护困难 |
+| **中** | 缺乏依赖声明 | 无法独立编译使用 |
+| **低** | 文档与实现不同步 | README 描述的是计划功能而非实际功能 |
 
-### 6.2 边界条件
+### 6.2 架构边界
 
 **当前边界**:
-- 代码行数: 1 (仅文档注释)
-- 公开 API: 0
-- 测试覆盖率: 0%
-- 可编译性: 无法作为独立库使用
+- `wifi-densepose-sensing-server` 实际承担了 API 层职责
+- 该 crate 与 sensing-server 存在功能重叠风险
 
-**计划中的边界** (根据 README):
-- REST 端点: 6+ 端点
-- WebSocket 路径: 2+ 路径
-- 并发连接: 未指定 (需要限流设计)
-- 数据格式: JSON + WebSocket 二进制帧
+**建议边界划分**:
+
+```
+wifi-densepose-api          # 通用 REST API (面向外部客户端)
+├── 姿态查询 API
+├── CSI 数据接收 API
+├── 系统管理 API
+└── 通用 WebSocket 流
+
+wifi-densepose-sensing-server  # 专用感知服务器 (面向前端 UI)
+├── 实时感知数据流
+├── 模型训练/推理接口
+├── 设备管理 (ESP32)
+└── 静态 UI 文件服务
+```
 
 ### 6.3 改进建议
 
-#### 短期 (立即执行)
+#### 6.3.1 短期 (立即执行)
 
 1. **明确 crate 定位**
-   - 决定是废弃该 crate，还是将 sensing-server 的 API 层迁移至此
-   - 更新 README 以反映当前状态
+   - 在 README 中明确说明当前为 stub 状态
+   - 添加指向 sensing-server 的参考链接
 
 2. **添加基础依赖**
    ```toml
    [dependencies]
-   wifi-densepose-core = { workspace = true }
+   wifi-densepose-core = { version = "0.3.0", path = "../wifi-densepose-core" }
    axum = { workspace = true }
    tokio = { workspace = true }
    serde = { workspace = true }
+   serde_json = { workspace = true }
+   tower = { workspace = true }
+   tower-http = { workspace = true }
    tracing = { workspace = true }
    ```
 
-3. **添加基础结构**
+3. **定义公共接口**
+   - 提取 sensing-server 中的通用类型到本 crate
+   - 定义 API 路由配置 trait
+
+#### 6.3.2 中期 (1-2 迭代)
+
+1. **实现基础 REST API**
    ```rust
-   // src/lib.rs
-   pub mod error;
-   pub mod routes;
-   pub mod server;
-   pub mod websocket;
-   
-   pub use server::Server;
+   // 建议的模块结构
+   pub mod routes;      // 路由定义
+   pub mod handlers;    // 请求处理器
+   pub mod middleware;  // 认证、限流等
+   pub mod state;       // 应用状态管理
+   pub mod error;       // 错误类型
    ```
 
-#### 中期 (1-2 周)
+2. **实现 WebSocket 支持**
+   - 姿态流 (`/ws/poses`)
+   - 生命体征流 (`/ws/vitals`)
+   - 支持订阅过滤
 
-4. **实现核心 Server 结构**
-   ```rust
-   pub struct Server {
-       config: ServerConfig,
-       router: Router,
-   }
-   
-   impl Server {
-       pub fn builder() -> ServerBuilder { ... }
-       pub async fn run(self) -> Result<()> { ... }
-   }
-   ```
+3. **集成中间件**
+   - CORS 配置
+   - Token 认证
+   - 速率限制
 
-5. **实现健康检查端点**
-   ```rust
-   async fn health_check() -> impl IntoResponse {
-       Json(json!({
-           "status": "healthy",
-           "version": env!("CARGO_PKG_VERSION"),
-       }))
-   }
-   ```
+#### 6.3.3 长期 (3+ 迭代)
 
-6. **集成测试框架**
-   ```rust
-   #[cfg(test)]
-   mod tests {
-       use super::*;
-       
-       #[tokio::test]
-       async fn test_health_endpoint() {
-           let app = create_test_app();
-           let response = app
-               .oneshot(Request::builder().uri("/api/v1/health").body(Body::empty()).unwrap())
-               .await
-               .unwrap();
-           assert_eq!(response.status(), StatusCode::OK);
-       }
-   }
-   ```
+1. **OpenAPI 文档**
+   - 使用 `utoipa` 自动生成 OpenAPI spec
+   - 提供 Swagger UI
 
-#### 长期 (1 个月+)
+2. **高级功能**
+   - GraphQL 接口 (可选)
+   - gRPC 接口 (高性能场景)
+   - API 版本管理 (v1, v2)
 
-7. **与 sensing-server 整合或替换**
-   - 评估是否将 sensing-server 的 API 功能迁移至此
-   - 统一 REST API 设计
-   - 保持 WebSocket 协议兼容性
+3. **与 sensing-server 的关系梳理**
+   - 将 sensing-server 重构为使用本 crate 的特定实现
+   - 或明确划分两者的职责边界
 
-8. **OpenAPI 文档**
-   - 集成 utoipa 生成 OpenAPI spec
-   - 提供 Swagger UI 端点
+### 6.4 实现参考代码
 
-9. **认证与授权**
-   - 实现 JWT token 认证中间件
-   - 添加基于角色的访问控制
+**建议的 lib.rs 结构**:
 
-10. **性能优化**
-    - 添加连接池支持
-    - 实现请求限流
-    - 添加 Prometheus metrics 端点
+```rust
+//! WiFi-DensePose REST API
+//! 
+//! 提供 HTTP REST API 和 WebSocket 实时数据流
 
-### 6.4 替代方案考虑
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
 
-如果决定不实现该 crate，建议：
+pub mod config;
+pub mod error;
+pub mod middleware;
+pub mod routes;
+pub mod server;
+pub mod state;
+pub mod websocket;
 
-1. **废弃并归档**
-   - 在 README 中明确标记为废弃
-   - 从 workspace 中移除
-   - 将功能合并到 sensing-server
+pub use config::ApiConfig;
+pub use error::{ApiError, ApiResult};
+pub use server::ApiServer;
 
-2. **重命名/重构**
-   - 将 sensing-server 重命名为 wifi-densepose-api
-   - 保持现有功能不变
+use wifi_densepose_core::{
+    CsiFrame, PoseEstimate, SignalProcessor, NeuralInference, DataStore
+};
+
+/// API 服务器构建器
+pub struct ServerBuilder {
+    config: ApiConfig,
+}
+
+impl ServerBuilder {
+    pub fn new() -> Self {
+        Self { config: ApiConfig::default() }
+    }
+
+    pub fn bind(mut self, addr: &str) -> Self {
+        self.config.bind_addr = addr.parse().unwrap();
+        self
+    }
+
+    pub fn with_websocket(mut self, path: &str) -> Self {
+        self.config.ws_paths.push(path.to_string());
+        self
+    }
+
+    pub async fn build(self) -> ApiResult<ApiServer> {
+        ApiServer::new(self.config).await
+    }
+}
+```
 
 ---
 
-## 7. 附录
+## 7. 总结
 
-### 7.1 相关文件清单
+`wifi-densepose-api` 是一个 **设计中的 crate**，目前仅包含空壳实现。其设计目标是成为 WiFi-DensePose 系统的 REST API 边界层，但实际功能目前由 `wifi-densepose-sensing-server` 承担。
 
-| 路径 | 类型 | 描述 |
-|------|------|------|
-| `crates/wifi-densepose-api/Cargo.toml` | 配置 | Crate 元数据 |
-| `crates/wifi-densepose-api/src/lib.rs` | 源码 | Stub 实现 |
-| `crates/wifi-densepose-api/README.md` | 文档 | 设计文档 |
-| `crates/wifi-densepose-core/src/types.rs` | 源码 | 核心数据类型 |
-| `crates/wifi-densepose-core/src/traits.rs` | 源码 | 核心 Trait |
-| `crates/wifi-densepose-sensing-server/src/main.rs` | 源码 | 参考实现 |
-| `crates/wifi-densepose-sensing-server/src/training_api.rs` | 源码 | 训练 API 参考 |
-| `Cargo.toml` | 配置 | Workspace 依赖定义 |
+**关键结论**:
+1. 当前状态: Stub/占位符
+2. 实际功能位置: `wifi-densepose-sensing-server`
+3. 技术栈: Axum + Tower + Tokio
+4. 主要依赖: wifi-densepose-core, wifi-densepose-signal
+5. 风险: 功能重叠、架构不清晰
 
-### 7.2 术语表
-
-| 术语 | 解释 |
-|------|------|
-| CSI | Channel State Information，信道状态信息 |
-| DensePose | Facebook 的人体密集姿态估计方法 |
-| COCO | Common Objects in Context，包含 17 个关键点的姿态格式 |
-| Axum | Rust 的异步 Web 框架 |
-| WebSocket | 全双工通信协议 |
-| Stub | 占位实现，仅用于接口定义 |
-
----
-
-*文档结束*
+**建议行动**:
+1. 明确 crate 定位，与 sensing-server 划分职责
+2. 逐步从 sensing-server 提取通用 API 功能
+3. 完善依赖声明和基础接口定义
