@@ -3,143 +3,154 @@
 ## 1. 场景与职责
 
 ### 1.1 功能定位
-`wasm_runtime.c` 实现 ADR-040 Tier 3 —— 可热加载的感知算法 WASM 运行时。该模块基于 WASM3 解释器，允许在 ESP32-S3 上动态加载和执行 WebAssembly 模块，实现 CSI 数据的自定义算法处理。
+`wasm_runtime.c` 是 ESP32 CSI 节点中 **WASM3 运行时模块**（ADR-040 Tier 3）的实现，负责管理热加载的感知算法模块。它允许在设备运行时动态加载、执行和卸载 WASM 模块，实现感知算法的"热更新"能力，无需重新烧录固件即可部署新的检测逻辑。
 
 ### 1.2 运行环境
-- **硬件平台**: ESP32-S3 (带 PSRAM 型号)
-- **运行核心**: Core 1 (DSP 任务上下文，与 Tier 2 处理同核心)
-- **内存需求**: 
-  - 每个模块槽位: 160 KB PSRAM 固定 arena
-  - WASM 执行栈: 8 KB
-  - 最大模块数: 4 (可配置)
+- **硬件平台**: ESP32-S3（带 PSRAM 型号）
+- **操作系统**: FreeRTOS（ESP-IDF 框架）
+- **WASM 引擎**: WASM3（轻量级解释器）
+- **执行核心**: Core 1（DSP 任务上下文，与 Tier 2 处理同核心）
+- **内存布局**: PSRAM 预分配 160KB/模块槽位
 
-### 1.3 核心职责
-1. **WASM 模块生命周期管理**: 加载、启动、停止、卸载
-2. **Host API 提供**: 向 WASM 模块暴露 CSI 数据访问接口
-3. **执行时序管理**: 每帧调用 `on_frame()`，定时调用 `on_timer()`
-4. **资源预算控制**: 每帧执行时间限制（默认 10ms），超限自动停止
-5. **事件输出**: 收集 WASM 模块产生的事件，通过 UDP 发送
-
-### 1.4 架构位置
+### 1.3 架构位置
 ```
-Tier 0: WiFi CSI 采集
-    ↓
-Tier 1: 基础帧处理
-    ↓
-Tier 2: DSP 处理 (edge_processing.c)
-    ├── 相位提取、滤波、BPM 估计
-    ├── 存在检测、跌倒检测
-    └── 多人体征追踪
-    ↓
-Tier 3: WASM 可编程层 (本模块)
-    ├── 自定义算法执行
-    ├── 事件生成
-    └── 数据输出
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         ESP32 CSI Node 处理流水线                           │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│  Tier 0: CSI Collection (Core 0)                                            │
+│      └── WiFi CSI Callback → Raw I/Q Data                                   │
+│              │                                                               │
+│              ▼                                                               │
+│  Tier 1: Frame Serialization (Core 0)                                       │
+│      └── ADR-018 Binary Frame                                               │
+│              │                                                               │
+│              ▼                                                               │
+│  Tier 2: Edge Processing (Core 1)                                           │
+│      └── Phase Extraction → Filtering → Vitals Extraction                   │
+│              │                                                               │
+│              ▼                                                               │
+│  ┌───────────────────────────────────────────────────────────────────────┐ │
+│  │  Tier 3: WASM Programmable Sensing (本模块 - Core 1)                   │ │
+│  │                                                                        │ │
+│  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐   │ │
+│  │  │ WASM Slot 0 │  │ WASM Slot 1 │  │ WASM Slot 2 │  │ WASM Slot 3 │   │ │
+│  │  │ (Module A)  │  │ (Module B)  │  │ (Module C)  │  │ (Module D)  │   │ │
+│  │  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘   │ │
+│  │                                                                        │ │
+│  │  Host API: csi_get_phase(), csi_emit_event(), csi_log(), ...          │ │
+│  │                                                                        │ │
+│  └───────────────────────────────────────────────────────────────────────┘ │
+│              │                                                               │
+│              ▼                                                               │
+│  Output: WASM Events → stream_sender_send() → Aggregator                    │
+│                                                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 WASM 模块生命周期
+### 2.1 核心功能
 
-| 状态 | 说明 | 转换条件 |
-|------|------|---------|
-| `WASM_MODULE_EMPTY` | 槽位空闲 | 初始状态 / 卸载后 |
-| `WASM_MODULE_LOADED` | 已加载，未启动 | `wasm_runtime_load()` 成功 |
-| `WASM_MODULE_RUNNING` | 运行中 | `wasm_runtime_start()` 成功 |
-| `WASM_MODULE_STOPPED` | 已停止 | `wasm_runtime_stop()` 调用 |
-| `WASM_MODULE_ERROR` | 错误状态 | 执行错误 / 预算超限 |
+| 功能 | 目的 | 实现细节 |
+|------|------|----------|
+| **模块生命周期管理** | 加载、启动、停止、卸载 WASM 模块 | 4 个槽位，状态机驱动 |
+| **Host API 绑定** | 向 WASM 暴露 CSI 数据和系统功能 | 11 个导入函数（csi namespace） |
+| **执行预算控制** | 防止 WASM 模块占用过多 CPU | 默认 10ms/帧，可配置 |
+| **事件输出** | WASM 模块向外部发送检测结果 | Dead-band 过滤 + UDP 发送 |
+| **能力权限控制** | 基于 RVF manifest 的细粒度权限 | Capability bitmask 检查 |
 
-### 2.2 Host API 命名空间 (`csi`)
+### 2.2 Host API 列表
 
-WASM 模块可通过导入函数访问 CSI 数据：
+```c
+// CSI 数据读取
+float csi_get_phase(int32_t subcarrier);
+float csi_get_amplitude(int32_t subcarrier);
+float csi_get_variance(int32_t subcarrier);
+float csi_get_bpm_breathing(void);
+float csi_get_bpm_heartrate(void);
+int32_t csi_get_presence(void);
+float csi_get_motion_energy(void);
+int32_t csi_get_n_persons(void);
+int32_t csi_get_timestamp(void);
+int32_t csi_get_phase_history(int32_t buf_ptr, int32_t max_len);
 
-| 函数 | 签名 | 功能 | 所需能力 |
-|------|------|------|---------|
-| `csi_get_phase` | `f(i)` | 获取指定子载波相位 | `RVF_CAP_READ_PHASE` |
-| `csi_get_amplitude` | `f(i)` | 获取指定子载波幅度 | `RVF_CAP_READ_AMPLITUDE` |
-| `csi_get_variance` | `f(i)` | 获取子载波方差 | `RVF_CAP_READ_VARIANCE` |
-| `csi_get_bpm_breathing` | `f()` | 获取呼吸率 | `RVF_CAP_READ_VITALS` |
-| `csi_get_bpm_heartrate` | `f()` | 获取心率 | `RVF_CAP_READ_VITALS` |
-| `csi_get_presence` | `i()` | 存在检测标志 | `RVF_CAP_READ_VITALS` |
-| `csi_get_motion_energy` | `f()` | 运动能量 | `RVF_CAP_READ_VITALS` |
-| `csi_get_n_persons` | `i()` | 人数统计 | `RVF_CAP_READ_VITALS` |
-| `csi_get_timestamp` | `i()` | 获取时间戳 (ms) | 无限制 |
-| `csi_emit_event` | `v(if)` | 发送事件 | `RVF_CAP_EMIT_EVENTS` |
-| `csi_log` | `v(ii)` | 日志输出 | `RVF_CAP_LOG` |
-| `csi_get_phase_history` | `i(ii)` | 获取相位历史 | `RVF_CAP_READ_HISTORY` |
+// 事件输出与日志
+void csi_emit_event(int32_t event_type, float value);
+void csi_log(int32_t ptr, int32_t len);
+```
 
-### 2.3 模块生命周期导出函数
+### 2.3 模块生命周期状态机
 
-WASM 模块可选择性导出以下函数：
-
-| 函数 | 调用时机 | 参数 | 说明 |
-|------|---------|------|------|
-| `on_init()` | 模块启动时 | 无 | 初始化资源 |
-| `on_frame(n_sc)` | 每 CSI 帧 (~20Hz) | 子载波数量 | 主处理逻辑 |
-| `on_timer()` | 定时器触发 (~1Hz) | 无 | 周期性任务 |
-
-### 2.4 执行预算控制
-
-**目的**: 防止 WASM 模块执行时间过长，影响系统实时性
-
-**机制**:
-- 默认预算: 10ms (`WASM_FRAME_BUDGET_US`)
-- 连续 10 次超限 → 模块进入 `WASM_MODULE_ERROR` 状态
-- 单次执行低于预算 50% → 重置连续超限计数
+```
+┌──────────┐    load     ┌──────────┐    start    ┌──────────┐
+│  EMPTY   │ ──────────▶ │ LOADED   │ ──────────▶ │ RUNNING  │
+└──────────┘             └──────────┘             └────┬─────┘
+      ▲                                                │
+      │ unload                                         │ stop
+      │                                                ▼
+      │             error/too many errors        ┌──────────┐
+      └─────────────────────────────────────────│ STOPPED  │
+                                                └──────────┘
+                                                       │
+                                                       │ error
+                                                       ▼
+                                                ┌──────────┐
+                                                │  ERROR   │
+                                                └──────────┘
+```
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 模块槽位结构
+### 3.1 数据结构
 
 ```c
+// WASM 槽位（模块实例）
 typedef struct {
-    wasm_module_state_t state;
-    uint8_t            *binary;           // 指向 PSRAM arena
-    uint32_t            binary_size;
-    uint8_t            *arena;            // 160 KB PSRAM 固定分配
+    wasm_module_state_t state;           // 生命周期状态
+    uint8_t            *binary;          // WASM 二进制数据（指向 arena）
+    uint32_t            binary_size;     // 二进制大小
+    uint8_t            *arena;           // PSRAM 预分配内存（160KB）
 
     // WASM3 对象
-    IM3Runtime          runtime;
-    IM3Module           module;
-    IM3Function         fn_on_init;
-    IM3Function         fn_on_frame;
-    IM3Function         fn_on_timer;
+    IM3Runtime          runtime;         // WASM3 运行时
+    IM3Module           module;          // WASM 模块
+    IM3Function         fn_on_init;      // 初始化回调
+    IM3Function         fn_on_frame;     // 每帧回调
+    IM3Function         fn_on_timer;     // 定时回调
 
-    // 统计计数器
-    uint32_t            frame_count;
-    uint32_t            event_count;
-    uint32_t            error_count;
-    uint32_t            total_us;         // 累计执行时间
-    uint32_t            max_us;           // 最坏情况单帧
-    uint32_t            budget_faults;    // 预算超限次数
+    // 统计与遥测
+    uint32_t            frame_count;     // 处理帧数
+    uint32_t            event_count;     // 事件总数
+    uint32_t            error_count;     // 错误次数
+    uint32_t            total_us;        // 累计执行时间
+    uint32_t            max_us;          // 最坏情况单帧时间
+    uint32_t            budget_faults;   // 预算超限次数
 
     // 事件缓冲区
-    wasm_event_t        events[WASM_MAX_EVENTS];  // 每帧最多 16 个事件
-    uint8_t             n_events;
+    wasm_event_t        events[WASM_MAX_EVENTS];  // 16 个事件槽
+    uint8_t             n_events;        // 当前事件数
 
     // RVF Manifest 元数据
-    char                module_name[32];
-    uint32_t            capabilities;
-    uint32_t            manifest_budget_us;
+    char                module_name[32]; // 模块名称
+    uint32_t            capabilities;    // 能力位掩码
+    uint32_t            manifest_budget_us;  // 自定义预算
 
-    // Dead-band 滤波状态
+    // Dead-band 过滤状态
     float               last_emitted[WASM_MAX_EVENTS];
     bool                has_emitted[WASM_MAX_EVENTS];
 } wasm_slot_t;
-```
 
-### 3.2 全局状态
+// 全局状态
+static IM3Environment s_env;             // WASM3 全局环境
+static wasm_slot_t    s_slots[WASM_MAX_MODULES];  // 模块槽位数组
+static SemaphoreHandle_t s_mutex;        // 互斥锁
 
-```c
-static IM3Environment s_env;                    // WASM3 环境
-static wasm_slot_t    s_slots[WASM_MAX_MODULES]; // 模块槽位数组
-static SemaphoreHandle_t s_mutex;               // 互斥锁
-
-// 当前帧数据（Host API 访问）
+// 当前帧数据（供 Host API 读取）
 static const float *s_cur_phases;
 static const float *s_cur_amplitudes;
 static const float *s_cur_variances;
@@ -148,19 +159,73 @@ static const edge_vitals_pkt_t *s_cur_vitals;
 static uint8_t      s_cur_slot_id;
 ```
 
-### 3.3 Host API 实现机制
+### 3.2 关键流程
 
-**能力检查**:
-```c
-static inline bool slot_has_cap(uint32_t cap)
-{
-    uint32_t caps = s_slots[s_cur_slot_id].capabilities;
-    return (caps == 0) || ((caps & cap) != 0);  // caps=0 表示原始 WASM，授予所有权限
-}
+#### 3.2.1 初始化流程
+```
+wasm_runtime_init()
+    ├── 创建互斥锁
+    ├── m3_NewEnvironment() - 创建 WASM3 环境
+    ├── 遍历所有槽位:
+    │       ├── 状态设为 EMPTY
+    │       └── heap_caps_malloc(WASM_ARENA_SIZE, MALLOC_CAP_SPIRAM)
+    │           预分配 160KB PSRAM
+    └── 日志输出配置信息
 ```
 
-**示例: csi_get_phase 实现**:
+#### 3.2.2 模块加载流程
+```
+wasm_runtime_load(wasm_data, wasm_len, module_id)
+    ├── 参数校验（非空、大小限制）
+    ├── 查找空闲槽位
+    ├── 复制 WASM 二进制到 arena
+    ├── m3_NewRuntime() - 创建运行时
+    ├── m3_ParseModule() - 解析 WASM 模块
+    ├── m3_LoadModule() - 加载模块
+    ├── link_host_api() - 绑定 Host API
+    │       └── m3_LinkRawFunction() x 11
+    ├── m3_FindFunction() - 查找生命周期函数
+    │       ├── on_init
+    │       ├── on_frame
+    │       └── on_timer
+    └── 状态设为 LOADED
+```
+
+#### 3.2.3 帧执行流程
+```
+wasm_runtime_on_frame(phases, amplitudes, variances, n_sc, vitals)
+    ├── 设置当前帧数据（全局变量）
+    ├── 遍历所有槽位:
+    │       ├── 跳过非 RUNNING 状态
+    │       ├── 跳过无 on_frame 函数的模块
+    │       ├── 记录开始时间 esp_timer_get_time()
+    │       ├── m3_CallV(fn_on_frame, n_sc) - 执行 WASM
+    │       ├── 计算执行时间
+    │       ├── 错误处理（最多 5 次日志，100 次后停止）
+    │       ├── 预算检查（默认 10ms）
+    │       │       └── 连续 10 次超标记 ERROR 状态
+    │       └── 如果有事件: send_wasm_output(slot_id)
+    └── 清除当前帧数据引用
+```
+
+#### 3.2.4 事件发送流程
+```
+send_wasm_output(slot_id)
+    ├── Dead-band 过滤（5% 阈值）
+    │       ├── 计算变化率 |delta| / |previous|
+    │       └── 小于 5% 且 |previous| > 0.001 则跳过
+    ├── 构建 wasm_output_pkt_t
+    │       ├── magic = 0xC5110004
+    │       ├── node_id = g_nvs_config.node_id
+    │       ├── module_id = slot_id
+    │       └── events[] = 过滤后的事件
+    └── stream_sender_send() - UDP 发送
+```
+
+### 3.3 Host API 实现示例
+
 ```c
+// 相位读取（带能力检查）
 static m3ApiRawFunction(host_csi_get_phase)
 {
     m3ApiReturnType(float);
@@ -173,124 +238,139 @@ static m3ApiRawFunction(host_csi_get_phase)
     }
     m3ApiReturn(val);
 }
+
+// 事件发射（带能力检查）
+static m3ApiRawFunction(host_csi_emit_event)
+{
+    m3ApiGetArg(int32_t, event_type);
+    m3ApiGetArg(float, value);
+
+    if (!slot_has_cap(RVF_CAP_EMIT_EVENTS)) {
+        m3ApiSuccess();
+    }
+
+    wasm_slot_t *slot = &s_slots[s_cur_slot_id];
+    if (slot->n_events < WASM_MAX_EVENTS) {
+        slot->events[slot->n_events].event_type = (uint8_t)event_type;
+        slot->events[slot->n_events].value = value;
+        slot->n_events++;
+        slot->event_count++;
+    }
+
+    m3ApiSuccess();
+}
 ```
 
-### 3.4 事件输出与 Dead-band 滤波
-
-**目的**: 减少网络流量，仅发送显著变化的事件
-
-**阈值**: 5% (`DEADBAND_RATIO = 0.05f`)
-
-**逻辑**:
-```
-对于每个事件:
-    如果该类型已有历史值:
-        计算变化比例 |delta| / |previous|
-        如果变化 < 5% 且 |previous| > 0.001:
-            跳过（抑制）
-    否则:
-        发送并记录为历史值
-```
-
-### 3.5 输出包格式
+### 3.4 能力权限系统
 
 ```c
-typedef struct __attribute__((packed)) {
-    uint32_t magic;         // WASM_OUTPUT_MAGIC = 0xC5110004
-    uint8_t  node_id;       // ESP32 节点 ID
-    uint8_t  module_id;     // 模块槽位索引
-    uint16_t event_count;   // 事件数量
-    wasm_event_t events[16]; // 事件数组
-} wasm_output_pkt_t;
+// 能力位掩码（来自 rvf_parser.h）
+#define RVF_CAP_READ_PHASE     (1 << 0)
+#define RVF_CAP_READ_AMPLITUDE (1 << 1)
+#define RVF_CAP_READ_VARIANCE  (1 << 2)
+#define RVF_CAP_READ_VITALS    (1 << 3)
+#define RVF_CAP_READ_HISTORY   (1 << 4)
+#define RVF_CAP_EMIT_EVENTS    (1 << 5)
+#define RVF_CAP_LOG            (1 << 6)
+#define RVF_CAP_ALL            0x7F
 
-typedef struct __attribute__((packed)) {
-    uint8_t event_type;     // 事件类型 (应用定义)
-    float   value;          // 事件值
-} wasm_event_t;             // 5 字节
+// 能力检查（capabilities == 0 表示原始 WASM，授予所有权限）
+static inline bool slot_has_cap(uint32_t cap)
+{
+    uint32_t caps = s_slots[s_cur_slot_id].capabilities;
+    return (caps == 0) || ((caps & cap) != 0);
+}
 ```
-
-### 3.6 关键代码路径
-
-**文件**: `firmware/esp32-csi-node/main/wasm_runtime.c`
-
-| 行号范围 | 功能描述 |
-|---------|---------|
-| 43-76 | `wasm_slot_t` 结构体定义 |
-| 82-92 | 全局状态变量 |
-| 101-105 | 能力检查辅助函数 |
-| 111-288 | Host API 实现 (12 个函数) |
-| 294-336 | `link_host_api()` - 链接 Host API 到模块 |
-| 345-400 | `send_wasm_output()` - 事件输出与 Dead-band 滤波 |
-| 406-440 | `wasm_runtime_init()` - 运行时初始化 |
-| 442-561 | `wasm_runtime_load()` - 加载 WASM 模块 |
-| 563-592 | `wasm_runtime_start()` - 启动模块 |
-| 594-613 | `wasm_runtime_stop()` - 停止模块 |
-| 615-644 | `wasm_runtime_unload()` - 卸载模块 |
-| 646-724 | `wasm_runtime_on_frame()` - 每帧调用 |
-| 726-747 | `wasm_runtime_on_timer()` - 定时器调用 |
-| 749-772 | `wasm_runtime_get_info()` - 查询模块信息 |
-| 774-800 | `wasm_runtime_set_manifest()` - 应用 Manifest |
-| 802-867 | 无 WASM3 时的存根实现 |
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 调用关系图
+### 4.1 内部调用关系
 
 ```
 wasm_runtime.c
-    ↑
-    ├── main.c:212-241 (初始化和定时器)
-    │   ├── wasm_runtime_init()
-    │   ├── wasm_upload_register() (注册 HTTP 端点)
-    │   └── esp_timer_create() (创建 on_timer 定时器)
-    │
-    ├── edge_processing.c:889-891 (每帧调用)
-    │   └── wasm_runtime_on_frame(phases, amplitudes, variances, n_sc, vitals)
-    │
-    ├── wasm_upload.c:140-153 (模块加载)
-    │   ├── wasm_runtime_load()
-    │   ├── wasm_runtime_set_manifest()
-    │   └── wasm_runtime_start()
-    │
-    └── stream_sender.c (输出)
-        ↑ 被 wasm_runtime.c:394 调用
-        stream_sender_send()
+├── wasm_runtime_init()
+├── wasm_runtime_load() ──────┐
+├── wasm_runtime_start() ─────┤
+├── wasm_runtime_stop() ──────┼──▶ 模块生命周期管理
+├── wasm_runtime_unload() ────┤
+│
+├── wasm_runtime_on_frame() ──┐
+├── wasm_runtime_on_timer() ──┼──▶ 执行入口
+│
+├── wasm_runtime_get_info() ──┤
+├── wasm_runtime_set_manifest()┤──▶ 元数据与统计
+│
+└── link_host_api() ──────────┼──▶ 内部辅助
+    └── host_csi_*() x 11     │    (Host API 实现)
 ```
 
-### 4.2 配置依赖
+### 4.2 外部调用方
 
-**Kconfig 选项**:
-```
-CONFIG_WASM_ENABLE=y              # 启用 WASM 支持
-CONFIG_WASM_MAX_MODULES=4         # 最大模块数
-CONFIG_WASM_FRAME_BUDGET_US=10000 # 每帧预算 (10ms)
-CONFIG_WASM_TIMER_INTERVAL_MS=1000 # on_timer 调用间隔
-```
+| 调用方文件 | 调用函数 | 用途 |
+|------------|----------|------|
+| `main.c` | `wasm_runtime_init()` | 系统初始化 |
+| `main.c` | `wasm_runtime_on_timer()` | 定时器回调（1秒间隔） |
+| `edge_processing.c` | `wasm_runtime_on_frame()` | 每帧 CSI 处理后调用 |
+| `wasm_upload.c` | `wasm_runtime_load()` | HTTP 上传后加载模块 |
+| `wasm_upload.c` | `wasm_runtime_start()` | 启动已加载模块 |
+| `wasm_upload.c` | `wasm_runtime_stop()` | 停止运行模块 |
+| `wasm_upload.c` | `wasm_runtime_unload()` | 卸载模块 |
+| `wasm_upload.c` | `wasm_runtime_set_manifest()` | 应用 RVF 元数据 |
 
-**编译条件**:
+### 4.3 关键代码片段
+
+#### 4.3.1 预算控制逻辑
 ```c
-#if defined(CONFIG_WASM_ENABLE) && defined(WASM3_AVAILABLE)
-    // 完整实现
-#else
-    // 存根实现
-#endif
+// 行 693-711: 预算检查与故障处理
+uint32_t budget = (slot->manifest_budget_us > 0)
+                ? slot->manifest_budget_us : WASM_FRAME_BUDGET_US;
+if (elapsed_us > budget) {
+    slot->budget_faults++;
+    ESP_LOGW(TAG, "WASM[%u] budget exceeded: %lu us > %lu us (fault #%lu)",
+             i, (unsigned long)elapsed_us, (unsigned long)budget,
+             (unsigned long)slot->budget_faults);
+    if (slot->budget_faults >= 10) {
+        ESP_LOGE(TAG, "WASM[%u] stopped: 10 consecutive budget faults", i);
+        slot->state = WASM_MODULE_ERROR;
+        continue;
+    }
+} else {
+    // 良好帧重置故障计数（当时间 < 预算/2 时）
+    if (slot->budget_faults > 0 && elapsed_us < budget / 2) {
+        slot->budget_faults = 0;
+    }
+}
 ```
 
-### 4.3 内存布局
+#### 4.3.2 Dead-band 过滤
+```c
+// 行 343-375: 事件过滤
+#define DEADBAND_RATIO 0.05f  // 5% 阈值
 
-**PSRAM 使用** (每个槽位):
-```
-WASM_ARENA_SIZE = 160 KB
-├── WASM 二进制 (最大 128 KB)
-├── WASM3 运行时堆
-└── 执行栈 (8 KB)
-```
+for (uint8_t i = 0; i < slot->n_events; i++) {
+    uint8_t et = slot->events[i].event_type;
+    float val = slot->events[i].value;
 
-**总内存需求** (4 个模块):
-```
-4 × 160 KB = 640 KB PSRAM
+    if (et < WASM_MAX_EVENTS && slot->has_emitted[et]) {
+        float prev = slot->last_emitted[et];
+        float abs_prev = (prev < 0.0f) ? -prev : prev;
+        float abs_diff = ((val - prev) < 0.0f) ? -(val - prev) : (val - prev);
+
+        // 跳过在死区带内的事件
+        if (abs_prev > 0.001f && abs_diff < DEADBAND_RATIO * abs_prev) {
+            continue;
+        }
+    }
+
+    // 记录并发射事件
+    if (et < WASM_MAX_EVENTS) {
+        slot->last_emitted[et] = val;
+        slot->has_emitted[et] = true;
+    }
+    filtered[n_filtered++] = slot->events[i];
+}
 ```
 
 ---
@@ -299,60 +379,62 @@ WASM_ARENA_SIZE = 160 KB
 
 ### 5.1 头文件依赖
 
-```c
-#include "sdkconfig.h"           // Kconfig 配置
-#include "wasm_runtime.h"        // 自身头文件
-#include "nvs_config.h"          // 全局配置
-#include "rvf_parser.h"          // RVF 解析
-#include "stream_sender.h"       // UDP 发送
-#include "edge_processing.h"     // edge_vitals_pkt_t
+| 头文件 | 来源 | 用途 |
+|--------|------|------|
+| `wasm_runtime.h` | 本地 | 接口定义和常量 |
+| `wasm3.h` | 外部库 | WASM3 解释器核心 |
+| `m3_env.h` | 外部库 | WASM3 环境 API |
+| `rvf_parser.h` | 本地 | RVF 格式和能力常量 |
+| `stream_sender.h` | 本地 | UDP 发送输出 |
+| `edge_processing.h` | 本地 | 生命体征数据结构 |
+| `nvs_config.h` | 本地 | 全局配置访问 |
+| `esp_heap_caps.h` | ESP-IDF | PSRAM 内存分配 |
 
-// ESP-IDF
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
-#include "esp_log.h"
-#include "esp_timer.h"
-#include "esp_heap_caps.h"       // PSRAM 分配
+### 5.2 外部模块交互
 
-// WASM3
-#include "wasm3.h"
-#include "m3_env.h"
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                            外部交互图                                        │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│  ┌───────────────────────────────────────────────────────────────────────┐ │
+│  │                        wasm_runtime.c                                  │ │
+│  │                                                                        │ │
+│  │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐                │ │
+│  │  │   WASM3      │  │   FreeRTOS   │  │   PSRAM      │                │ │
+│  │  │  Interpreter │  │    Mutex     │  │   Arena      │                │ │
+│  │  └──────────────┘  └──────────────┘  └──────────────┘                │ │
+│  │         ▲                                    ▲                       │ │
+│  │         │                                    │                       │ │
+│  │  ┌──────┴──────┐                    ┌───────┴───────┐               │ │
+│  │  │ WASM Module │                    │  Host API     │               │ │
+│  │  │  (on_frame) │────────────────────│  (csi_*)      │               │ │
+│  │  └─────────────┘                    └───────────────┘               │ │
+│  │                                              │                       │ │
+│  └──────────────────────────────────────────────┼───────────────────────┘ │
+│                                                 │                          │
+│  ┌──────────────────┐  ┌──────────────────┐  ┌─┴──────────────────┐      │
+│  │ edge_processing.c│  │ wasm_upload.c    │  │ stream_sender.c    │      │
+│  │ (on_frame 调用)   │  │ (load/start/stop)│  │ (事件发送)          │      │
+│  └──────────────────┘  └──────────────────┘  └────────────────────┘      │
+│                                                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 5.2 外部变量依赖
+### 5.3 配置集成
 
 ```c
-extern nvs_config_t g_nvs_config;  // 来自 main.c
+// sdkconfig 中的 WASM 配置
+CONFIG_WASM_ENABLE=y                    // 启用 WASM 支持
+CONFIG_WASM_MAX_MODULES=4               // 最大模块数
+CONFIG_WASM_FRAME_BUDGET_US=10000       // 每帧预算 10ms
+CONFIG_WASM_TIMER_INTERVAL_MS=1000      // on_timer 间隔 1s
+
+// 或运行时配置（NVS）
+g_nvs_config.wasm_max_modules
+g_nvs_config.wasm_verify              // 签名验证开关
+g_nvs_config.wasm_pubkey[32]          // Ed25519 公钥
 ```
-
-### 5.3 ESP-IDF 组件依赖
-
-| 组件 | 用途 |
-|------|------|
-| FreeRTOS | 任务间互斥锁 |
-| esp_timer | 执行时间测量 |
-| esp_heap_caps | PSRAM 内存分配 |
-| esp_log | 日志输出 |
-
-### 5.4 第三方库依赖
-
-| 库 | 用途 | 许可证 |
-|---|------|--------|
-| WASM3 | WebAssembly 解释器 | MIT |
-
-### 5.5 线程安全
-
-| 函数 | 线程安全 | 说明 |
-|------|---------|------|
-| `wasm_runtime_init` | 否 | 仅启动时调用 |
-| `wasm_runtime_load` | 是 | 持有互斥锁 |
-| `wasm_runtime_start` | 是 | 持有互斥锁 |
-| `wasm_runtime_stop` | 是 | 持有互斥锁 |
-| `wasm_runtime_unload` | 是 | 持有互斥锁 |
-| `wasm_runtime_on_frame` | 是 | 无锁，仅读取静态数据 |
-| `wasm_runtime_on_timer` | 是 | 无锁，仅读取静态数据 |
-| `wasm_runtime_get_info` | 是 | 持有互斥锁 |
-| `wasm_runtime_set_manifest` | 是 | 持有互斥锁 |
 
 ---
 
@@ -360,128 +442,96 @@ extern nvs_config_t g_nvs_config;  // 来自 main.c
 
 ### 6.1 已知风险
 
-| 风险 | 严重程度 | 描述 |
-|------|---------|------|
-| WASM3 崩溃 | 高 | 恶意/错误 WASM 代码可能导致解释器崩溃 |
-| 内存碎片 | 中 | PSRAM 长期分配/释放可能产生碎片 |
-| 预算绕过 | 中 | 当前预算检查在调用后，无法中断长时间执行 |
-| Host API 滥用 | 低 | 频繁调用 Host API 可能影响性能 |
-| 栈溢出 | 低 | WASM 模块递归调用可能溢出 8KB 栈 |
+| 风险 | 严重程度 | 描述 | 缓解措施 |
+|------|----------|------|----------|
+| WASM 执行超时 | 高 | 恶意/错误模块导致 CPU 饥饿 | 10ms 预算 + 连续 10 次超时停止 |
+| 内存耗尽 | 中 | 160KB/槽位 x 4 = 640KB PSRAM | 预分配 + 动态分配失败回退 |
+| 安全漏洞 | 高 | 未经验证的 WASM 代码执行 | RVF 签名验证（ADR-050） |
+| Host API 滥用 | 中 | 频繁调用 emit_event 导致网络拥塞 | 16 事件缓冲区 + Dead-band |
 
 ### 6.2 边界条件
 
-1. **WASM 二进制大小**: 最大 128 KB (`WASM_MAX_MODULE_SIZE`)
-2. **模块数量**: 最大 4 个 (`WASM_MAX_MODULES`)
-3. **每帧事件数**: 最大 16 个 (`WASM_MAX_EVENTS`)
-4. **执行预算**: 默认 10ms，可配置
-5. **子载波访问**: 超出范围的索引返回 0
-6. **无权限访问**: 返回 0 或空操作
+1. **模块数量**: 最大 4 个（可配置 1-8）
+2. **模块大小**: 最大 128KB WASM 二进制
+3. **事件数量**: 每帧最多 16 个事件
+4. **执行预算**: 默认 10ms，可每模块自定义
+5. **栈大小**: 8KB WASM 执行栈
 
 ### 6.3 改进建议
 
-#### 安全增强
+#### 6.3.1 性能优化
+1. **AOT 编译**: 预编译 WASM 为本地代码，减少解释开销
+2. **SIMD 支持**: 利用 ESP32-S3 的向量指令加速信号处理
+3. **内存池**: 细粒度内存管理，减少碎片
 
-1. **WASM 沙箱强化**
-   ```c
-   // 添加内存访问边界检查
-   m3_SetMemoryLimit(runtime, max_memory_pages);
-   
-   // 禁用危险指令
-   m3_DisableFloatingPoint(runtime);  // 如果不需要浮点
-   ```
+#### 6.3.2 安全增强
+```c
+// 建议添加：沙箱超时（硬限制）
+#define WASM_HARD_TIMEOUT_US 50000  // 50ms 硬限制
 
-2. **执行时间硬限制**
-   ```c
-   // 使用硬件定时器中断
-   // 超过预算时强制终止 WASM 执行
-   void wasm_set_execution_alarm(uint32_t max_us);
-   ```
+// 建议添加：系统调用白名单
+bool wasm_syscall_allowed(uint32_t syscall_id);
 
-3. **资源配额**
-   ```c
-   typedef struct {
-       uint32_t max_memory_kb;
-       uint32_t max_table_size;
-       uint32_t max_globals;
-   } wasm_resource_quota_t;
-   ```
+// 建议添加：内存访问边界检查强化
+#define WASM_MEMORY_GUARD_PAGES 1
+```
 
-#### 性能优化
+#### 6.3.3 调试与监控
+```c
+// 建议添加：详细的性能分析接口
+typedef struct {
+    uint32_t call_count;
+    uint64_t total_cycles;
+    uint32_t max_cycles;
+    uint32_t cache_misses;
+} wasm_profile_t;
 
-1. **AOT 编译缓存**
-   - 将频繁使用的 WASM 模块预编译为本地代码
-   - 减少解释执行开销
+void wasm_runtime_get_profile(uint8_t module_id, wasm_profile_t *profile);
+```
 
-2. **批量事件发送**
-   ```c
-   // 累积多帧事件后批量发送
-   #define WASM_BATCH_SEND_INTERVAL_MS 100
-   ```
+### 6.4 调试技巧
 
-3. **零拷贝优化**
-   - 探索 WASM3 的内存映射 API
-   - 减少 Host API 调用时的数据复制
+```c
+// 启用 WASM 调试日志
+CONFIG_LOG_DEFAULT_LEVEL_DEBUG=y
 
-#### 功能扩展
+// 监控关键指标
+// - 模块加载: "WASM module loaded into slot %d"
+// - 预算超限: "WASM[%u] budget exceeded"
+// - 错误停止: "WASM[%u] stopped: 10 consecutive budget faults"
+// - 事件输出: "WASM[%u] output: %u/%u events"
 
-1. **更多 Host API**
-   ```c
-   // FFT 加速 (使用 ESP-DSP)
-   float csi_compute_fft_energy(int start_sc, int end_sc);
-   
-   // 机器学习推理 (使用 TensorFlow Lite Micro)
-   float csi_run_tflite_model(int model_id, const float *input);
-   
-   // 网络请求
-   int csi_http_post(const char *url, const uint8_t *data, int len);
-   ```
+// 运行时检查模块状态
+wasm_module_info_t info[WASM_MAX_MODULES];
+uint8_t count;
+wasm_runtime_get_info(info, &count);
+for (int i = 0; i < count; i++) {
+    ESP_LOGI(TAG, "Module %d: state=%d, frames=%lu, errors=%lu",
+             info[i].id, info[i].state, info[i].frame_count, info[i].error_count);
+}
+```
 
-2. **模块间通信**
-   ```c
-   // 允许模块订阅其他模块的事件
-   int csi_subscribe_module_events(uint8_t module_id);
-   void csi_publish_event(int event_type, float value);
-   ```
+---
 
-3. **热更新支持**
-   ```c
-   // 不停机更新模块
-   esp_err_t wasm_runtime_reload(uint8_t module_id, 
-                                  const uint8_t *wasm_data, 
-                                  uint32_t wasm_len);
-   ```
+## 7. 相关文档
 
-#### 调试与监控
+- **ADR-040**: WASM Programmable Sensing 架构决策
+- **ADR-050**: WASM 签名验证规范
+- **WASM3 文档**: https://github.com/wasm3/wasm3
+- **wasm_runtime.h**: 接口定义
+- **rvf_parser.h**: RVF 容器格式
+- **wasm_upload.c**: HTTP 上传端点
 
-1. **性能分析接口**
-   ```c
-   typedef struct {
-       uint32_t call_count;
-       uint32_t total_us;
-       uint32_t max_us;
-       uint32_t host_api_calls;
-   } wasm_profile_t;
-   
-   void wasm_runtime_get_profile(uint8_t module_id, wasm_profile_t *profile);
-   ```
+---
 
-2. **WASM 调试支持**
-   ```c
-   // 支持 source map 和断点
-   void wasm_runtime_set_debug_callback(wasm_debug_callback_t cb);
-   ```
+## 8. 总结
 
-### 6.4 测试建议
+`wasm_runtime.c` 实现了 ESP32 CSI 节点的 Tier 3 可编程感知层，通过 WASM3 解释器支持热加载的感知算法模块。其设计充分考虑了嵌入式环境的约束：PSRAM 预分配避免碎片、执行预算防止 CPU 饥饿、能力系统控制权限、Dead-band 过滤减少网络负载。
 
-1. **功能测试**: 验证所有 Host API 正确性
-2. **压力测试**: 高频加载/卸载模块
-3. **安全测试**: 恶意 WASM 二进制（无限循环、栈溢出）
-4. **内存测试**: 长时间运行，检查内存泄漏
-5. **性能测试**: 测量不同复杂度 WASM 模块的执行时间
-
-### 6.5 已知限制
-
-1. **WASM3 限制**: 不支持所有 WASM 提案（如 SIMD、多线程）
-2. **浮点性能**: 软件浮点运算较慢
-3. **内存限制**: 160 KB 每模块可能不足以运行复杂算法
-4. **调试困难**: WASM 崩溃时堆栈跟踪不友好
+主要特点：
+- ✅ 热加载 WASM 模块，无需重新烧录
+- ✅ 细粒度的能力权限控制
+- ✅ 执行预算保护系统稳定性
+- ✅ PSRAM 预分配，避免内存碎片
+- ⚠️ 解释执行性能低于本地代码
+- ⚠️ 安全模型依赖 RVF 签名验证
