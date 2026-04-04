@@ -1,49 +1,32 @@
-# v1/src/middleware 目录研究报告
+# v1/src/middleware 深度研究文档
 
-## 目录结构
-
-```
-v1/src/middleware/
-├── auth.py           # 认证中间件 - JWT认证、用户管理、权限控制
-├── cors.py           # CORS中间件 - 跨域资源共享处理
-├── error_handler.py  # 错误处理中间件 - 全局异常捕获与标准化响应
-└── rate_limit.py     # 限流中间件 - 请求频率限制与流量控制
-```
+> 研究范围：v1/src/middleware/ 目录下的认证、CORS、错误处理和限流中间件
+> 研究日期：2026-04-05
+> 执行器：kimi (k2p5)
 
 ---
 
 ## 1. 场景与职责
 
-### 1.1 整体定位
+### 1.1 目录定位
 
-`v1/src/middleware` 目录包含 WiFi-DensePose API 的核心 HTTP 中间件组件，负责处理所有进入 API 的请求的横切关注点（Cross-cutting Concerns）。这些中间件在 FastAPI 应用处理请求之前执行，提供安全、流量控制和错误处理等基础能力。
+`v1/src/middleware/` 是 WiFi-DensePose API 的核心中间件层，位于 HTTP 请求处理链的最前端，负责处理所有进入应用程序的请求的横切关注点（Cross-Cutting Concerns）。
 
-### 1.2 各组件职责
+### 1.2 核心职责
 
-| 组件 | 核心职责 | 执行顺序 |
-|------|----------|----------|
-| `RateLimitMiddleware` | 请求频率限制，防止滥用和 DDoS | 最先执行 |
-| `AuthenticationMiddleware` | JWT 认证、用户身份验证、权限检查 | 第二执行 |
-| `CORSMiddleware` | 跨域请求处理，支持浏览器客户端 | 第三执行 |
-| `ErrorHandlingMiddleware` | 全局异常捕获，标准化错误响应 | 最后执行 |
+| 中间件 | 职责 | 处理优先级 |
+|--------|------|-----------|
+| `auth.py` | JWT 认证、用户管理、权限控制 | 高（安全入口） |
+| `cors.py` | 跨域资源共享、Origin 验证 | 中（协议层） |
+| `error_handler.py` | 全局异常捕获、错误标准化 | 最高（兜底） |
+| `rate_limit.py` | 请求限流、流量控制、防滥用 | 高（保护层） |
 
-### 1.3 调用关系
+### 1.3 应用场景
 
-```
-HTTP Request
-    ↓
-RateLimitMiddleware (频率检查)
-    ↓
-AuthenticationMiddleware (身份验证)
-    ↓
-CORSMiddleware (跨域处理)
-    ↓
-Route Handler (业务逻辑)
-    ↓
-ErrorHandlingMiddleware (异常捕获)
-    ↓
-HTTP Response
-```
+1. **WiFi-DensePose 姿态估计 API**：处理来自前端应用、移动客户端和第三方系统的姿态估计请求
+2. **实时 WebSocket 流**：为姿态数据流提供认证和限流保护
+3. **多租户环境**：支持不同用户角色的权限控制（普通用户/管理员）
+4. **跨域访问**：允许来自不同域的 Web 应用访问 API
 
 ---
 
@@ -51,470 +34,414 @@ HTTP Response
 
 ### 2.1 认证中间件 (auth.py)
 
-**目的**：提供基于 JWT 的 API 认证和授权机制
+**目的**：提供基于 JWT 的 Bearer Token 认证机制，确保只有授权用户能访问敏感 API。
 
-**核心功能**：
-- JWT Token 的创建、验证和刷新
-- 用户身份验证（用户名/密码）
-- 基于角色的访问控制 (RBAC)
-- WebSocket 连接的 Token 认证支持
-- 用户管理（内存存储）
+**功能特性**：
+- JWT Token 生成与验证（使用 `python-jose` 库）
+- 密码哈希管理（使用 `passlib` + bcrypt）
+- 基于内存的用户管理（UserManager 类）
+- 角色基础访问控制（RBAC）
+- WebSocket 查询参数 Token 支持
+- 路径白名单（健康检查、文档等）
 
-**跳过认证的路径**：
-- `/health`, `/metrics`, `/docs`, `/redoc`
-- `/openapi.json`, `/auth/login`, `/auth/register`
-- `/static`, `/ws` (WebSocket 使用 query param 认证)
+**关键配置项**：
+```python
+enable_authentication: bool = True  # 功能开关
+secret_key: str  # JWT 签名密钥
+jwt_algorithm: str = "HS256"  # 签名算法
+jwt_expire_hours: int = 24  # Token 过期时间
+```
 
-### 2.2 限流中间件 (rate_limit.py)
+### 2.2 CORS 中间件 (cors.py)
 
-**目的**：防止 API 滥用，保护后端服务资源
+**目的**：处理跨域 HTTP 请求，支持浏览器端的跨域访问，同时提供生产环境的安全控制。
 
-**核心功能**：
-- 滑动窗口计数器算法
-- Token Bucket 算法支持
-- 区分认证/未认证用户的不同配额
-- 端点级别的限流配置
-- 客户端自动封禁机制（多次违规后）
+**功能特性**：
+- 预检请求（Preflight）处理
+- Origin 白名单验证（支持通配符模式）
+- 生产环境严格模式
+- 多场景配置模板（开发/生产/API-only/WebSocket）
+- 凭证（Credentials）支持控制
 
-**限流策略**：
-| 用户类型 | 默认限制 | 时间窗口 |
-|----------|----------|----------|
-| 未认证用户 | 100 请求 | 3600 秒 |
-| 认证用户 | 1000 请求 | 3600 秒 |
+**关键配置项**：
+```python
+cors_enabled: bool = True
+cors_origins: List[str] = ["*"]  # 允许的来源
+cors_allow_credentials: bool = True  # 允许携带凭证
+```
 
-### 2.3 CORS 中间件 (cors.py)
+### 2.3 错误处理中间件 (error_handler.py)
 
-**目的**：处理跨域 HTTP 请求，支持浏览器客户端访问
+**目的**：统一捕获和处理应用程序中的所有异常，提供标准化的错误响应格式。
 
-**核心功能**：
-- 预检请求 (OPTIONS) 处理
-- 来源 (Origin) 验证与通配符支持
-- 允许的 HTTP 方法和头部配置
-- 凭证 (Credentials) 支持
-- 开发/生产环境的不同配置策略
-
-### 2.4 错误处理中间件 (error_handler.py)
-
-**目的**：统一异常处理，提供标准化的错误响应格式
-
-**核心功能**：
-- HTTP 异常处理 (4xx/5xx)
-- 请求验证错误处理 (Pydantic)
-- 数据库错误识别与处理
-- 外部服务错误处理
-- 自定义业务异常类
+**功能特性**：
+- 分层错误处理（HTTP/验证/数据库/外部服务/通用）
+- 标准化错误响应格式（包含 error_code、message、details、request_id）
+- 调试模式下的堆栈跟踪
+- 生产环境敏感信息隐藏
+- 自定义异常类（BusinessLogicError、ResourceNotFoundError 等）
 
 **错误响应格式**：
 ```json
 {
   "error": {
-    "code": "ERROR_CODE",
-    "message": "Human readable message",
-    "timestamp": "2024-01-01T00:00:00Z",
-    "details": {},
-    "request_id": "uuid"
+    "code": "VALIDATION_ERROR",
+    "message": "Request validation failed",
+    "timestamp": "2026-04-05T05:31:27.855237",
+    "details": { ... },
+    "request_id": "uuid-string"
   }
 }
+```
+
+### 2.4 限流中间件 (rate_limit.py)
+
+**目的**：防止 API 滥用和 DDoS 攻击，通过限流算法控制请求速率。
+
+**功能特性**：
+- 滑动窗口计数器算法（Sliding Window Counter）
+- Token Bucket 算法支持
+- 分层限流策略（匿名/认证用户/管理员）
+- 路径特定限流规则
+- 客户端临时封禁机制
+- 后台清理任务
+
+**限流配置**：
+```python
+enable_rate_limiting: bool = True
+rate_limit_requests: int = 100  # 匿名用户每小时请求数
+rate_limit_authenticated_requests: int = 1000  # 认证用户每小时请求数
+rate_limit_window: int = 3600  # 时间窗口（秒）
 ```
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 认证中间件实现
+### 3.1 关键流程
 
-#### 3.1.1 核心类结构
+#### 3.1.1 认证流程
+
+```
+Request → _should_skip_auth? → Yes → 继续
+                ↓ No
+         _authenticate_request
+                ↓
+    ┌───────────────────────┐
+    │ 1. 提取 Authorization │
+    │    Header             │
+    │ 2. WebSocket Token    │
+    │    Query 参数回退     │
+    └───────────────────────┘
+                ↓
+    ┌───────────────────────┐
+    │ Token 解析与验证      │
+    │ - 验证 Bearer 格式    │
+    │ - JWT 解码            │
+    │ - 过期检查            │
+    └───────────────────────┘
+                ↓
+    ┌───────────────────────┐
+    │ 用户状态检查          │
+    │ - 用户存在性          │
+    │ - is_active 状态      │
+    └───────────────────────┘
+                ↓
+    request.state.user = user_info
+                ↓
+    set_request_context(user_id=...)
+                ↓
+    继续处理请求
+```
+
+**代码路径**：`v1/src/middleware/auth.py:163-217`
+
+#### 3.1.2 限流检查流程
+
+```
+Request → _should_skip_rate_limit? → Yes → 继续
+                ↓ No
+         _get_client_identifier
+                ↓
+    ┌───────────────────────┐
+    │ 客户端标识优先级：    │
+    │ 1. request.state.user │
+    │ 2. X-Forwarded-For    │
+    │ 3. X-Real-IP          │
+    │ 4. request.client.host│
+    └───────────────────────┘
+                ↓
+         _get_rate_limit_key
+         (client_id:endpoint)
+                ↓
+    ┌───────────────────────┐
+    │ 滑动窗口检查          │
+    │ - 清理过期请求        │
+    │ - 计数比较            │
+    │ - 生成 RateLimitInfo  │
+    └───────────────────────┘
+                ↓
+    allowed? → No → HTTP 429 + Retry-After
+                ↓ Yes
+    添加 X-RateLimit-* Headers
+                ↓
+    继续处理请求
+```
+
+**代码路径**：`v1/src/middleware/rate_limit.py:298-342`
+
+#### 3.1.3 错误处理流程
+
+```
+Request → 应用处理 → 异常抛出
+                ↓
+    ┌───────────────────────┐
+    │ 异常类型判断          │
+    │ - HTTPException       │
+    │ - RequestValidationError│
+    │ - ValidationError     │
+    │ - 数据库异常          │
+    │ - 外部服务异常        │
+    │ - 通用异常            │
+    └───────────────────────┘
+                ↓
+    对应 handler 处理
+                ↓
+    ErrorResponse.to_response()
+                ↓
+    JSONResponse + Headers
+```
+
+**代码路径**：`v1/src/middleware/error_handler.py:315-354`
+
+### 3.2 数据结构
+
+#### 3.2.1 认证相关
 
 ```python
-# TokenManager - JWT Token 管理
+# TokenManager - JWT 管理
 class TokenManager:
-    - create_access_token(data: Dict) -> str    # HS256 算法签名
-    - verify_token(token: str) -> Dict          # 验证并解码
-    - decode_token_claims(token: str) -> Dict   # 仅解码
+    secret_key: str
+    algorithm: str  # "HS256"
+    expire_hours: int
 
-# UserManager - 用户管理（内存存储）
+# UserManager - 内存用户存储
 class UserManager:
-    - _users: Dict[str, Dict]                   # 内存用户存储
-    - hash_password(password: str) -> str       # bcrypt 哈希
-    - verify_password(plain, hashed) -> bool    # 密码验证
-    - authenticate_user(username, password)     # 登录验证
-    - create_user(username, email, password)    # 创建用户
+    _users: Dict[str, Dict[str, Any]]  # username -> user_data
+    
+# 用户数据结构
+user = {
+    "username": str,
+    "email": str,
+    "hashed_password": str,
+    "roles": List[str],  # ["user"] | ["admin"]
+    "is_active": bool,
+    "created_at": datetime
+}
 
-# AuthenticationMiddleware - FastAPI 中间件
-class AuthenticationMiddleware:
-    - __call__(request, call_next) -> Response  # ASGI 接口
-    - _authenticate_request(request) -> Dict    # 提取并验证 Token
-    - _should_skip_auth(request) -> bool        # 跳过路径检查
-    - _requires_auth(request) -> bool           # 是否需要认证
+# JWT Payload
+payload = {
+    "sub": username,
+    "email": email,
+    "roles": roles,
+    "exp": expire_time,
+    "iat": issue_time
+}
 ```
 
-#### 3.1.2 JWT Token 流程
+#### 3.2.2 限流相关
 
 ```python
-# Token 创建 (login/register)
-def create_access_token(self, data: Dict[str, Any]) -> str:
-    to_encode = data.copy()
-    expire = datetime.utcnow() + timedelta(hours=self.expire_hours)
-    to_encode.update({"exp": expire, "iat": datetime.utcnow()})
-    encoded_jwt = jwt.encode(to_encode, self.secret_key, algorithm=self.algorithm)
-    return encoded_jwt
+# RateLimitInfo - 限流状态
+@dataclass
+class RateLimitInfo:
+    requests: int          # 当前窗口内请求数
+    window_start: float    # 窗口开始时间
+    window_size: int       # 窗口大小（秒）
+    limit: int             # 限制数
+    
+    @property
+    def remaining(self) -> int
+    @property
+    def reset_time(self) -> float
+    @property
+    def is_exceeded(self) -> bool
 
-# Token 验证
-async def _authenticate_request(self, request: Request) -> Optional[Dict]:
-    # 1. 从 Header 提取: Authorization: Bearer <token>
-    # 2. WebSocket 支持: ?token=<token>
-    # 3. jwt.decode() 验证签名和过期时间
-    # 4. 查询用户并检查 is_active 状态
-    # 5. 返回用户信息（不含敏感数据）
-```
-
-#### 3.1.3 角色权限检查
-
-```python
-def require_role(self, required_role: str):
-    """装饰器工厂，用于端点级别的角色检查"""
-    def decorator(func):
-        @functools.wraps(func)
-        async def wrapper(request: Request, *args, **kwargs):
-            user_info = getattr(request.state, "user", None)
-            if not user_info:
-                raise AuthorizationError("Authentication required")
-            if not self.check_permission(user_info, required_role):
-                raise AuthorizationError(f"Role '{required_role}' required")
-            return await func(request, *args, **kwargs)
-        return wrapper
-    return decorator
-```
-
-### 3.2 限流中间件实现
-
-#### 3.2.1 滑动窗口计数器
-
-```python
+# SlidingWindowCounter - 滑动窗口计数器
 class SlidingWindowCounter:
-    """滑动窗口计数器实现"""
-    
-    def __init__(self, window_size: int, limit: int):
-        self.window_size = window_size  # 窗口大小（秒）
-        self.limit = limit              # 最大请求数
-        self.requests = deque()         # 请求时间戳队列
-        self._lock = asyncio.Lock()     # 并发安全锁
-    
-    async def is_allowed(self) -> Tuple[bool, RateLimitInfo]:
-        async with self._lock:
-            now = time.time()
-            window_start = now - self.window_size
-            
-            # 移除窗口外的旧请求
-            while self.requests and self.requests[0] < window_start:
-                self.requests.popleft()
-            
-            # 检查是否超过限制
-            current_requests = len(self.requests)
-            allowed = current_requests < self.limit
-            
-            if allowed:
-                self.requests.append(now)
-            
-            return allowed, RateLimitInfo(...)
-```
+    window_size: int       # 窗口大小
+    limit: int             # 限制数
+    requests: deque        # 请求时间戳队列
+    _lock: asyncio.Lock    # 并发锁
 
-#### 3.2.2 Token Bucket 算法
-
-```python
+# TokenBucket - 令牌桶
 class TokenBucket:
-    """令牌桶限流算法"""
-    
-    def __init__(self, capacity: int, refill_rate: float):
-        self.capacity = capacity        # 桶容量
-        self.tokens = capacity          # 当前令牌数
-        self.refill_rate = refill_rate  # 每秒填充速率
-        self.last_refill = time.time()
-        self._lock = asyncio.Lock()
-    
-    async def consume(self, tokens: int = 1) -> bool:
-        async with self._lock:
-            now = time.time()
-            # 根据时间计算新令牌
-            time_passed = now - self.last_refill
-            tokens_to_add = time_passed * self.refill_rate
-            self.tokens = min(self.capacity, self.tokens + tokens_to_add)
-            self.last_refill = now
-            
-            # 消费令牌
-            if self.tokens >= tokens:
-                self.tokens -= tokens
-                return True
-            return False
+    capacity: int          # 桶容量
+    tokens: float          # 当前令牌数
+    refill_rate: float     # 填充速率（令牌/秒）
+    last_refill: float     # 上次填充时间
+    _lock: asyncio.Lock    # 并发锁
 ```
 
-#### 3.2.3 限流键生成策略
+#### 3.2.3 错误处理相关
 
 ```python
-def _get_client_identifier(self, request: Request) -> str:
-    """生成客户端标识符"""
-    # 优先使用认证用户ID
-    user = getattr(request.state, "user", None)
-    if user:
-        return f"user:{user.get('username', 'unknown')}"
-    
-    # 回退到 IP 地址
-    client_ip = self._get_client_ip(request)
-    return f"ip:{client_ip}"
+# ErrorResponse - 标准错误响应
+class ErrorResponse:
+    error_code: str        # 错误代码
+    message: str           # 错误消息
+    details: Dict[str, Any] # 详细信息
+    status_code: int       # HTTP 状态码
+    request_id: Optional[str]
+    timestamp: str         # ISO 格式时间
 
-def _get_client_ip(self, request: Request) -> str:
-    """获取客户端真实 IP"""
-    # 检查代理头
-    forwarded_for = request.headers.get("X-Forwarded-For")
-    if forwarded_for:
-        return forwarded_for.split(",")[0].strip()
-    
-    real_ip = request.headers.get("X-Real-IP")
-    if real_ip:
-        return real_ip
-    
-    # 直接连接 IP
-    return request.client.host if request.client else "unknown"
+# 错误代码映射
+error_codes = {
+    400: "BAD_REQUEST",
+    401: "UNAUTHORIZED",
+    403: "FORBIDDEN",
+    404: "NOT_FOUND",
+    422: "UNPROCESSABLE_ENTITY",
+    429: "TOO_MANY_REQUESTS",
+    500: "INTERNAL_SERVER_ERROR",
+    502: "BAD_GATEWAY",
+    503: "SERVICE_UNAVAILABLE",
+}
 ```
 
-### 3.3 CORS 中间件实现
+### 3.3 协议与接口
 
-#### 3.3.1 预检请求处理
+#### 3.3.1 认证协议
 
-```python
-async def _handle_preflight(self, request: Request) -> Response:
-    """处理 CORS 预检请求 (OPTIONS)"""
-    origin = request.headers.get("origin")
-    requested_method = request.headers.get("access-control-request-method")
-    requested_headers = request.headers.get("access-control-request-headers", "")
-    
-    # 验证来源
-    if not self._is_origin_allowed(origin):
-        return Response(status_code=403, content="CORS preflight request rejected")
-    
-    # 验证方法
-    if requested_method not in self.allow_methods:
-        return Response(status_code=405, content="Method not allowed")
-    
-    # 验证头部
-    if requested_headers:
-        requested_header_list = [h.strip().lower() for h in requested_headers.split(",")]
-        allowed_headers_lower = [h.lower() for h in self.allow_headers]
-        for header in requested_header_list:
-            if header not in allowed_headers_lower:
-                return Response(status_code=400, content="Header not allowed")
-    
-    # 返回预检响应
-    headers = {
-        "Access-Control-Allow-Origin": origin,
-        "Access-Control-Allow-Methods": ", ".join(self.allow_methods),
-        "Access-Control-Allow-Headers": ", ".join(self.allow_headers),
-        "Access-Control-Max-Age": str(self.max_age),
-    }
-    return Response(status_code=200, headers=headers)
+**JWT Bearer Token 格式**：
+```
+Authorization: Bearer <jwt_token>
 ```
 
-#### 3.3.2 来源匹配逻辑
-
-```python
-def _is_origin_allowed(self, origin: Optional[str]) -> bool:
-    """检查来源是否允许"""
-    if not origin:
-        return not self.strict_origin_check
-    
-    # 开发环境允许通配符
-    if not self.settings.is_production and "*" in self.allow_origins:
-        return True
-    
-    # 精确匹配
-    if origin in self.allow_origins:
-        return True
-    
-    # 通配符模式匹配 (*.example.com)
-    for allowed_origin in self.allow_origins:
-        if allowed_origin == "*":
-            return not self.strict_origin_check
-        if self._match_origin_pattern(origin, allowed_origin):
-            return True
-    
-    return False
-
-def _match_origin_pattern(self, origin: str, pattern: str) -> bool:
-    """通配符来源匹配"""
-    if pattern.startswith("*."):
-        domain = pattern[2:]
-        parsed_origin = urlparse(origin)
-        origin_host = parsed_origin.netloc
-        return origin_host.endswith(domain)
-    return False
+**WebSocket Token 传递**：
+```
+ws://host/ws/pose?token=<jwt_token>
 ```
 
-### 3.4 错误处理中间件实现
-
-#### 3.4.1 错误分类处理
-
-```python
-class ErrorHandler:
-    """集中式错误处理器"""
-    
-    def handle_http_exception(self, request, exc: HTTPException) -> ErrorResponse:
-        # 处理 FastAPI HTTPException
-        error_code = self._get_error_code_for_status(exc.status_code)
-        return ErrorResponse(error_code, str(exc.detail), status_code=exc.status_code)
-    
-    def handle_validation_error(self, request, exc: RequestValidationError) -> ErrorResponse:
-        # 处理请求验证错误 (422)
-        validation_details = []
-        for error in exc.errors():
-            validation_details.append({
-                "field": ".".join(str(loc) for loc in error["loc"]),
-                "message": error["msg"],
-                "type": error["type"],
-                "input": error.get("input"),
-            })
-        return ErrorResponse("VALIDATION_ERROR", "Request validation failed", 
-                           details={"validation_errors": validation_details})
-    
-    def handle_generic_exception(self, request, exc: Exception) -> ErrorResponse:
-        # 处理未知异常
-        # 生产环境不暴露内部错误详情
-        if self.settings.is_production:
-            message = "An internal server error occurred"
-        else:
-            message = str(exc)
-        return ErrorResponse("INTERNAL_SERVER_ERROR", message, status_code=500)
+**响应头**：
+```
+X-User: <username>
+X-User-Roles: <role1,role2>
+WWW-Authenticate: Bearer  (401 响应)
 ```
 
-#### 3.4.2 错误类型识别
+#### 3.3.2 CORS 协议
 
-```python
-def _is_database_error(self, exc: Exception) -> bool:
-    """识别数据库相关异常"""
-    database_exceptions = [
-        "sqlalchemy", "psycopg2", "pymongo", "redis",
-        "ConnectionError", "OperationalError", "IntegrityError"
-    ]
-    exc_module = getattr(type(exc), "__module__", "")
-    exc_name = type(exc).__name__
-    return any(db_exc in exc_module or db_exc in exc_name 
-               for db_exc in database_exceptions)
+**预检请求响应头**：
+```
+Access-Control-Allow-Origin: <origin>
+Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS, PATCH
+Access-Control-Allow-Headers: Accept, Authorization, Content-Type, ...
+Access-Control-Allow-Credentials: true
+Access-Control-Max-Age: 600
+```
 
-def _is_external_service_error(self, exc: Exception) -> bool:
-    """识别外部服务异常"""
-    external_exceptions = [
-        "requests", "httpx", "aiohttp", "urllib",
-        "ConnectionError", "TimeoutError", "ConnectTimeout"
-    ]
-    exc_module = getattr(type(exc), "__module__", "")
-    exc_name = type(exc).__name__
-    return any(ext_exc in exc_module or ext_exc in exc_name 
-               for ext_exc in external_exceptions)
+**实际请求响应头**：
+```
+Access-Control-Allow-Origin: <origin>
+Access-Control-Expose-Headers: X-Request-ID, X-Response-Time, X-Rate-Limit-Remaining
+```
+
+#### 3.3.3 限流协议
+
+**响应头（RFC 6585 风格）**：
+```
+X-RateLimit-Limit: 100
+X-RateLimit-Remaining: 95
+X-RateLimit-Reset: 1712300000
+X-RateLimit-Window: 3600
+Retry-After: 60  (429 响应)
+```
+
+**429 响应体**：
+```json
+{
+  "error": {
+    "code": 429,
+    "message": "Rate limit exceeded",
+    "type": "rate_limit_exceeded"
+  }
+}
 ```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 中间件注册流程
+### 4.1 中间件文件
 
-**主应用入口**: `v1/src/app.py`
+| 文件 | 行数 | 核心类 | 功能 |
+|------|------|--------|------|
+| `v1/src/middleware/auth.py` | 457 | `AuthenticationMiddleware`, `TokenManager`, `UserManager` | JWT 认证、用户管理 |
+| `v1/src/middleware/cors.py` | 375 | `CORSMiddleware`, `CORSConfig` | 跨域处理 |
+| `v1/src/middleware/error_handler.py` | 505 | `ErrorHandlingMiddleware`, `ErrorHandler`, `ErrorResponse` | 错误处理 |
+| `v1/src/middleware/rate_limit.py` | 465 | `RateLimitMiddleware`, `RateLimiter`, `SlidingWindowCounter`, `TokenBucket` | 限流控制 |
 
+### 4.2 调用链关键路径
+
+**应用启动时中间件注册**（`v1/src/app.py:94-120`）：
 ```python
-# 94-120 行: 中间件设置
 def setup_middleware(app: FastAPI, settings: Settings):
-    # 限流中间件（最先执行）
+    # Rate limiting middleware
     if settings.enable_rate_limiting:
         app.add_middleware(RateLimitMiddleware, settings=settings)
     
-    # 认证中间件
+    # Authentication middleware
     if settings.enable_authentication:
         app.add_middleware(AuthenticationMiddleware, settings=settings)
     
-    # CORS 中间件
+    # CORS middleware
     if settings.cors_enabled:
         app.add_middleware(CORSMiddleware, ...)
-    
-    # 可信主机中间件（生产环境）
-    if settings.is_production:
-        app.add_middleware(TrustedHostMiddleware, ...)
 ```
 
-### 4.2 配置依赖
+**注意**：存在两个版本的中间件实现：
+1. `v1/src/middleware/*` - 当前研究的主要目标（功能完整版）
+2. `v1/src/api/middleware/*` - 简化版（`AuthMiddleware`, `RateLimitMiddleware`）
 
-**配置文件**: `v1/src/config/settings.py`
+`v1/src/app.py` 使用的是 `v1/src/middleware/*` 版本。
 
-关键配置项（35-38 行, 137-143 行）：
-```python
-# 限流配置
-rate_limit_requests: int = 100                    # 默认限流
-rate_limit_authenticated_requests: int = 1000     # 认证用户限流
-rate_limit_window: int = 3600                     # 限流窗口（秒）
+### 4.3 配置依赖
 
-# 功能开关
-enable_authentication: bool = True
-enable_rate_limiting: bool = True
-cors_enabled: bool = True
-cors_allow_credentials: bool = True
-```
-
-### 4.3 日志上下文
-
-**日志模块**: `v1/src/logger.py`
+**设置类**：`v1/src/config/settings.py`
 
 ```python
-# 298-326 行: 请求上下文设置
-def setup_request_logging():
-    request_id_var = contextvars.ContextVar('request_id')
-    user_id_var = contextvars.ContextVar('user_id')
+class Settings(BaseSettings):
+    # 认证相关
+    secret_key: str
+    jwt_algorithm: str = "HS256"
+    jwt_expire_hours: int = 24
+    enable_authentication: bool = True
     
-    def set_request_context(request_id: Optional[str] = None, 
-                           user_id: Optional[str] = None):
-        if request_id is None:
-            request_id = str(uuid.uuid4())
-        request_id_var.set(request_id)
-        if user_id:
-            user_id_var.set(user_id)
+    # 限流相关
+    enable_rate_limiting: bool = True
+    rate_limit_requests: int = 100
+    rate_limit_authenticated_requests: int = 1000
+    rate_limit_window: int = 3600
     
-    return set_request_context, get_request_context
-
-set_request_context, get_request_context = setup_request_logging()
+    # CORS 相关
+    cors_enabled: bool = True
+    cors_origins: List[str] = ["*"]
+    cors_allow_credentials: bool = True
 ```
 
-### 4.4 依赖注入集成
+### 4.4 日志依赖
 
-**依赖模块**: `v1/src/api/dependencies.py`
+**日志模块**：`v1/src/logger.py`
 
 ```python
-# 62-109 行: 当前用户获取
-async def get_current_user(request: Request, credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)):
-    # 检查中间件已设置的用户
-    if hasattr(request.state, 'user') and request.state.user:
-        return request.state.user
-    # JWT 验证逻辑...
-
-# 147-169 行: 权限检查
-def require_permission(permission: str):
-    async def check_permission(current_user: Dict[str, Any] = Depends(get_current_active_user)):
-        user_permissions = current_user.get("permissions", [])
-        if current_user.get("is_admin", False):
-            return current_user
-        if permission not in user_permissions:
-            raise HTTPException(status_code=403, detail=f"Permission '{permission}' required")
-        return current_user
-    return check_permission
+# 请求上下文设置（被 auth.py 调用）
+def set_request_context(request_id: Optional[str] = None, user_id: Optional[str] = None):
+    """Set request context for logging."""
+    
+def get_request_context() -> Dict[str, Any]:
+    """Get current request context."""
 ```
-
-### 4.5 测试覆盖
-
-**限流测试**: `v1/tests/integration/test_rate_limiting.py`
-- 滑动窗口计数器测试 (366-414 行)
-- Token Bucket 测试 (415-456 行)
-- 并发请求测试 (516-538 行)
-
-**认证测试**: `v1/tests/integration/test_authentication.py`
-- JWT Token 创建与验证 (32-186 行)
-- 用户认证场景 (188-280 行)
-- 权限依赖测试 (282-454 行)
 
 ---
 
@@ -522,54 +449,71 @@ def require_permission(permission: str):
 
 ### 5.1 外部依赖包
 
-| 包名 | 用途 | 版本要求 |
-|------|------|----------|
-| `fastapi` | Web 框架，中间件基类 | >=0.100.0 |
-| `python-jose` | JWT Token 编解码 | [extras] |
-| `passlib` | 密码哈希 (bcrypt) | [bcrypt] |
-| `pydantic` | 数据验证 | >=2.0.0 |
-| `starlette` | ASGI 工具类 | FastAPI 依赖 |
+| 包名 | 用途 | 版本约束 |
+|------|------|---------|
+| `fastapi` | Web 框架、中间件基类 | >=0.100.0 |
+| `python-jose` | JWT 编码/解码 | - |
+| `passlib` | 密码哈希 | - |
+| `pydantic` | 配置验证 | >=2.0.0 |
+| `pydantic-settings` | 环境变量配置 | - |
+| `starlette` | ASGI 工具、Request/Response | - |
 
 ### 5.2 内部模块依赖
 
 ```
-middleware/
-├── auth.py
-│   ├── src.config.settings.Settings
-│   └── src.logger.set_request_context
-├── cors.py
-│   └── src.config.settings.Settings
-├── error_handler.py
-│   ├── src.config.settings.Settings
-│   └── src.logger.get_request_context
-└── rate_limit.py
-    └── src.config.settings.Settings
+v1/src/middleware/
+    ├── auth.py
+    │   ├── src.config.settings.Settings
+    │   └── src.logger.set_request_context
+    ├── cors.py
+    │   └── src.config.settings.Settings
+    ├── error_handler.py
+    │   ├── src.config.settings.Settings
+    │   └── src.logger.get_request_context
+    └── rate_limit.py
+        └── src.config.settings.Settings
 ```
 
-### 5.3 重复实现问题
+### 5.3 被调用方
 
-**重要发现**：项目存在两套中间件实现
+**API 路由**（使用中间件提供的认证信息）：
+- `v1/src/api/routers/pose.py` - 姿态估计路由
+- `v1/src/api/routers/stream.py` - 流处理路由
+- `v1/src/api/routers/health.py` - 健康检查路由
 
-| 位置 | 实现方式 | 用途 |
-|------|----------|------|
-| `v1/src/middleware/` | 自定义类 + FastAPI add_middleware | 主应用 (app.py) 使用 |
-| `v1/src/api/middleware/` | BaseHTTPMiddleware 子类 | API 子模块 (api/main.py) 使用 |
+**依赖注入**（`v1/src/api/dependencies.py`）：
+```python
+async def get_current_user(request: Request, ...) -> Optional[Dict[str, Any]]:
+    # 从 request.state.user 获取（由 auth middleware 设置）
+    if hasattr(request.state, 'user') and request.state.user:
+        return request.state.user
+```
 
-两套实现功能重叠但代码不同：
-- `v1/src/middleware/auth.py` (457 行) vs `v1/src/api/middleware/auth.py` (303 行)
-- `v1/src/middleware/rate_limit.py` (465 行) vs `v1/src/api/middleware/rate_limit.py` (325 行)
+**WebSocket 连接管理器**（`v1/src/api/websocket/connection_manager.py`）：
+- 接收经过中间件处理的 WebSocket 连接
+- 使用 request.state 中的用户信息
 
-**差异对比**：
+### 5.4 配置交互
 
-| 特性 | src/middleware 版本 | api/middleware 版本 |
-|------|---------------------|---------------------|
-| 基类 | 自定义 `__call__` | `BaseHTTPMiddleware` |
-| Token 黑名单 | 无 | 有 (`TokenBlacklist`) |
-| API Key 认证 | 无 | 有 (`APIKeyAuth`) |
-| 安全头部 | 无 | 有 (`SecurityHeaders`) |
-| 路径特定限流 | 无 | 有 (`path_limits`) |
-| 客户端封禁 | 有 | 有 |
-| 后台清理任务 | 有 | 无 |
+**环境变量**：
+```bash
+# 认证
+SECRET_KEY=<jwt-secret>
+JWT_ALGORITHM=HS256
+JWT_EXPIRE_HOURS=24
+ENABLE_AUTHENTICATION=true
+
+# 限流
+ENABLE_RATE_LIMITING=true
+RATE_LIMIT_REQUESTS=100
+RATE_LIMIT_AUTHENTICATED_REQUESTS=1000
+RATE_LIMIT_WINDOW=3600
+
+# CORS
+CORS_ENABLED=true
+CORS_ORIGINS=["*"]
+CORS_ALLOW_CREDENTIALS=true
+```
 
 ---
 
@@ -577,187 +521,180 @@ middleware/
 
 ### 6.1 已知风险
 
-#### 6.1.1 认证风险
+#### 6.1.1 认证模块风险
 
-**风险 1: 内存用户存储**
-- **问题**: `UserManager` 使用内存字典存储用户，重启后数据丢失
-- **位置**: `auth.py` 第 85 行 `self._users: Dict[str, Dict[str, Any]] = {}`
-- **影响**: 生产环境无法持久化用户数据
-- **建议**: 集成数据库存储（PostgreSQL/SQLite）
+| 风险 | 严重程度 | 说明 |
+|------|---------|------|
+| 内存用户存储 | 高 | `UserManager._users` 是内存字典，服务重启后用户数据丢失 |
+| 无 Token 黑名单持久化 | 中 | Token 黑名单仅内存存储，重启后失效 |
+| 密钥管理 | 高 | `secret_key` 通过环境变量传入，无密钥轮转机制 |
+| 无 MFA 支持 | 中 | 仅支持单因素认证 |
 
-**风险 2: JWT Secret 安全**
-- **问题**: 依赖 settings.secret_key，如果配置不当易被破解
-- **位置**: `auth.py` 第 42 行
-- **建议**: 强制要求生产环境使用强密钥（>=32字节随机字符串）
+**代码位置**：`v1/src/middleware/auth.py:78-152`
 
-**风险 3: Token 无黑名单检查**
-- **问题**: `src/middleware/auth.py` 版本没有 Token 黑名单机制
-- **位置**: `TokenManager.verify_token()` 方法
-- **建议**: 集成 Redis 存储注销 Token 黑名单
+#### 6.1.2 限流模块风险
 
-#### 6.1.2 限流风险
+| 风险 | 严重程度 | 说明 |
+|------|---------|------|
+| 内存存储限制 | 高 | `_sliding_windows` 和 `_token_buckets` 是内存字典，多实例部署时不共享状态 |
+| 无 Redis 集成 | 高 | 生产环境需要分布式限流，当前仅支持单机 |
+| 清理任务可靠性 | 中 | `_cleanup_loop` 异常时可能无限增长内存 |
 
-**风险 1: 内存存储限制**
-- **问题**: 滑动窗口数据存储在内存，多实例部署时不共享
-- **位置**: `rate_limit.py` 第 132-133 行
-- **影响**: 分布式部署时限流失效
-- **建议**: 使用 Redis 作为分布式限流存储
+**代码位置**：`v1/src/middleware/rate_limit.py:132-136`
 
-```python
-# 当前实现（内存存储）
-self._sliding_windows: Dict[str, SlidingWindowCounter] = {}
-self._token_buckets: Dict[str, TokenBucket] = {}
-```
+#### 6.1.3 CORS 模块风险
 
-**风险 2: 清理任务异常**
-- **问题**: 后台清理任务异常可能导致内存泄漏
-- **位置**: `rate_limit.py` 第 155-164 行 `_cleanup_loop`
-- **建议**: 添加监控和告警机制
+| 风险 | 严重程度 | 说明 |
+|------|---------|------|
+| 通配符凭证冲突 | 中 | 开发环境允许 `*` + credentials，但浏览器实际会拒绝 |
+| Origin 验证绕过 | 低 | `_match_origin_pattern` 的通配符匹配可能存在边界情况 |
 
-#### 6.1.3 CORS 风险
+#### 6.1.4 错误处理风险
 
-**风险 1: 开发环境通配符**
-- **问题**: 开发环境允许 `*` 来源，可能掩盖配置问题
-- **位置**: `cors.py` 第 176 行
-- **建议**: 添加启动警告日志
+| 风险 | 严重程度 | 说明 |
+|------|---------|------|
+| 信息泄露 | 中 | 调试模式下可能泄露敏感堆栈信息 |
+| 异常吞没 | 低 | ASGI 层面的异常可能无法被捕获 |
 
-**风险 2: 凭证与通配符冲突**
-- **问题**: 代码检查不严格，可能同时启用 credentials 和 `*`
-- **位置**: `cors.py` 第 354-355 行
-- **建议**: 强制拦截此类配置组合
-
-### 6.2 边界情况
+### 6.2 边界条件
 
 #### 6.2.1 认证边界
 
-1. **WebSocket 认证**: Token 通过 query param 传递，可能暴露在日志中
-2. **Token 过期**: 过期后无刷新机制，需要重新登录
-3. **并发登录**: 无会话管理，同一用户可多设备同时登录
+```python
+# Token 过期边界
+exp = datetime.utcnow() + timedelta(hours=self.expire_hours)
+# 问题：服务器时间漂移可能导致 Token 提前/延迟过期
+
+# 并发登录边界
+# UserManager 无并发控制，多线程同时 create_user 可能数据竞争
+```
 
 #### 6.2.2 限流边界
 
-1. **时钟回拨**: 系统时间回拨可能导致限流异常
-2. **内存上限**: 大量不同客户端可能导致内存耗尽
-3. **清理延迟**: 清理间隔 5 分钟，期间内存持续增长
+```python
+# 窗口切换边界
+# 滑动窗口在窗口边界处可能有突发流量问题
 
-#### 6.2.3 错误处理边界
+# 内存边界
+# 大量唯一 client_id 可能导致内存耗尽
+# 当前清理策略：保留 2 个窗口时间的数据
+```
 
-1. **ASGI 异常**: 部分底层 ASGI 异常可能无法捕获
-2. **内存不足**: OOM 错误处理可能失败
-3. **日志循环**: 错误日志记录本身出错可能导致循环
+#### 6.2.3 CORS 边界
+
+```python
+# 预检缓存边界
+max_age = 600  # 10 分钟
+# 浏览器可能不遵守此设置
+
+# 大 Header 边界
+# access-control-request-headers 可能包含大量 header
+```
 
 ### 6.3 改进建议
 
-#### 6.3.1 高优先级
+#### 6.3.1 高优先级改进
 
-1. **统一中间件实现**
-   - 合并 `src/middleware/` 和 `src/api/middleware/` 两套实现
-   - 建议保留 `src/middleware/` 版本，功能更完整
-   - 将 `api/middleware/` 的 Token 黑名单、API Key 等功能迁移过来
-
-2. **添加 Redis 支持**
+1. **持久化用户存储**
    ```python
-   # 建议添加 Redis 后端支持
+   # 建议：集成数据库用户存储
+   class DatabaseUserManager(UserManager):
+       def __init__(self, db_session):
+           self._db = db_session
+   ```
+
+2. **分布式限流**
+   ```python
+   # 建议：添加 Redis 后端支持
    class RedisRateLimiter(RateLimiter):
-       def __init__(self, settings: Settings, redis_client: Redis):
-           self.redis = redis_client
-           # 使用 Redis 存储滑动窗口数据
+       def __init__(self, redis_client):
+           self._redis = redis_client
    ```
 
-3. **数据库用户存储**
+3. **Token 黑名单持久化**
    ```python
-   # 建议添加 SQLAlchemy 用户存储
-   class DBUserManager(UserManager):
-       def __init__(self, db_session: AsyncSession):
-           self.db = db_session
+   # 建议：使用 Redis Set 存储黑名单
+   class RedisTokenBlacklist(TokenBlacklist):
+       def add_token(self, token: str, exp: datetime):
+           ttl = (exp - datetime.utcnow()).seconds
+           self._redis.setex(f"blacklist:{token}", ttl, "1")
    ```
 
-#### 6.3.2 中优先级
+#### 6.3.2 中优先级改进
 
-4. **添加监控指标**
-   - 限流触发次数
-   - 认证失败次数
-   - 错误响应分布
+1. **限流算法优化**
+   - 实现漏桶（Leaky Bucket）算法用于平滑流量
+   - 添加自适应限流（根据系统负载动态调整）
 
-5. **增强安全配置**
-   - 强制 HTTPS（生产环境）
-   - 添加 CSP 头部
-   - 实现 Token 刷新机制
+2. **安全增强**
+   - 添加请求签名验证（防重放攻击）
+   - 实现速率限制预警机制
+   - 添加登录失败锁定策略
 
-6. **改进日志**
-   - 添加结构化日志（JSON）
-   - 实现审计日志
-   - 添加安全事件告警
+3. **可观测性增强**
+   - 限流事件发送到监控系统
+   - 认证失败审计日志
+   - CORS 违规告警
 
-#### 6.3.3 低优先级
+#### 6.3.3 低优先级改进
 
-7. **性能优化**
-   - 限流数据分片存储
-   - JWT 验证缓存
-   - CORS 预检响应缓存
+1. **性能优化**
+   - 使用 LRU Cache 优化用户查询
+   - 限流计数器使用原子操作
+   - CORS 配置预编译
 
-8. **测试覆盖**
-   - 添加压力测试
-   - 添加混沌测试
-   - 添加安全扫描
+2. **功能扩展**
+   - API Key 认证支持
+   - OAuth2/OIDC 集成点
+   - 更细粒度的限流策略（按用户组、按 API 版本）
 
-### 6.4 配置建议
+### 6.4 测试覆盖
 
-**生产环境最小配置**：
+**现有测试**：
+- `v1/tests/integration/test_authentication.py` - 认证集成测试（571 行）
+- `v1/tests/integration/test_rate_limiting.py` - 限流集成测试（565 行）
 
-```python
-# .env 配置
-SECRET_KEY=<32+字节随机字符串>
-JWT_ALGORITHM=HS256
-JWT_EXPIRE_HOURS=1
-
-ENABLE_AUTHENTICATION=true
-ENABLE_RATE_LIMITING=true
-CORS_ENABLED=true
-CORS_ORIGINS=https://yourdomain.com,https://app.yourdomain.com
-CORS_ALLOW_CREDENTIALS=true
-
-RATE_LIMIT_REQUESTS=100
-RATE_LIMIT_AUTHENTICATED_REQUESTS=1000
-RATE_LIMIT_WINDOW=3600
-
-# Redis 配置（用于分布式限流）
-REDIS_URL=redis://localhost:6379/0
-REDIS_REQUIRED=true
-```
+**测试建议**：
+1. 添加 CORS 中间件的边界测试
+2. 添加错误处理中间件的异常场景测试
+3. 添加中间件链的集成测试（认证 → 限流 → CORS 的顺序）
+4. 性能测试：高并发下的限流准确性
 
 ---
 
 ## 7. 附录
 
-### 7.1 关键文件引用汇总
-
-| 文件路径 | 行数 | 核心功能 |
-|----------|------|----------|
-| `v1/src/middleware/auth.py` | 457 | JWT 认证、用户管理 |
-| `v1/src/middleware/rate_limit.py` | 465 | 滑动窗口、Token Bucket 限流 |
-| `v1/src/middleware/cors.py` | 375 | CORS 处理、来源验证 |
-| `v1/src/middleware/error_handler.py` | 505 | 异常处理、错误响应 |
-| `v1/src/app.py` | 337 | 中间件注册、应用配置 |
-| `v1/src/config/settings.py` | 437 | 配置定义、验证 |
-| `v1/src/logger.py` | 330 | 日志配置、请求上下文 |
-| `v1/src/api/dependencies.py` | 467 | 依赖注入、权限检查 |
-| `v1/tests/integration/test_rate_limiting.py` | 565 | 限流测试 |
-| `v1/tests/integration/test_authentication.py` | 571 | 认证测试 |
-
-### 7.2 代码统计
+### 7.1 中间件执行顺序
 
 ```
-总代码行数: ~2,300 行
-- auth.py: 457 行
-- rate_limit.py: 465 行
-- cors.py: 375 行
-- error_handler.py: 505 行
-- 测试代码: ~1,136 行
+Request
+  ↓
+ErrorHandlingMiddleware (最外层捕获)
+  ↓
+RateLimitMiddleware (限流保护)
+  ↓
+AuthenticationMiddleware (身份验证)
+  ↓
+CORSMiddleware (跨域处理)
+  ↓
+Router Handler
+  ↓
+Response
+  ↓
+（逆向通过中间件返回）
 ```
 
----
+### 7.2 配置速查表
 
-*文档生成时间: 2026-04-05*
-*研究范围: v1/src/middleware/ 目录及其直接依赖*
-*执行器: kimi (k2p5)*
+| 功能 | 开关 | 关键配置 |
+|------|------|---------|
+| 认证 | `enable_authentication` | `secret_key`, `jwt_expire_hours` |
+| 限流 | `enable_rate_limiting` | `rate_limit_requests`, `rate_limit_window` |
+| CORS | `cors_enabled` | `cors_origins`, `cors_allow_credentials` |
+
+### 7.3 相关文档
+
+- FastAPI Middleware: https://fastapi.tiangolo.com/tutorial/middleware/
+- JWT RFC: https://tools.ietf.org/html/rfc7519
+- CORS MDN: https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
+- Rate Limiting RFC 6585: https://tools.ietf.org/html/rfc6585
