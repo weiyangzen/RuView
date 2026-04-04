@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:59:52 +0800
+Generated at: 2026-04-05 05:59:57 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -331,7 +331,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/display_hal.h
 - [x] [FILE] firmware/esp32-csi-node/main/display_task.c
 - [ ] [FILE] firmware/esp32-csi-node/main/display_task.h
-- [ ] [FILE] firmware/esp32-csi-node/main/display_ui.c
+- [x] [FILE] firmware/esp32-csi-node/main/display_ui.c
 - [ ] [FILE] firmware/esp32-csi-node/main/display_ui.h
 - [ ] [FILE] firmware/esp32-csi-node/main/edge_processing.c
 - [ ] [FILE] firmware/esp32-csi-node/main/edge_processing.h
@@ -341,7 +341,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/mmwave_sensor.c
 - [x] [FILE] firmware/esp32-csi-node/main/mmwave_sensor.h
 - [x] [FILE] firmware/esp32-csi-node/main/mock_csi.c
-- [ ] [FILE] firmware/esp32-csi-node/main/mock_csi.h
+- [x] [FILE] firmware/esp32-csi-node/main/mock_csi.h
 - [ ] [FILE] firmware/esp32-csi-node/main/nvs_config.c
 - [ ] [FILE] firmware/esp32-csi-node/main/nvs_config.h
 - [ ] [FILE] firmware/esp32-csi-node/main/ota_update.c
@@ -354,7 +354,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/stream_sender.h
 - [x] [FILE] firmware/esp32-csi-node/main/swarm_bridge.c
 - [x] [FILE] firmware/esp32-csi-node/main/swarm_bridge.h
-- [ ] [FILE] firmware/esp32-csi-node/main/wasm_runtime.c
+- [x] [FILE] firmware/esp32-csi-node/main/wasm_runtime.c
 - [ ] [FILE] firmware/esp32-csi-node/main/wasm_runtime.h
 - [ ] [FILE] firmware/esp32-csi-node/main/wasm_upload.c
 - [ ] [FILE] firmware/esp32-csi-node/main/wasm_upload.h
@@ -367,8 +367,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_err.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_log.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_stubs.c
-- [ ] [FILE] firmware/esp32-csi-node/test/stubs/esp_stubs.h
-- [ ] [FILE] firmware/esp32-csi-node/test/stubs/esp_timer.h
+- [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_stubs.h
+- [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_timer.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/esp_wifi.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/esp_wifi_types.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/freertos/FreeRTOS.h
@@ -378,12 +378,12 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/sdkconfig.h
 - [x] [FILE] firmware/esp32-hello-world/main/main.c
 - [x] [FILE] install.sh
-- [ ] [FILE] logging/fluentd-config.yml
+- [x] [FILE] logging/fluentd-config.yml
 - [x] [FILE] monitoring/alerting-rules.yml
-- [ ] [FILE] monitoring/grafana-dashboard.json
+- [x] [FILE] monitoring/grafana-dashboard.json
 - [ ] [FILE] monitoring/prometheus-config.yml
 - [x] [FILE] pyproject.toml
-- [ ] [FILE] references/app.js
+- [x] [FILE] references/app.js
 - [ ] [FILE] references/chart_script.py
 - [ ] [FILE] references/script.py
 - [ ] [FILE] references/script_1.py
@@ -395,9 +395,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] references/script_7.py
 - [ ] [FILE] references/script_8.py
 - [ ] [FILE] references/wifi_densepose_pytorch.py
-- [ ] [FILE] rust-port/wifi-densepose-rs/.claude-flow/.trend-cache.json
+- [x] [FILE] rust-port/wifi-densepose-rs/.claude-flow/.trend-cache.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/.claude-flow/daemon-state.json
-- [ ] [FILE] rust-port/wifi-densepose-rs/.claude-flow/metrics/codebase-map.json
+- [x] [FILE] rust-port/wifi-densepose-rs/.claude-flow/metrics/codebase-map.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/.claude-flow/metrics/consolidation.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/Cargo.lock
 - [ ] [FILE] rust-port/wifi-densepose-rs/Cargo.toml
