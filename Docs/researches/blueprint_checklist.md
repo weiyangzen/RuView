@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:24:00 +0800
+Generated at: 2026-04-05 07:24:10 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -862,7 +862,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/data/adaptive_model.json
 - [ ] [FILE] rust-port/wifi-densepose-rs/data/recordings/rec_1772470567081-20260302_165607.csi.meta.json
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/Cargo.lock
-- [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/Cargo.toml
+- [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/error.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/lib.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/session.rs
