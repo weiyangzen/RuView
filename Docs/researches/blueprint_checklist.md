@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:26:10 +0800
+Generated at: 2026-04-05 07:29:34 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -906,9 +906,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] scripts/qemu-esp32s3-test.sh
 - [ ] [FILE] scripts/qemu-mesh-test.sh
 - [x] [FILE] scripts/qemu-snapshot-test.sh
-- [ ] [FILE] scripts/qemu_swarm.py
-- [ ] [FILE] scripts/release-v0.5.4.sh
-- [ ] [FILE] scripts/rf-scan-multifreq.js
+- [x] [FILE] scripts/qemu_swarm.py
+- [x] [FILE] scripts/release-v0.5.4.sh
+- [x] [FILE] scripts/rf-scan-multifreq.js
 - [ ] [FILE] scripts/rf-scan.js
 - [ ] [FILE] scripts/rf-tomography.js
 - [ ] [FILE] scripts/room-fingerprint.js
