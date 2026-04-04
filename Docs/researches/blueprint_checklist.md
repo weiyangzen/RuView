@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:47:57 +0800
+Generated at: 2026-04-05 07:48:07 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1036,7 +1036,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/mobile/src/screens/SettingsScreen/ThemePicker.tsx
 - [ ] [FILE] ui/mobile/src/screens/SettingsScreen/index.tsx
 - [x] [FILE] ui/mobile/src/screens/VitalsScreen/BreathingGauge.tsx
-- [ ] [FILE] ui/mobile/src/screens/VitalsScreen/HeartRateGauge.tsx
+- [x] [FILE] ui/mobile/src/screens/VitalsScreen/HeartRateGauge.tsx
 - [ ] [FILE] ui/mobile/src/screens/VitalsScreen/MetricCard.tsx
 - [ ] [FILE] ui/mobile/src/screens/VitalsScreen/index.tsx
 - [ ] [FILE] ui/mobile/src/screens/ZonesScreen/FloorPlanSvg.tsx
