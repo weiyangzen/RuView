@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:33:44 +0800
+Generated at: 2026-04-05 07:33:49 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -931,7 +931,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] scripts/training-config-sweep.json
 - [x] [FILE] scripts/validate_mesh_test.py
 - [x] [FILE] scripts/validate_qemu_output.py
-- [ ] [FILE] scripts/wiflow-model.js
+- [x] [FILE] scripts/wiflow-model.js
 - [x] [FILE] ui/app.js
 - [x] [FILE] ui/components/DashboardTab.js
 - [x] [FILE] ui/components/HardwareTab.js
