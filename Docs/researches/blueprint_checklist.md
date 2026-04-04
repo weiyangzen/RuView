@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:54:45 +0800
+Generated at: 2026-04-05 05:55:45 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -322,7 +322,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] examples/medical/vitals_suite.py
 - [ ] [FILE] examples/ruview_live.py
 - [ ] [FILE] examples/sleep/apnea_screener.py
-- [ ] [FILE] examples/stress/hrv_stress_monitor.py
+- [x] [FILE] examples/stress/hrv_stress_monitor.py
 - [ ] [FILE] firmware/esp32-csi-node/.claude-flow/daemon-state.json
 - [ ] [FILE] firmware/esp32-csi-node/build_firmware.ps1
 - [ ] [FILE] firmware/esp32-csi-node/main/csi_collector.c
