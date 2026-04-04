@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:07:30 +0800
+Generated at: 2026-04-05 06:07:35 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -333,7 +333,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/display_task.h
 - [x] [FILE] firmware/esp32-csi-node/main/display_ui.c
 - [x] [FILE] firmware/esp32-csi-node/main/display_ui.h
-- [ ] [FILE] firmware/esp32-csi-node/main/edge_processing.c
+- [x] [FILE] firmware/esp32-csi-node/main/edge_processing.c
 - [x] [FILE] firmware/esp32-csi-node/main/edge_processing.h
 - [x] [FILE] firmware/esp32-csi-node/main/idf_component.yml
 - [x] [FILE] firmware/esp32-csi-node/main/lv_conf.h
@@ -349,7 +349,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/power_mgmt.c
 - [x] [FILE] firmware/esp32-csi-node/main/power_mgmt.h
 - [x] [FILE] firmware/esp32-csi-node/main/rvf_parser.c
-- [ ] [FILE] firmware/esp32-csi-node/main/rvf_parser.h
+- [x] [FILE] firmware/esp32-csi-node/main/rvf_parser.h
 - [x] [FILE] firmware/esp32-csi-node/main/stream_sender.c
 - [x] [FILE] firmware/esp32-csi-node/main/stream_sender.h
 - [x] [FILE] firmware/esp32-csi-node/main/swarm_bridge.c
@@ -389,7 +389,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] references/script_1.py
 - [x] [FILE] references/script_2.py
 - [x] [FILE] references/script_3.py
-- [ ] [FILE] references/script_4.py
+- [x] [FILE] references/script_4.py
 - [ ] [FILE] references/script_5.py
 - [ ] [FILE] references/script_6.py
 - [ ] [FILE] references/script_7.py
@@ -407,7 +407,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/export.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/info.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/mincut.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/mod.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/pipeline.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/simulate.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-cli/src/commands/witness.rs
@@ -417,7 +417,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/embedding.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/error.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/graph.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/lib.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/lib.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/rvf.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/sensor.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/signal.rs
@@ -425,8 +425,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/traits.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-core/src/witness.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-decoder/Cargo.toml
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-decoder/src/clinical.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-decoder/src/knn_decoder.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-decoder/src/clinical.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-decoder/src/knn_decoder.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-decoder/src/lib.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-decoder/src/pipeline.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-decoder/src/threshold_decoder.rs
