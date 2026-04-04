@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:29:34 +0800
+Generated at: 2026-04-05 07:29:39 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -841,10 +841,10 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/adapter/mod.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/adapter/netsh_scanner.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/adapter/wlanapi_scanner.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/bssid.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/frame.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/mod.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/registry.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/bssid.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/frame.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/mod.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/registry.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/domain/result.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/error.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-wifiscan/src/lib.rs
@@ -866,40 +866,40 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/error.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/lib.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/session.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_i.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_ii.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_iii.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_iv.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_i.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_ii.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_iii.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_iv.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_v.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/stage_vi.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/patches/ruvector-crv/src/types.rs
 - [x] [FILE] scripts/apnea-detector.js
 - [x] [FILE] scripts/benchmark-model.py
 - [x] [FILE] scripts/benchmark-rf-scan.js
-- [ ] [FILE] scripts/benchmark-ruvllm.js
-- [ ] [FILE] scripts/benchmark-wiflow.js
+- [x] [FILE] scripts/benchmark-ruvllm.js
+- [x] [FILE] scripts/benchmark-wiflow.js
 - [ ] [FILE] scripts/check_health.py
 - [x] [FILE] scripts/collect-training-data.py
 - [x] [FILE] scripts/csi-graph-visualizer.js
-- [ ] [FILE] scripts/csi-spectrogram.js
-- [ ] [FILE] scripts/deep-scan.js
-- [ ] [FILE] scripts/device-fingerprint.js
+- [x] [FILE] scripts/csi-spectrogram.js
+- [x] [FILE] scripts/deep-scan.js
+- [x] [FILE] scripts/device-fingerprint.js
 - [x] [FILE] scripts/esp32_wasm_test.py
 - [x] [FILE] scripts/gait-analyzer.js
-- [ ] [FILE] scripts/gcloud-train.sh
-- [ ] [FILE] scripts/generate-witness-bundle.sh
-- [ ] [FILE] scripts/generate_nvs_matrix.py
-- [ ] [FILE] scripts/inject_fault.py
-- [ ] [FILE] scripts/install-qemu.sh
+- [x] [FILE] scripts/gcloud-train.sh
+- [x] [FILE] scripts/generate-witness-bundle.sh
+- [x] [FILE] scripts/generate_nvs_matrix.py
+- [x] [FILE] scripts/inject_fault.py
+- [x] [FILE] scripts/install-qemu.sh
 - [x] [FILE] scripts/mac-mini-train.sh
-- [ ] [FILE] scripts/material-classifier.js
-- [ ] [FILE] scripts/material-detector.js
-- [ ] [FILE] scripts/mesh-graph-transformer.js
+- [x] [FILE] scripts/material-classifier.js
+- [x] [FILE] scripts/material-detector.js
+- [x] [FILE] scripts/mesh-graph-transformer.js
 - [ ] [FILE] scripts/mincut-person-counter.js
 - [ ] [FILE] scripts/mmwave_fusion_bridge.py
 - [x] [FILE] scripts/passive-radar.js
-- [ ] [FILE] scripts/provision.py
-- [ ] [FILE] scripts/publish-huggingface.py
+- [x] [FILE] scripts/provision.py
+- [x] [FILE] scripts/publish-huggingface.py
 - [ ] [FILE] scripts/publish-huggingface.sh
 - [ ] [FILE] scripts/qemu-chaos-test.sh
 - [ ] [FILE] scripts/qemu-cli.sh
@@ -909,23 +909,23 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] scripts/qemu_swarm.py
 - [x] [FILE] scripts/release-v0.5.4.sh
 - [x] [FILE] scripts/rf-scan-multifreq.js
-- [ ] [FILE] scripts/rf-scan.js
-- [ ] [FILE] scripts/rf-tomography.js
+- [x] [FILE] scripts/rf-scan.js
+- [x] [FILE] scripts/rf-tomography.js
 - [ ] [FILE] scripts/room-fingerprint.js
 - [ ] [FILE] scripts/seed_csi_bridge.py
 - [ ] [FILE] scripts/sleep-monitor.js
-- [ ] [FILE] scripts/snn-csi-processor.js
-- [ ] [FILE] scripts/stress-monitor.js
+- [x] [FILE] scripts/snn-csi-processor.js
+- [x] [FILE] scripts/stress-monitor.js
 - [ ] [FILE] scripts/swarm_health.py
-- [ ] [FILE] scripts/swarm_presets/ci_matrix.yaml
-- [ ] [FILE] scripts/swarm_presets/heterogeneous.yaml
-- [ ] [FILE] scripts/swarm_presets/large_mesh.yaml
+- [x] [FILE] scripts/swarm_presets/ci_matrix.yaml
+- [x] [FILE] scripts/swarm_presets/heterogeneous.yaml
+- [x] [FILE] scripts/swarm_presets/large_mesh.yaml
 - [ ] [FILE] scripts/swarm_presets/line_relay.yaml
 - [ ] [FILE] scripts/swarm_presets/ring_fault.yaml
 - [ ] [FILE] scripts/swarm_presets/smoke.yaml
 - [ ] [FILE] scripts/swarm_presets/standard.yaml
 - [ ] [FILE] scripts/through-wall-detector.js
-- [ ] [FILE] scripts/train-camera-free.js
+- [x] [FILE] scripts/train-camera-free.js
 - [ ] [FILE] scripts/train-ruvllm.js
 - [ ] [FILE] scripts/train-wiflow.js
 - [ ] [FILE] scripts/training-config-sweep.json
