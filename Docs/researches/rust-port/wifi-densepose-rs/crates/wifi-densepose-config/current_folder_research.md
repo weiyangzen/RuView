@@ -1,176 +1,132 @@
-# wifi-densepose-config Crate 深度研究文档
+# wifi-densepose-config 深度研究报告
 
-## 执行摘要
-
-**研究目标**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-config`  
-**研究范围**: 代码、配置、依赖关系、上下文交互  
-**执行器**: kimi (k2p5)  
-**生成时间**: 2026-04-05
+> **研究范围**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-config`
+> **研究时间**: 2026-04-05
+> **执行器**: kimi (k2p5)
 
 ---
 
 ## 1. 场景与职责
 
-### 1.1 架构定位
+### 1.1 模块定位
 
-`wifi-densepose-config` 是 WiFi-DensePose Rust 工作空间中的一个**配置管理 crate**，按照 ADR-001 (Rust Workspace Structure) 设计，承担以下架构职责：
+`wifi-densepose-config` 是 WiFi-DensePose Rust 项目工作空间中的一个 **配置管理 crate**，位于 workspace 的 `crates/wifi-densepose-config/` 目录下。根据项目架构设计，该 crate 的职责是提供统一的配置管理层，用于合并来自环境变量、TOML/YAML 配置文件和 CLI 参数的配置值。
 
-| 层级 | 职责描述 |
-|------|----------|
-| **核心定位** | 统一配置层，合并环境变量、TOML/YAML 文件和 CLI 覆盖值为强类型 Rust 结构体 |
-| **设计目标** | 为整个 WiFi-DensePose 系统提供类型安全、可验证的配置管理 |
-| **当前状态** | **STUB (占位实现)** - 仅包含空 lib.rs，未实现实际功能 |
+### 1.2 当前状态
 
-### 1.2 预期功能范围
+**重要发现**: 该 crate 目前处于 **Stub（占位）状态**，尚未实现完整功能。
 
-根据 README.md 和 ADR-001，该 crate 计划实现：
+- **实际代码**: `src/lib.rs` 仅包含一行文档注释 `//! WiFi-DensePose configuration (stub)`
+- **Cargo.toml**: 已定义包元数据，但 `[dependencies]` 部分为空
+- **版本**: 跟随 workspace 版本 `0.3.0`
 
-1. **多源配置加载**: 从 `.env`、TOML、YAML、环境变量合并配置
-2. **强类型配置**: 为服务器、信号处理、神经网络、硬件、数据库设置提供类型化结构体
-3. **配置验证**: 启动时的模式验证，提供人类可读的错误信息
-4. **热重载**: 监视配置文件变化并通知依赖服务
-5. **Profile 支持**: 命名配置 (`development`, `production`, `testing`) 及 per-profile 覆盖
-6. **密钥过滤**: 在日志和调试输出中脱敏敏感值（API 密钥、数据库密码）
+### 1.3 设计目标（根据 README 文档）
 
-### 1.3 实际状态
+根据 `README.md` 描述，该 crate 计划实现以下功能：
 
-```rust
-// src/lib.rs - 当前唯一源代码文件
-//! WiFi-DensePose configuration (stub)
+| 功能 | 描述 |
+|------|------|
+| 多源加载 | 合并 `.env`、TOML/YAML 文件、环境变量的配置 |
+| 类型安全 | 为服务器、信号处理、神经网络、硬件、数据库设置提供强类型结构体 |
+| 验证 | 启动时进行 Schema 验证，提供人类可读的错误信息 |
+| 热重载 | 监视配置文件变更并通知依赖服务 |
+| 配置文件支持 | 支持 `development`、`production`、`testing` 等命名配置 |
+| 密钥过滤 | 在日志和调试输出中脱敏敏感值（API 密钥、数据库密码）|
+
+### 1.4 与 Workspace 的关系
+
 ```
-
-**Cargo.toml 依赖**: 空 `[dependencies]` 节，未声明任何依赖
+wifi-densepose-rs/Cargo.toml (Workspace Root)
+├── members: [..., "crates/wifi-densepose-config", ...]
+├── workspace.dependencies:
+│   └── wifi-densepose-config = { version = "0.3.0", path = "crates/wifi-densepose-config" }
+└── 被以下 crate 依赖:
+    ├── wifi-densepose-api (计划中)
+    ├── wifi-densepose-cli (计划中)
+    ├── wifi-densepose-db (计划中)
+    ├── wifi-densepose-sensing-server (计划中)
+    └── ... (其他消费端)
+```
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 计划配置结构
+### 2.1 核心功能规划
 
-根据 README.md，预期支持的配置结构：
+基于 `README.md` 和 workspace 依赖分析，该 crate 计划提供以下配置领域：
 
+#### 2.1.1 服务器配置 (`[server]`)
 ```toml
-# config.toml 预期格式
-
 [server]
 bind_address = "0.0.0.0:3000"
 websocket_path = "/ws/poses"
+```
 
+#### 2.1.2 信号处理配置 (`[signal]`)
+```toml
 [signal]
 sample_rate = 100
 subcarrier_count = 56
 hampel_window = 5
+```
 
+#### 2.1.3 神经网络配置 (`[nn]`)
+```toml
 [nn]
 model_path = "./models/densepose.rvf"
 backend = "ort"        # ort | candle | tch
 batch_size = 8
+```
 
+#### 2.1.4 硬件配置 (`[hardware]`)
+```toml
 [hardware]
 esp32_udp_port = 5005
 serial_baud = 921600
+```
 
+#### 2.1.5 数据库配置 (`[database]`)
+```toml
 [database]
 url = "sqlite://data/wifi-densepose.db"
 max_connections = 5
 ```
 
-### 2.2 与 Python 版本的配置对应
+### 2.2 与其他配置实现的对比
 
-| Python 配置 (v1/src/config/) | Rust 计划配置 | 状态 |
-|------------------------------|---------------|------|
-| `settings.py` - Pydantic Settings | `AppConfig` 结构体 | 未实现 |
-| `domains.py` - Zone/Router/Model 配置 | 领域特定配置模块 | 未实现 |
-| `.env` 文件支持 | `dotenvy` + `envy` | 依赖已规划 |
-| 环境变量覆盖 | `envy` 集成 | 依赖已规划 |
+研究发现，项目中已有其他 crate 实现了各自的配置结构：
 
-### 2.3 与 ESP32 固件配置的对应
-
-ESP32 固件 (`firmware/esp32-csi-node/main/nvs_config.h`) 使用 NVS (Non-Volatile Storage) 配置：
-
-| 固件配置项 | Rust 侧对应需求 | 同步机制 |
-|------------|-----------------|----------|
-| `wifi_ssid`, `wifi_password` | 服务器端 WiFi 连接配置 | 手动配置 |
-| `target_ip`, `target_port` | 服务器绑定地址配置 | 需一致 |
-| `channel_hop_count`, `channel_list` | CSI 信号处理参数 | 需匹配 |
-| `edge_tier`, `presence_thresh` | 边缘智能阈值 | 可覆盖 |
-| `wasm_max_modules`, `wasm_verify` | WASM 运行时配置 | 服务器协调 |
+| Crate | 配置结构 | 状态 |
+|-------|----------|------|
+| `wifi-densepose-train` | `TrainingConfig` (config.rs) | **已实现** - 完整的训练配置 |
+| `wifi-densepose-mat` | `DisasterConfig` (lib.rs) | **已实现** - 灾难响应配置 |
+| `wifi-densepose-sensing-server` | `Args` (clap 派生) | **已实现** - CLI 参数配置 |
+| `wifi-densepose-config` | `AppConfig` (计划中) | **Stub** - 尚未实现 |
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 当前代码状态
+### 3.1 当前实现状态
 
-**文件**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-config/src/lib.rs`
-
-```rust
-//! WiFi-DensePose configuration (stub)
-```
-
-**分析**:
-- 仅包含模块级文档注释
-- 无实际代码实现
-- 无导出类型
-- 无测试代码
-
-### 3.2 计划技术栈
-
-根据 workspace `Cargo.toml` 和 README，计划使用的技术栈：
-
-| 功能 | 计划依赖 | 版本 | 用途 |
-|------|----------|------|------|
-| 配置合并 | `config` | 0.14 | 多源配置层合并 |
-| .env 文件 | `dotenvy` | 0.15 | 环境变量文件加载 |
-| 环境变量反序列化 | `envy` | 0.4 | 环境变量到结构体映射 |
-| 序列化 | `serde` | 1.0 | TOML/YAML 解析支持 |
-| 错误处理 | `thiserror` | 1.0 | 配置错误类型定义 |
-
-### 3.3 依赖关系分析
-
-**被依赖方 (调用本 crate 的)**:
-
-根据代码搜索，**当前无任何 crate 实际依赖 `wifi-densepose-config`**：
-
-```bash
-# 搜索结果：无 Cargo.toml 引用 wifi-densepose-config
-grep -r "wifi-densepose-config" crates/*/Cargo.toml
-# 仅返回自身 Cargo.toml
-```
-
-README 中列出的预期消费者（均未实际依赖）：
-- `wifi-densepose-api` - REST API (计划消费者)
-- `wifi-densepose-db` - 数据库层 (计划消费者)
-- `wifi-densepose-cli` - CLI (计划消费者)
-- `wifi-densepose-sensing-server` - 感知服务器 (计划消费者)
-
-**依赖方 (本 crate 调用的)**:
-
-当前无依赖。计划依赖：
-- `wifi-densepose-core` - 核心类型和错误定义
-
----
-
-## 4. 关键代码路径与文件引用
-
-### 4.1 文件结构
+#### 3.1.1 文件结构
 
 ```
 wifi-densepose-config/
-├── Cargo.toml          # 包定义，空依赖
-├── README.md           # 详细设计文档（计划 API）
+├── Cargo.toml          # 包元数据定义
+├── README.md           # 设计文档和 API 规划
 └── src/
-    └── lib.rs          # 占位实现（1 行）
+    └── lib.rs          # 仅包含一行 stub 注释
 ```
 
-### 4.2 关键文件内容
+#### 3.1.2 Cargo.toml 内容
 
-**Cargo.toml**:
 ```toml
 [package]
 name = "wifi-densepose-config"
-version.workspace = true      # 继承 workspace: 0.3.0
-edition.workspace = true      # 继承: 2021
+version.workspace = true      # 继承 workspace.version = "0.3.0"
+edition.workspace = true      # 继承 workspace.edition = "2021"
 description = "Configuration management for WiFi-DensePose"
 license.workspace = true
 authors = ["rUv <ruv@ruv.net>", "WiFi-DensePose Contributors"]
@@ -181,101 +137,223 @@ categories = ["config", "science"]
 readme = "README.md"
 
 [dependencies]
-# 空 - 未实现
+# 空 - 尚未添加依赖
 ```
 
-**lib.rs**:
+### 3.2 计划依赖分析
+
+根据 README 和 workspace `Cargo.toml` 中已定义的依赖，该 crate 计划使用：
+
+| 依赖 | Workspace 版本 | 用途 |
+|------|----------------|------|
+| `config` | "0.14" | 分层配置管理（文件 + 环境变量）|
+| `dotenvy` | "0.15" | `.env` 文件加载 |
+| `envy` | "0.4" | 环境变量到结构体的映射 |
+| `serde` | "1.0" | 序列化/反序列化 |
+| `thiserror` / `anyhow` | "1.0" | 错误处理 |
+
+### 3.3 参考实现：`wifi-densepose-train` 的 `TrainingConfig`
+
+由于 `wifi-densepose-config` 是 stub，我们分析同项目中 `wifi-densepose-train/src/config.rs` 的实现作为参考：
+
+#### 3.3.1 数据结构
+
 ```rust
-//! WiFi-DensePose configuration (stub)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrainingConfig {
+    // 数据/信号配置
+    pub num_subcarriers: usize,      // 默认: 56
+    pub native_subcarriers: usize,   // 默认: 114 (MM-Fi)
+    pub num_antennas_tx: usize,      // 默认: 3
+    pub num_antennas_rx: usize,      // 默认: 3
+    pub window_frames: usize,        // 默认: 100
+    pub heatmap_size: usize,         // 默认: 56
+    
+    // 模型配置
+    pub num_keypoints: usize,        // 默认: 17 (COCO)
+    pub num_body_parts: usize,       // 默认: 24
+    pub backbone_channels: usize,    // 默认: 256
+    
+    // 优化配置
+    pub batch_size: usize,           // 默认: 8
+    pub learning_rate: f64,          // 默认: 1e-3
+    pub weight_decay: f64,           // 默认: 1e-4
+    pub num_epochs: usize,           // 默认: 50
+    pub warmup_epochs: usize,        // 默认: 5
+    pub lr_milestones: Vec<usize>,   // 默认: [30, 45]
+    pub lr_gamma: f64,               // 默认: 0.1
+    pub grad_clip_norm: f64,         // 默认: 1.0
+    
+    // 损失权重
+    pub lambda_kp: f64,              // 默认: 0.3
+    pub lambda_dp: f64,              // 默认: 0.6
+    pub lambda_tr: f64,              // 默认: 0.1
+    
+    // 验证和检查点
+    pub val_every_epochs: usize,     // 默认: 1
+    pub early_stopping_patience: usize, // 默认: 10
+    pub checkpoint_dir: PathBuf,     // 默认: "checkpoints"
+    pub log_dir: PathBuf,            // 默认: "logs"
+    pub save_top_k: usize,           // 默认: 3
+    
+    // 设备配置
+    pub use_gpu: bool,               // 默认: false
+    pub gpu_device_id: i64,          // 默认: 0
+    pub num_workers: usize,          // 默认: 4
+    
+    // 可复现性
+    pub seed: u64,                   // 默认: 42
+}
 ```
 
-### 4.3 工作空间配置
+#### 3.3.2 核心方法
 
-**workspace Cargo.toml 引用**:
-```toml
-[workspace]
-members = [
-    # ...
-    "crates/wifi-densepose-config",
-    # ...
-]
+```rust
+impl TrainingConfig {
+    /// 从 JSON 文件加载配置
+    pub fn from_json(path: &Path) -> Result<Self, ConfigError>
+    
+    /// 保存配置到 JSON 文件
+    pub fn to_json(&self, path: &Path) -> Result<(), ConfigError>
+    
+    /// 验证配置一致性
+    pub fn validate(&self) -> Result<(), ConfigError>
+    
+    /// 检查是否需要子载波插值
+    pub fn needs_subcarrier_interp(&self) -> bool
+}
+```
 
-[workspace.dependencies]
-# 配置相关依赖已声明，但未使用
-config = "0.14"
-dotenvy = "0.15"
-envy = "0.4"
+#### 3.3.3 验证逻辑
 
-# 内部 crate 引用定义
-wifi-densepose-config = { version = "0.3.0", path = "crates/wifi-densepose-config" }
+`TrainingConfig::validate()` 实现了全面的配置验证：
+
+1. **非零检查**: 子载波数、天线数、窗口帧数、批次大小必须 > 0
+2. **正数检查**: 学习率必须 > 0.0，权重衰减必须 >= 0.0
+3. **范围检查**: `warmup_epochs` 必须 < `num_epochs`
+4. **序列检查**: `lr_milestones` 必须严格递增且在有效范围内
+5. **权重检查**: 至少一个损失权重必须 > 0.0
+6. **Gamma 检查**: `lr_gamma` 必须在 (0.0, 1.0) 范围内
+
+### 3.4 计划 API 设计
+
+根据 README，`wifi-densepose-config` 计划提供以下 API：
+
+```rust
+// 计划中的 API (来自 README.md)
+use wifi_densepose_config::AppConfig;
+
+fn main() -> anyhow::Result<()> {
+    // 从环境变量、config.toml 和 CLI 覆盖加载配置
+    let config = AppConfig::load()?;
+    
+    println!("Server bind: {}", config.server.bind_address);
+    println!("CSI sample rate: {} Hz", config.signal.sample_rate);
+    println!("Model path: {}", config.nn.model_path.display());
+    
+    Ok(())
+}
+```
+
+---
+
+## 4. 关键代码路径与文件引用
+
+### 4.1 当前文件
+
+| 文件 | 行数 | 内容 |
+|------|------|------|
+| `Cargo.toml` | 14 | 包元数据定义，无依赖 |
+| `src/lib.rs` | 1 | 仅包含 `//! WiFi-DensePose configuration (stub)` |
+| `README.md` | 89 | 设计文档和 API 规划 |
+
+### 4.2 相关文件（上下文依赖）
+
+#### 4.2.1 Workspace 定义
+- **文件**: `/home/sansha/Github/RuView/rust-port/wifi-densepose-rs/Cargo.toml`
+- **相关行**: 
+  - Line 9: `"crates/wifi-densepose-config"` (members)
+  - Line 136: `wifi-densepose-config = { version = "0.3.0", path = "crates/wifi-densepose-config" }` (dependencies)
+
+#### 4.2.2 参考实现
+- **文件**: `/home/sansha/Github/RuView/rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/config.rs`
+- **描述**: 完整的配置管理实现，可作为 `wifi-densepose-config` 的设计参考
+
+#### 4.2.3 消费端（计划中的调用方）
+
+| Crate | 文件 | 当前配置方式 |
+|-------|------|--------------|
+| wifi-densepose-api | `src/lib.rs` | Stub，尚未实现 |
+| wifi-densepose-cli | `src/lib.rs` | 使用 clap 派生 CLI 参数 |
+| wifi-densepose-db | `src/lib.rs` | Stub，尚未实现 |
+| wifi-densepose-sensing-server | `src/main.rs` | 使用 clap `Args` 结构体 |
+| wifi-densepose-mat | `src/lib.rs` | 自定义 `DisasterConfig` |
+
+### 4.3 依赖关系图
+
+```
+                    ┌─────────────────────────────────────┐
+                    │   wifi-densepose-rs (Workspace)     │
+                    └──────────────┬──────────────────────┘
+                                   │
+         ┌─────────────────────────┼─────────────────────────┐
+         │                         │                         │
+         ▼                         ▼                         ▼
+┌─────────────────┐    ┌─────────────────────┐    ┌─────────────────┐
+│ wifi-densepose- │    │ wifi-densepose-config│    │ wifi-densepose- │
+│ train           │    │ (Stub - 本研究目标)  │    │ sensing-server  │
+│                 │    │                     │    │                 │
+│ TrainingConfig  │◄───┤  计划提供统一配置    │───►│ Args (clap)     │
+│ (已实现)         │    │  (未实现)            │    │ (当前实现)       │
+└─────────────────┘    └─────────────────────┘    └─────────────────┘
+                              │
+                              ▼
+                    ┌─────────────────┐
+                    │ 计划中的消费端   │
+                    ├─────────────────┤
+                    │ - api           │
+                    │ - cli           │
+                    │ - db            │
+                    │ - mat           │
+                    └─────────────────┘
 ```
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 当前依赖图
+### 5.1 当前依赖
 
-```
-wifi-densepose-config (v0.3.0)
-│
-└── [无依赖] - STUB 状态
-```
+**无** - `[dependencies]` 部分为空。
 
-### 5.2 计划依赖图
+### 5.2 计划依赖（根据 README 和 Workspace Cargo.toml）
 
-根据 README 和架构设计，计划中的依赖关系：
-
-```
-wifi-densepose-config (计划)
-│
-├── External Crates
-│   ├── config ^0.14        (多源配置合并)
-│   ├── dotenvy ^0.15       (.env 文件加载)
-│   ├── envy ^0.4           (环境变量反序列化)
-│   ├── serde ^1.0          (序列化)
-│   ├── thiserror ^1.0      (错误处理)
-│   └── anyhow ^1.0         (错误传播)
-│
-└── Internal Crates
-    └── wifi-densepose-core (CoreError, 基础类型)
+```toml
+[dependencies]
+config = "0.14"        # 分层配置管理
+dotenvy = "0.15"       # .env 文件加载
+envy = "0.4"           # 环境变量映射
+serde = { version = "1.0", features = ["derive"] }  # 序列化
+thiserror = "1.0"      # 错误处理
 ```
 
-### 5.3 消费者依赖图（计划）
+### 5.3 外部生态依赖
 
-```
-wifi-densepose-api       (计划依赖) ──► wifi-densepose-config
-wifi-densepose-db        (计划依赖) ──► wifi-densepose-config
-wifi-densepose-cli       (计划依赖) ──► wifi-densepose-config
-wifi-densepose-sensing-server (计划) ──► wifi-densepose-config
-```
+| 生态 | 用途 |
+|------|------|
+| `config` crate | Rust 生态标准的分层配置库，支持 TOML/YAML/JSON/环境变量 |
+| `dotenvy` | 异步安全的 `.env` 文件加载器（dotenv 的 fork）|
+| `envy` | 将环境变量反序列化为 Rust 结构体 |
 
-### 5.4 当前实际配置管理
+### 5.4 与 Workspace 的交互
 
-由于 `wifi-densepose-config` 未实现，各 crate 目前自行处理配置：
-
-**sensing-server** (`src/main.rs`):
 ```rust
-#[derive(Parser, Debug)]
-#[command(name = "sensing-server")]
-struct Args {
-    #[arg(long, default_value = "8080")]
-    http_port: u16,
-    
-    #[arg(long, default_value = "8765")]
-    ws_port: u16,
-    
-    #[arg(long, default_value = "5005")]
-    udp_port: u16,
-    
-    #[arg(long, default_value = "127.0.0.1", env = "SENSING_BIND_ADDR")]
-    bind_addr: String,
-    
-    // ... 更多 CLI 参数
+// 当前在 workspace 中的定义方式
+wifi-densepose-config = { 
+    version = "0.3.0", 
+    path = "crates/wifi-densepose-config" 
 }
 ```
-
-**分析**: sensing-server 使用 `clap` 直接解析 CLI 参数，未使用统一的配置层。
 
 ---
 
@@ -283,33 +361,49 @@ struct Args {
 
 ### 6.1 当前风险
 
-| 风险等级 | 风险描述 | 影响 |
-|----------|----------|------|
-| **高** | STUB 实现导致配置分散在各 crate | 配置不一致、重复代码、维护困难 |
-| **高** | 无配置验证机制 | 运行时错误、启动失败 |
-| **中** | 无热重载支持 | 配置变更需重启服务 |
-| **中** | 无密钥脱敏 | 敏感信息可能泄露到日志 |
-| **低** | 与 Python 版本配置不兼容 | 迁移困难 |
+#### 6.1.1 实现缺失风险
+- **风险**: 该 crate 目前仅为 stub，无法提供任何实际功能
+- **影响**: 其他 crate 各自实现自己的配置，导致配置分散、重复
+- **证据**: 
+  - `wifi-densepose-train` 有自己的 `TrainingConfig`
+  - `wifi-densepose-mat` 有自己的 `DisasterConfig`
+  - `wifi-densepose-sensing-server` 使用 clap `Args`
 
-### 6.2 边界条件
+#### 6.1.2 配置碎片化风险
+- **风险**: 各 crate 独立管理配置，缺乏统一标准
+- **影响**: 
+  - 配置项命名不一致
+  - 验证逻辑重复
+  - 用户体验不一致
 
-1. **版本边界**: 当前 v0.3.0，与 workspace 版本一致
-2. **平台边界**: 计划支持所有 Rust 目标平台（包括 WASM）
-3. **配置源优先级**（计划）:
-   ```
-   CLI 参数 > 环境变量 > 配置文件 > 默认值
-   ```
+#### 6.1.3 依赖未声明风险
+- **风险**: Cargo.toml 中 `[dependencies]` 为空，但实际计划使用多个外部 crate
+- **影响**: 开始实现时需要添加依赖，可能导致编译问题
+
+### 6.2 边界情况
+
+#### 6.2.1 配置优先级边界
+根据 `config` crate 的标准行为，配置优先级应为（从高到低）：
+1. CLI 参数（通过 clap）
+2. 环境变量
+3. 配置文件（`config.toml` / `config.yaml`）
+4. `.env` 文件
+5. 默认值
+
+#### 6.2.2 配置文件搜索路径边界
+标准 `config` crate 会按以下顺序搜索配置文件：
+- `./config.toml`（当前目录）
+- `./config/config.toml`
+- `~/.config/wifi-densepose/config.toml`（XDG 标准）
+- `/etc/wifi-densepose/config.toml`（系统级）
 
 ### 6.3 改进建议
 
-#### 短期（立即实施）
+#### 6.3.1 短期改进（MVP）
 
-1. **实现基础配置结构体**:
+1. **实现基础 `AppConfig` 结构体**
    ```rust
-   // 建议实现
-   use serde::{Deserialize, Serialize};
-   
-   #[derive(Debug, Clone, Deserialize, Serialize)]
+   #[derive(Debug, Clone, Deserialize)]
    pub struct AppConfig {
        pub server: ServerConfig,
        pub signal: SignalConfig,
@@ -317,120 +411,94 @@ struct Args {
        pub hardware: HardwareConfig,
        pub database: DatabaseConfig,
    }
-   
+   ```
+
+2. **添加核心依赖**
+   ```toml
+   [dependencies]
+   config = "0.14"
+   serde = { workspace = true, features = ["derive"] }
+   thiserror = { workspace = true }
+   ```
+
+3. **实现 `load()` 方法**
+   ```rust
    impl AppConfig {
-       pub fn load() -> anyhow::Result<Self> {
-           // 基础实现
+       pub fn load() -> Result<Self, ConfigError> {
+           let cfg = config::Config::builder()
+               .add_source(config::File::with_name("config"))
+               .add_source(config::Environment::with_prefix("WIFI_DENSEPOSE"))
+               .build()?;
+           cfg.try_deserialize()
        }
    }
    ```
 
-2. **添加最小依赖**:
-   ```toml
-   [dependencies]
-   serde = { workspace = true, features = ["derive"] }
-   thiserror = { workspace = true }
-   anyhow = { workspace = true }
-   ```
+#### 6.3.2 中期改进
 
-#### 中期（1-2 周）
-
-3. **实现多源配置加载**:
-   - 集成 `config` crate 实现层级合并
-   - 集成 `dotenvy` 支持 `.env` 文件
-   - 集成 `envy` 支持环境变量
-
-4. **添加配置验证**:
-   - 使用 `validator` crate 或自定义验证
+1. **配置验证框架**
+   - 实现 `Validate` trait
    - 提供人类可读的错误信息
+   - 支持字段级验证（如端口范围、路径存在性）
 
-5. **添加测试**:
-   - 配置加载测试
-   - 验证逻辑测试
-   - 边界条件测试
-
-#### 长期（1 月）
-
-6. **实现热重载**:
-   - 使用 `notify` crate 监视文件变化
+2. **热重载支持**
+   - 使用 `notify` crate 监视文件变更
    - 提供配置变更回调机制
+   - 实现优雅重载（不影响运行时状态）
 
-7. **密钥脱敏**:
-   - 实现 `Secret<T>` 类型
-   - 自定义 `Debug` 和 `Display` 避免泄露
+3. **秘密管理**
+   - 实现 `Secret<T>` 包装类型
+   - 在 `Debug` 和序列化时自动脱敏
+   - 支持从环境变量或密钥管理服务读取敏感值
 
-8. **消费者迁移**:
-   - 将 `sensing-server` 的 CLI 参数迁移到统一配置
-   - 更新 `wifi-densepose-api` 使用配置 crate
+#### 6.3.3 长期改进
 
-### 6.4 与 Python 版本的兼容性策略
+1. **配置迁移工具**
+   - 提供版本化配置支持
+   - 自动迁移旧版本配置
+   - 弃用警告机制
 
-| Python 配置项 | Rust 建议映射 | 兼容性策略 |
-|---------------|---------------|------------|
-| `Settings` (Pydantic) | `AppConfig` (serde) | 字段名保持一致 |
-| `ZoneConfig` | `zone::ZoneConfig` | 模块分离更清晰 |
-| `RouterConfig` | `hardware::RouterConfig` | 与 hardware crate 协调 |
-| `.env` 文件 | `dotenvy` | 格式完全兼容 |
+2. **配置文档生成**
+   - 从结构体生成配置文档
+   - 提供示例配置文件生成
+   - 集成到 CI 文档构建
 
-### 6.5 实现优先级建议
+3. **统一各 crate 配置**
+   - 将 `TrainingConfig`、`DisasterConfig` 等迁移到本 crate
+   - 提供子模块配置（`app.train`、`app.mat`）
+   - 保持向后兼容性
 
-```
-P0 (阻塞):
-  - 基础配置结构体定义
-  - 从 TOML 文件加载
-  - 错误类型定义
+### 6.4 实现优先级建议
 
-P1 (重要):
-  - 环境变量支持
-  - 配置验证
-  - 测试覆盖
-
-P2 (增强):
-  - 热重载
-  - 密钥脱敏
-  - Profile 支持
-
-P3 (可选):
-  - YAML 支持
-  - 配置模板生成
-```
+| 优先级 | 任务 | 预估工作量 |
+|--------|------|-----------|
+| P0 | 实现基础 `AppConfig` 和 `load()` | 1-2 天 |
+| P1 | 添加配置验证 | 1 天 |
+| P1 | 集成到 `sensing-server` | 1 天 |
+| P2 | 热重载支持 | 2-3 天 |
+| P2 | 秘密管理 | 1-2 天 |
+| P3 | 统一各 crate 配置 | 3-5 天 |
 
 ---
 
-## 7. 参考文档
+## 7. 附录
 
-### 7.1 相关 ADR
+### 7.1 文件引用汇总
 
-- **ADR-001**: Rust Workspace Structure - 定义 crate 职责
-- **ADR-029**: Channel Hopping and TDM - 影响配置参数
-- **ADR-039**: Edge Intelligence - 边缘配置阈值
-- **ADR-040**: WASM Programmable Sensing - WASM 配置
-
-### 7.2 相关文件
-
-| 文件路径 | 说明 |
+| 文件路径 | 用途 |
 |----------|------|
+| `rust-port/wifi-densepose-rs/crates/wifi-densepose-config/Cargo.toml` | 包元数据 |
+| `rust-port/wifi-densepose-rs/crates/wifi-densepose-config/src/lib.rs` | 源码（stub）|
+| `rust-port/wifi-densepose-rs/crates/wifi-densepose-config/README.md` | 设计文档 |
 | `rust-port/wifi-densepose-rs/Cargo.toml` | Workspace 定义 |
-| `rust-port/wifi-densepose-rs/docs/adr/ADR-001-workspace-structure.md` | 架构决策记录 |
-| `v1/src/config/settings.py` | Python 配置参考 |
-| `v1/src/config/domains.py` | Python 领域配置参考 |
-| `firmware/esp32-csi-node/main/nvs_config.h` | ESP32 固件配置 |
+| `rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/config.rs` | 参考实现 |
 
-### 7.3 外部依赖文档
+### 7.2 相关 Crate 配置实现参考
 
-- [config crate](https://docs.rs/config/)
-- [dotenvy crate](https://docs.rs/dotenvy/)
-- [envy crate](https://docs.rs/envy/)
+- `wifi-densepose-train/src/config.rs`: 507 行，完整的训练配置实现
+- `wifi-densepose-mat/src/lib.rs`: `DisasterConfig` 结构体（202-289 行）
+- `wifi-densepose-sensing-server/src/main.rs`: `Args` CLI 配置（66-164 行）
 
 ---
 
-## 8. 总结
-
-`wifi-densepose-config` crate 目前处于 **STUB 状态**，仅包含占位实现。它是 WiFi-DensePose Rust 工作空间的重要组成部分，负责统一配置管理，但目前：
-
-1. **未实现任何功能** - 仅 1 行文档注释
-2. **无实际依赖** - Cargo.toml 依赖节为空
-3. **无消费者** - 无其他 crate 实际依赖它
-4. **配置分散** - 各 crate 自行处理配置（如 sensing-server 使用 clap）
-
-**建议立即启动实现**，优先完成基础配置结构体和 TOML 加载功能，以统一工作空间的配置管理，减少重复代码，提高可维护性。
+*文档结束*
