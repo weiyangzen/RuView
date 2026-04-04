@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:34:04 +0800
+Generated at: 2026-04-05 07:34:09 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -903,7 +903,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] scripts/publish-huggingface.sh
 - [x] [FILE] scripts/qemu-chaos-test.sh
 - [x] [FILE] scripts/qemu-cli.sh
-- [ ] [FILE] scripts/qemu-esp32s3-test.sh
+- [x] [FILE] scripts/qemu-esp32s3-test.sh
 - [ ] [FILE] scripts/qemu-mesh-test.sh
 - [x] [FILE] scripts/qemu-snapshot-test.sh
 - [x] [FILE] scripts/qemu_swarm.py
@@ -927,7 +927,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] scripts/through-wall-detector.js
 - [x] [FILE] scripts/train-camera-free.js
 - [x] [FILE] scripts/train-ruvllm.js
-- [ ] [FILE] scripts/train-wiflow.js
+- [x] [FILE] scripts/train-wiflow.js
 - [x] [FILE] scripts/training-config-sweep.json
 - [x] [FILE] scripts/validate_mesh_test.py
 - [x] [FILE] scripts/validate_qemu_output.py
