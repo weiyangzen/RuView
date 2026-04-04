@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:58:14 +0800
+Generated at: 2026-04-05 05:58:19 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -353,7 +353,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/main/stream_sender.c
 - [x] [FILE] firmware/esp32-csi-node/main/stream_sender.h
 - [x] [FILE] firmware/esp32-csi-node/main/swarm_bridge.c
-- [ ] [FILE] firmware/esp32-csi-node/main/swarm_bridge.h
+- [x] [FILE] firmware/esp32-csi-node/main/swarm_bridge.h
 - [ ] [FILE] firmware/esp32-csi-node/main/wasm_runtime.c
 - [ ] [FILE] firmware/esp32-csi-node/main/wasm_runtime.h
 - [ ] [FILE] firmware/esp32-csi-node/main/wasm_upload.c
@@ -362,7 +362,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] firmware/esp32-csi-node/read_serial.ps1
 - [x] [FILE] firmware/esp32-csi-node/test/Makefile
 - [x] [FILE] firmware/esp32-csi-node/test/fuzz_csi_serialize.c
-- [ ] [FILE] firmware/esp32-csi-node/test/fuzz_edge_enqueue.c
+- [x] [FILE] firmware/esp32-csi-node/test/fuzz_edge_enqueue.c
 - [ ] [FILE] firmware/esp32-csi-node/test/fuzz_nvs_config.c
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_err.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/esp_log.h
@@ -372,7 +372,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/esp_wifi.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/esp_wifi_types.h
 - [x] [FILE] firmware/esp32-csi-node/test/stubs/freertos/FreeRTOS.h
-- [ ] [FILE] firmware/esp32-csi-node/test/stubs/freertos/task.h
+- [x] [FILE] firmware/esp32-csi-node/test/stubs/freertos/task.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/nvs.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/nvs_flash.h
 - [ ] [FILE] firmware/esp32-csi-node/test/stubs/sdkconfig.h
