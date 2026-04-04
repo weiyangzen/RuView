@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:53:06 +0800
+Generated at: 2026-04-05 06:55:13 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -680,8 +680,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/main.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/model_manager.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/multistatic_bridge.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/recording.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/rvf_container.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/recording.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/rvf_container.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/rvf_pipeline.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/sona.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-sensing-server/src/sparse_inference.rs
