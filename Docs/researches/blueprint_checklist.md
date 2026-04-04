@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:35:05 +0800
+Generated at: 2026-04-05 06:35:10 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -538,7 +538,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/ota.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/provision.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/server.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/settings.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/settings.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/commands/wasm.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/domain/config.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/src/domain/firmware.rs
@@ -556,7 +556,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/@tauri-apps_plugin-dialog.js
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/_metadata.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/chunk-BUSYA2B4.js
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/chunk-JCH2SJW3.js
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/chunk-JCH2SJW3.js
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/chunk-YQTFE5VL.js
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/package.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/.vite/deps/react-dom_client.js
@@ -574,24 +574,24 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/pages/Dashboard.tsx
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/pages/EdgeModules.tsx
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/pages/FlashFirmware.tsx
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/pages/MeshView.tsx
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/pages/NetworkDiscovery.tsx
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/pages/MeshView.tsx
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/pages/NetworkDiscovery.tsx
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/pages/Nodes.tsx
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/pages/OtaUpdate.tsx
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/pages/Sensing.tsx
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/pages/OtaUpdate.tsx
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/pages/Sensing.tsx
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/pages/Settings.tsx
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/types.ts
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/src/version.ts
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/tsconfig.json
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-desktop/ui/vite.config.ts
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/Cargo.toml
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/benches/transport_bench.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/benches/transport_bench.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/aggregator/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/bin/aggregator.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/bridge.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/bridge.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/csi_frame.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/error.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/esp32/mod.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/esp32/mod.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/esp32/quic_transport.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/esp32/secure_tdm.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-hardware/src/esp32/tdm.rs
