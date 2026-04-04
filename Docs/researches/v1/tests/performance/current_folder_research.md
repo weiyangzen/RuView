@@ -1,655 +1,750 @@
-# v1/tests/performance 目录研究报告
-
-> 研究范围：`v1/tests/performance` 目录下的性能测试代码
-> 研究执行器：kimi (k2p5)
-> 研究时间：2026-04-05
-
----
+# v1/tests/performance 性能测试目录研究文档
 
 ## 1. 场景与职责
 
 ### 1.1 目录定位
 
-`v1/tests/performance/` 是 WiFi-DensePose 项目的**性能测试模块**，专门负责验证系统的性能指标，包括：
-- ML 模型推理速度测试
-- API 吞吐量和负载测试
-- 并发处理能力验证
-- 内存使用监控
+`v1/tests/performance/` 是 WiFi-DensePose 系统的性能测试目录，专门用于验证系统的性能指标和负载能力。该目录包含两类核心性能测试：
 
-### 1.2 核心职责
+1. **API 吞吐量测试** (`test_api_throughput.py`) - 测试 REST API 在高并发、持续负载下的性能表现
+2. **推理速度测试** (`test_inference_speed.py`) - 测试 ML 模型推理性能，包括单次推理、批量推理、并发推理等场景
 
-| 职责 | 说明 |
-|------|------|
-| 推理性能测试 | 验证姿态估计模型在不同复杂度配置下的推理速度 |
-| API 负载测试 | 测试 API 端点在高并发场景下的响应能力 |
-| 吞吐量测试 | 测量系统每秒可处理的请求/推理数量 |
-| 资源监控 | 监控内存使用、CPU 占用等资源消耗指标 |
-| 优化验证 | 验证缓存、批处理、连接池等优化技术的效果 |
+### 1.2 测试目标
 
-### 1.3 测试策略
+| 测试类型 | 目标指标 | 关键场景 |
+|---------|---------|---------|
+| API 吞吐量 | RPS (Requests Per Second)、响应时间 P95/P99 | 高并发请求、持续负载、混合端点负载 |
+| 推理速度 | 推理延迟 (ms)、吞吐量 (FPS) | 模型加载、单次/批量推理、并发推理、内存使用 |
 
-该目录采用 **TDD (Test-Driven Development)** 风格编写测试，所有测试方法命名遵循 `test_*_should_fail_initially` 模式，表明这些测试在初始阶段会失败，驱动后续实现优化。
+### 1.3 与系统其他部分的关系
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                    WiFi-DensePose System                        │
+├─────────────────────────────────────────────────────────────────┤
+│  Performance Tests (v1/tests/performance/)                      │
+│  ├── test_api_throughput.py  ──────┐                           │
+│  │   - MockAPIServer (模拟 API)    │                           │
+│  │   - 测试目标: src/api/main.py   │                           │
+│  │   - 依赖: src/services/pose_service.py                       │
+│  │   - 依赖: src/api/routers/pose.py                           │
+│  └── test_inference_speed.py ──────┘                           │
+│      - MockPoseModel (模拟姿态模型)                             │
+│      - 测试目标: src/models/densepose_head.py                   │
+│      - 测试目标: src/models/modality_translation.py             │
+│      - 依赖: src/core/csi_processor.py                          │
+│      - 依赖: src/services/pose_service.py                       │
+├─────────────────────────────────────────────────────────────────┤
+│  Core Services                                                  │
+│  ├── src/api/main.py           (FastAPI 应用入口)               │
+│  ├── src/services/pose_service.py    (姿态估计服务)             │
+│  ├── src/models/densepose_head.py    (DensePose 模型头)         │
+│  ├── src/models/modality_translation.py (模态转换网络)          │
+│  └── src/core/csi_processor.py       (CSI 数据处理器)           │
+└─────────────────────────────────────────────────────────────────┘
+```
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 test_inference_speed.py - 推理速度测试
+### 2.1 API 吞吐量测试 (test_api_throughput.py)
 
-#### 2.1.1 MockPoseModel 模拟器
+#### 2.1.1 测试目的
+验证 API 服务器在各种负载条件下的性能表现，确保系统能够处理预期的请求量。
 
-```python
-class MockPoseModel:
-    """Mock pose estimation model for performance testing."""
-```
+#### 2.1.2 测试场景覆盖
 
-**核心功能**：
-- 模拟三种模型复杂度：`lightweight` (20ms)、`standard` (50ms)、`high_accuracy` (150ms)
-- 模拟模型加载时间：0.5s ~ 5s
-- 支持批处理推理，批大小影响推理时间
-- 提供性能统计：`get_performance_stats()` 返回吞吐量、平均推理时间等
+| 测试类 | 测试方法 | 目的 |
+|-------|---------|------|
+| `TestAPIThroughput` | `test_single_request_performance` | 验证单请求响应时间 < 50ms |
+| | `test_concurrent_request_handling` | 验证 10 并发请求能在 200ms 内完成 |
+| | `test_sustained_load_performance` | 验证持续负载下 RPS ≥ 40 (目标 50 的 80%) |
+| | `test_different_endpoint_performance` | 验证不同端点性能差异 (health 最快) |
+| | `test_rate_limiting_behavior` | 验证限流功能正确性 |
+| `TestAPILoadTesting` | `test_high_concurrency_load` | 50 并发用户，每用户 5 请求，RPS > 100 |
+| | `test_mixed_endpoint_load` | 混合端点负载测试，成功率 ≥ 90% |
+| | `test_stress_testing` | 渐进式压力测试到 200 并发 |
+| | `test_memory_usage_under_load` | 5 秒 100 RPS 负载，内存增长 < 100MB |
+| `TestAPIPerformanceOptimization` | `test_response_caching_effect` | 验证缓存响应更快 |
+| | `test_connection_pooling_effect` | 验证连接池提升性能 |
+| | `test_request_batching_performance` | 验证批量请求更高效 |
 
-**关键参数**：
-```python
-self.base_inference_time = {
-    "lightweight": 0.02,    # 20ms
-    "standard": 0.05,       # 50ms
-    "high_accuracy": 0.15   # 150ms
-}
-```
+### 2.2 推理速度测试 (test_inference_speed.py)
 
-#### 2.1.2 测试类职责
+#### 2.2.1 测试目的
+验证 ML 模型推理性能，确保实时姿态估计的延迟要求得到满足。
 
-| 测试类 | 目的 |
-|--------|------|
-| `TestInferenceSpeed` | 测试不同配置下的单点/批量推理速度 |
-| `TestInferenceOptimization` | 验证模型预热、并发推理、内存优化 |
-| `TestInferenceAccuracy` | 验证推理结果的一致性和质量 |
-| `TestInferenceScaling` | 测试输入规模变化时的性能表现 |
-| `TestInferenceBenchmarks` | 基准测试，使用 pytest-benchmark |
+#### 2.2.2 测试场景覆盖
 
-#### 2.1.3 关键测试场景
-
-1. **单推理速度测试** (`test_single_inference_speed_should_fail_initially`)
-   - 目标：< 100ms
-   - 验证：推理时间、预测结果完整性
-
-2. **模型复杂度对比** (`test_model_complexity_comparison_should_fail_initially`)
-   - 验证：lightweight < standard < high_accuracy 的耗时顺序
-
-3. **批处理性能** (`test_batch_inference_performance_should_fail_initially`)
-   - 测试批大小：1, 4, 8, 16
-   - 验证：批处理比单样本更高效
-
-4. **持续推理性能** (`test_sustained_inference_performance_should_fail_initially`)
-   - 50 次连续推理
-   - 验证：平均时间 < 100ms，标准差 < 20ms，吞吐量 > 10 FPS
-
-5. **模型预热效果** (`test_model_warmup_effect_should_fail_initially`)
-   - 对比冷启动和预热后的推理速度
-
-6. **内存使用监控** (`test_memory_usage_during_inference_should_fail_initially`)
-   - 使用 `psutil` 监控进程内存
-   - 验证：单次增长 < 50MB，总增长 < 100MB
-
-### 2.2 test_api_throughput.py - API 吞吐量测试
-
-#### 2.2.1 MockAPIServer 模拟器
-
-```python
-class MockAPIServer:
-    """Mock API server for load testing."""
-```
-
-**核心功能**：
-- 模拟多个 API 端点：/health, /pose/detect, /auth/login, /config
-- 模拟处理延迟：1ms ~ 50ms
-- 支持速率限制 (Rate Limiting)
-- 收集性能指标：响应时间、错误率、并发数、RPS
-
-**端点延迟配置**：
-```python
-processing_times = {
-    "/health": 0.001,       # 1ms
-    "/pose/detect": 0.05,   # 50ms
-    "/pose/stream": 0.02,   # 20ms
-    "/auth/login": 0.01,    # 10ms
-    "/config": 0.003        # 3ms
-}
-```
-
-#### 2.2.2 测试类职责
-
-| 测试类 | 目的 |
-|--------|------|
-| `TestAPIThroughput` | 基础吞吐量测试，单请求、并发、持续负载 |
-| `TestAPILoadTesting` | 高并发负载测试、压力测试、混合端点负载 |
-| `TestAPIPerformanceOptimization` | 验证缓存、连接池、批处理等优化技术 |
-
-#### 2.2.3 关键测试场景
-
-1. **单请求性能** (`test_single_request_performance_should_fail_initially`)
-   - 目标：响应时间 < 50ms
-
-2. **并发请求处理** (`test_concurrent_request_handling_should_fail_initially`)
-   - 10 个并发请求
-   - 目标：总时间 < 200ms
-
-3. **持续负载性能** (`test_sustained_load_performance_should_fail_initially`)
-   - 目标 RPS：50
-   - 验证：实际 RPS >= 目标 80%，错误率 < 5%
-
-4. **速率限制测试** (`test_rate_limiting_behavior_should_fail_initially`)
-   - 限制：10 req/s
-   - 发送 20 个快速请求
-   - 验证：部分请求返回 429 状态码
-
-5. **高并发负载** (`test_high_concurrency_load_should_fail_initially`)
-   - 50 并发用户，每用户 5 个请求
-   - 目标：RPS > 100，错误率 < 10%
-
-6. **压力测试** (`test_stress_testing_should_fail_initially`)
-   - 逐步增加负载：10 → 25 → 50 → 100 → 200 并发
-   - 验证：错误率 < 20%，响应时间 < 1s
-
-7. **响应缓存效果** (`test_response_caching_effect_should_fail_initially`)
-   - 验证：缓存命中响应更快
-
-8. **请求批处理性能** (`test_request_batching_performance_should_fail_initially`)
-   - 对比单独请求 vs 批处理
-   - 验证：批处理更高效
+| 测试类 | 测试方法 | 目的 |
+|-------|---------|------|
+| `TestInferenceSpeed` | `test_single_inference_speed` | 单次推理 < 100ms |
+| | `test_model_complexity_comparison` | 轻量/标准/高精度模型性能对比 |
+| | `test_batch_inference_performance` | 批量推理效率验证 (1/4/8/16 batch) |
+| | `test_sustained_inference_performance` | 50 次连续推理，平均 < 100ms，吞吐量 > 10 FPS |
+| `TestInferenceOptimization` | `test_model_warmup_effect` | 验证 warm 推理比 cold start 快 |
+| | `test_concurrent_inference_performance` | 3 并发模型实例，各 < 200ms |
+| | `test_memory_usage_during_inference` | 20 次推理内存增长 < 50MB |
+| `TestInferenceAccuracy` | `test_prediction_consistency` | 预测一致性验证 |
+| | `test_confidence_score_distribution` | 置信度分布合理性验证 |
+| | `test_keypoint_detection_quality` | 17 关键点检测质量验证 |
+| `TestInferenceScaling` | `test_input_size_scaling` | 输入尺寸对推理时间的影响 |
+| | `test_throughput_under_load` | 5 秒持续负载，吞吐量 > 5 FPS |
+| `TestInferenceBenchmarks` | `test_benchmark_lightweight_model` | 轻量模型 < 50ms |
+| | `test_benchmark_batch_processing` | 8 样本批量 < 200ms |
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 关键流程
+### 3.1 Mock 实现架构
 
-#### 3.1.1 推理性能测试流程
-
-```
-┌─────────────────┐
-│  创建 MockModel  │
-│ (lightweight/   │
-│  standard/high) │
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│   load_model()  │  ◄── 模拟加载延迟 (0.5s - 5s)
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│   predict()     │  ◄── 模拟推理延迟
-│                 │      lightweight: 20ms
-│                 │      standard: 50ms
-│                 │      high_accuracy: 150ms
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│  收集性能指标    │
-│  - inference_time
-│  - throughput_fps
-│  - total_inferences
-└─────────────────┘
-```
-
-#### 3.1.2 API 负载测试流程
-
-```
-┌─────────────────┐
-│ 创建 MockServer │
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│ handle_request()│  ◄── 根据端点模拟不同延迟
-│                 │      /health: 1ms
-│                 │      /pose/detect: 50ms
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│  速率限制检查    │  ◄── 可选，超限返回 429
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│  并发计数管理    │  ◄── 跟踪最大并发数
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│  记录响应时间    │  ◄── 用于计算 p95/p99
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│ get_performance_│
-│     stats()     │  ◄── 返回完整统计信息
-└─────────────────┘
-```
-
-### 3.2 数据结构
-
-#### 3.2.1 MockPoseModel 内部状态
+#### 3.1.1 MockAPIServer (test_api_throughput.py:19-176)
 
 ```python
-{
-    "model_complexity": str,      # "lightweight" | "standard" | "high_accuracy"
-    "is_loaded": bool,
-    "inference_count": int,       # 总推理次数
-    "total_inference_time": float,# 总推理时间(秒)
-    "batch_size": int,
-    "base_inference_time": float  # 基础推理时间
+class MockAPIServer:
+    """模拟 API 服务器用于负载测试"""
+    
+    # 核心属性
+    - request_count: int          # 请求计数
+    - response_times: List[float] # 响应时间记录
+    - error_count: int            # 错误计数
+    - concurrent_requests: int    # 当前并发数
+    - max_concurrent: int         # 最大并发数
+    - rate_limit_enabled: bool    # 限流开关
+    - rate_limit_per_second: int  # 每秒限流阈值
+    
+    # 核心方法
+    - handle_request(endpoint, method, data) -> Dict  # 处理请求
+    - _get_processing_time(endpoint) -> float         # 获取端点处理时间
+    - _generate_response(endpoint) -> Dict            # 生成响应
+    - get_performance_stats() -> Dict                 # 获取性能统计
+    - _calculate_rps() -> float                       # 计算 RPS
+```
+
+**端点处理时间配置** (行 83-97):
+```python
+processing_times = {
+    "/health": 0.001,        # 1ms - 健康检查最快
+    "/pose/detect": 0.05,    # 50ms - 姿态检测最慢
+    "/pose/stream": 0.02,    # 20ms
+    "/auth/login": 0.01,     # 10ms
+    "/auth/refresh": 0.005,  # 5ms
+    "/config": 0.003         # 3ms
 }
 ```
 
-#### 3.2.2 MockAPIServer 统计信息
+#### 3.1.2 MockPoseModel (test_inference_speed.py:18-105)
 
 ```python
+class MockPoseModel:
+    """模拟姿态估计模型用于性能测试"""
+    
+    # 模型复杂度配置
+    base_inference_time = {
+        "lightweight": 0.02,     # 20ms
+        "standard": 0.05,        # 50ms
+        "high_accuracy": 0.15    # 150ms
+    }
+    
+    # 模型加载时间
+    load_time = {
+        "lightweight": 0.5,
+        "standard": 2.0,
+        "high_accuracy": 5.0
+    }
+    
+    # 核心方法
+    - load_model() -> None                    # 异步加载模型
+    - predict(features: np.ndarray) -> Dict   # 执行推理
+    - get_performance_stats() -> Dict         # 获取性能统计
+```
+
+**预测输出结构** (行 70-89):
+```python
 {
-    "request_count": int,
-    "response_times": List[float],   # 所有响应时间(ms)
-    "error_count": int,
-    "concurrent_requests": int,      # 当前并发数
-    "max_concurrent": int,           # 最大并发数
-    "request_timestamps": List[float] # 用于计算 RPS
+    "predictions": [
+        {
+            "person_id": str,
+            "confidence": float (0.5-0.95),
+            "keypoints": List[17, 3],  # 17 关键点，每点 (x, y, conf)
+            "bounding_box": {"x", "y", "width", "height"}
+        }
+    ],
+    "inference_time_ms": float,
+    "model_complexity": str,
+    "batch_size": int
 }
 ```
 
-#### 3.2.3 性能统计输出
+### 3.2 关键测试流程
 
-```python
-# API 性能统计
-{
-    "total_requests": int,
-    "error_count": int,
-    "error_rate": float,
-    "avg_response_time_ms": float,
-    "median_response_time_ms": float,
-    "p95_response_time_ms": float,
-    "p99_response_time_ms": float,
-    "max_concurrent_requests": int,
-    "requests_per_second": float
-}
+#### 3.2.1 API 负载测试流程
 
-# 推理性能统计
-{
-    "total_inferences": int,
-    "total_time_seconds": float,
-    "average_inference_time_ms": float,
-    "throughput_fps": float,
-    "model_complexity": str
-}
+```
+┌─────────────────────────────────────────────────────────────┐
+│  TestAPIThroughput.test_sustained_load_performance          │
+├─────────────────────────────────────────────────────────────┤
+│  1. 配置目标 RPS = 50，测试持续时间 = 3 秒                   │
+│  2. 计算请求间隔 interval = 1.0 / 50 = 0.02s                │
+│  3. 循环发送请求直到时间结束                                  │
+│     while time.time() < end_time:                           │
+│         await api_server.handle_request("/health")          │
+│         await asyncio.sleep(interval)                       │
+│  4. 收集性能统计                                             │
+│     - actual_rps = stats["requests_per_second"]             │
+│     - error_rate = stats["error_rate"]                      │
+│     - avg_response_time = stats["avg_response_time_ms"]     │
+│  5. 断言验证                                                 │
+│     - assert actual_rps >= 50 * 0.8 (40 RPS)               │
+│     - assert error_rate < 0.05                              │
+│     - assert avg_response_time < 100ms                      │
+└─────────────────────────────────────────────────────────────┘
 ```
 
-### 3.3 核心算法
+#### 3.2.2 推理性能测试流程
 
-#### 3.3.1 RPS 计算
+```
+┌─────────────────────────────────────────────────────────────┐
+│  TestInferenceSpeed.test_batch_inference_performance        │
+├─────────────────────────────────────────────────────────────┤
+│  1. 定义测试 batch_sizes = [1, 4, 8, 16]                    │
+│  2. 对每个 batch_size:                                      │
+│     a. 生成随机特征数据: np.random.rand(batch_size, 64, 32) │
+│     b. 记录开始时间                                          │
+│     c. 执行推理: await model.predict(batch_features)        │
+│     d. 记录结束时间                                          │
+│     e. 计算指标:                                             │
+│        - total_time_ms = (end - start) * 1000               │
+│        - per_sample_time_ms = total_time_ms / batch_size    │
+│        - throughput_fps = 1000 / per_sample_time_ms         │
+│  3. 断言验证                                                 │
+│     - 批量处理应该比单样本更高效                              │
+│     - assert per_sample_time(1) > per_sample_time(4)        │
+│     - assert per_sample_time(4) > per_sample_time(8)        │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### 3.3 性能指标计算
+
+#### 3.3.1 API 性能统计 (test_api_throughput.py:128-161)
 
 ```python
+def get_performance_stats(self) -> Dict[str, Any]:
+    return {
+        "total_requests": self.request_count,
+        "error_count": self.error_count,
+        "error_rate": self.error_count / self.request_count,
+        "avg_response_time_ms": statistics.mean(self.response_times),
+        "median_response_time_ms": statistics.median(self.response_times),
+        "p95_response_time_ms": np.percentile(self.response_times, 95),
+        "p99_response_time_ms": np.percentile(self.response_times, 99),
+        "max_concurrent_requests": self.max_concurrent,
+        "requests_per_second": self._calculate_rps()
+    }
+
 def _calculate_rps(self) -> float:
-    """Calculate requests per second."""
     if len(self.request_timestamps) < 2:
         return 0
-    
     duration = self.request_timestamps[-1] - self.request_timestamps[0]
     return len(self.request_timestamps) / max(duration, 0.001)
 ```
 
-#### 3.3.2 速率限制算法
+#### 3.3.2 推理性能统计 (test_inference_speed.py:91-105)
 
 ```python
-# 滑动窗口计数
-recent_requests = [
-    ts for ts in self.request_timestamps 
-    if start_time - ts <= 1.0  # 1秒窗口
-]
-if len(recent_requests) > self.rate_limit_per_second:
-    return {"status": 429, "error": "Rate limit exceeded"}
+def get_performance_stats(self) -> Dict[str, Any]:
+    avg_inference_time = (
+        self.total_inference_time / self.inference_count 
+        if self.inference_count > 0 else 0
+    )
+    
+    return {
+        "total_inferences": self.inference_count,
+        "total_time_seconds": self.total_inference_time,
+        "average_inference_time_ms": avg_inference_time * 1000,
+        "throughput_fps": 1.0 / avg_inference_time if avg_inference_time > 0 else 0,
+        "model_complexity": self.model_complexity
+    }
 ```
 
-#### 3.3.3 响应时间百分位计算
+### 3.4 限流算法实现
 
 ```python
-import numpy as np
-
-p95 = np.percentile(self.response_times, 95)
-p99 = np.percentile(self.response_times, 99)
-```
-
-### 3.4 关键命令/接口
-
-#### 3.4.1 pytest 运行命令
-
-```bash
-# 运行所有性能测试
-cd /home/sansha/Github/RuView/v1
-pytest tests/performance/ -v
-
-# 只运行基准测试
-pytest tests/performance/ -m benchmark -v
-
-# 运行特定测试文件
-pytest tests/performance/test_inference_speed.py -v
-pytest tests/performance/test_api_throughput.py -v
-
-# 异步测试支持
-pytest tests/performance/ --asyncio-mode=auto
-```
-
-#### 3.4.2 pytest 标记使用
-
-```python
-@pytest.mark.benchmark  # 标记为基准测试
-@pytest.mark.asyncio    # 标记为异步测试
-@pytest.mark.slow       # 标记为慢测试
+# test_api_throughput.py:42-54
+async def handle_request(self, endpoint: str, ...) -> Dict[str, Any]:
+    if self.rate_limit_enabled:
+        # 计算最近 1 秒内的请求数
+        recent_requests = [
+            ts for ts in self.request_timestamps 
+            if start_time - ts <= 1.0
+        ]
+        if len(recent_requests) > self.rate_limit_per_second:
+            self.error_count += 1
+            return {
+                "status": 429,
+                "error": "Rate limit exceeded",
+                "response_time_ms": 1.0
+            }
+    # ... 正常处理
 ```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 本目录文件
+### 4.1 测试文件内部结构
 
-| 文件 | 行数 | 核心内容 |
-|------|------|----------|
-| `test_inference_speed.py` | 507 | MockPoseModel 类 + 5 个测试类 |
-| `test_api_throughput.py` | 649 | MockAPIServer 类 + 3 个测试类 |
+```
+v1/tests/performance/
+├── test_api_throughput.py (649 lines)
+│   ├── MockAPIServer (lines 19-176)
+│   │   ├── __init__ (lines 22-31)
+│   │   ├── handle_request (lines 33-81)
+│   │   ├── _get_processing_time (lines 83-97)
+│   │   ├── _generate_response (lines 99-126)
+│   │   ├── get_performance_stats (lines 128-153)
+│   │   ├── _calculate_rps (lines 155-161)
+│   │   ├── enable_rate_limiting (lines 163-166)
+│   │   └── reset_stats (lines 168-175)
+│   ├── TestAPIThroughput (lines 178-321)
+│   │   ├── test_single_request_performance (lines 186-202)
+│   │   ├── test_concurrent_request_handling (lines 204-230)
+│   │   ├── test_sustained_load_performance (lines 232-257)
+│   │   ├── test_different_endpoint_performance (lines 259-292)
+│   │   └── test_rate_limiting_behavior (lines 294-320)
+│   ├── TestAPILoadTesting (lines 323-493)
+│   │   ├── test_high_concurrency_load (lines 333-369)
+│   │   ├── test_mixed_endpoint_load (lines 371-419)
+│   │   ├── test_stress_testing (lines 421-459)
+│   │   └── test_memory_usage_under_load (lines 461-493)
+│   └── TestAPIPerformanceOptimization (lines 496-649)
+│       ├── test_response_caching_effect (lines 499-540)
+│       ├── test_connection_pooling_effect (lines 542-586)
+│       └── test_request_batching_performance (lines 588-649)
+│
+└── test_inference_speed.py (507 lines)
+    ├── MockPoseModel (lines 18-105)
+    │   ├── __init__ (lines 21-33)
+    │   ├── load_model (lines 35-45)
+    │   ├── predict (lines 47-89)
+    │   └── get_performance_stats (lines 91-104)
+    ├── TestInferenceSpeed (lines 107-248)
+    │   ├── test_single_inference_speed (lines 130-145)
+    │   ├── test_model_complexity_comparison (lines 147-179)
+    │   ├── test_batch_inference_performance (lines 181-215)
+    │   └── test_sustained_inference_performance (lines 217-247)
+    ├── TestInferenceOptimization (lines 250-333)
+    │   ├── test_model_warmup_effect (lines 253-276)
+    │   ├── test_concurrent_inference_performance (lines 278-305)
+    │   └── test_memory_usage_during_inference (lines 307-332)
+    ├── TestInferenceAccuracy (lines 335-405)
+    │   ├── test_prediction_consistency (lines 338-361)
+    │   ├── test_confidence_score_distribution (lines 363-383)
+    │   └── test_keypoint_detection_quality (lines 385-405)
+    ├── TestInferenceScaling (lines 408-472)
+    │   ├── test_input_size_scaling (lines 411-445)
+    │   └── test_throughput_under_load (lines 447-472)
+    └── TestInferenceBenchmarks (lines 475-507)
+        ├── test_benchmark_lightweight_model (lines 479-492)
+        └── test_benchmark_batch_processing (lines 494-507)
+```
 
-### 4.2 被测系统代码路径
+### 4.2 被测试系统的关键代码路径
 
-| 被测组件 | 文件路径 | 关键类/函数 |
-|----------|----------|-------------|
-| PoseService | `v1/src/services/pose_service.py` | `PoseService.process_csi_data()`, `_estimate_poses()` |
-| DensePoseHead | `v1/src/models/densepose_head.py` | `DensePoseHead.forward()` |
-| ModalityTranslationNetwork | `v1/src/models/modality_translation.py` | `ModalityTranslationNetwork.forward()` |
-| CSIProcessor | `v1/src/core/csi_processor.py` | `CSIProcessor.process_csi_data()` |
-| API Main | `v1/src/api/main.py` | FastAPI 应用生命周期管理 |
-| Pose Router | `v1/src/api/routers/pose.py` | `/pose/detect` 端点 |
-| Settings | `v1/src/config/settings.py` | `Settings` 配置类 |
-
-### 4.3 测试支持文件
-
-| 文件 | 路径 | 用途 |
-|------|------|------|
-| hardware_mocks.py | `v1/tests/mocks/hardware_mocks.py` | MockWiFiRouter, MockRouterNetwork |
-| test_inference_pipeline.py | `v1/tests/integration/test_inference_pipeline.py` | 端到端推理管道测试 |
-| test_application.py | `v1/test_application.py` | API 端点集成测试 |
-
-### 4.4 关键代码引用
-
-#### 4.4.1 推理性能测试核心代码
+#### 4.2.1 API 层 (v1/src/api/main.py)
 
 ```python
-# v1/tests/performance/test_inference_speed.py:47-89
-async def predict(self, features: np.ndarray) -> Dict[str, Any]:
-    """Run inference on features."""
-    start_time = time.time()
-    
-    # Simulate inference computation
-    batch_size = features.shape[0] if len(features.shape) > 2 else 1
-    inference_time = self.base_inference_time * batch_size
-    inference_time *= np.random.uniform(0.8, 1.2)  # Add variance
-    
-    await asyncio.sleep(inference_time)
-    
-    end_time = time.time()
-    actual_inference_time = end_time - start_time
-    
-    self.inference_count += batch_size
-    self.total_inference_time += actual_inference_time
-    
+# 请求处理时间记录 (lines 223-244)
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    start_time = asyncio.get_event_loop().time()
+    response = await call_next(request)
+    process_time = asyncio.get_event_loop().time() - start_time
+    response.headers["X-Process-Time"] = str(process_time)
+    return response
+```
+
+#### 4.2.2 Pose 服务层 (v1/src/services/pose_service.py)
+
+```python
+# CSI 数据处理 (lines 151-181)
+async def process_csi_data(self, csi_data: np.ndarray, metadata: Dict) -> Dict:
+    start_time = datetime.now()
+    processed_csi = await self._process_csi(csi_data, metadata)
+    poses = await self._estimate_poses(processed_csi, metadata)
+    processing_time = (datetime.now() - start_time).total_seconds() * 1000
     return {
-        "predictions": predictions,
-        "inference_time_ms": actual_inference_time * 1000,
-        "model_complexity": self.model_complexity,
-        "batch_size": batch_size
+        "timestamp": start_time.isoformat(),
+        "poses": poses,
+        "processing_time_ms": processing_time,
+        ...
+    }
+
+# 推理核心 (lines 234-275)
+async def _estimate_poses(self, csi_data: np.ndarray, ...) -> List[Dict]:
+    with torch.no_grad():
+        visual_features = self.modality_translator(csi_tensor)
+        pose_outputs = self.densepose_model(visual_features)
+    return self._parse_pose_outputs(pose_outputs)
+```
+
+#### 4.2.3 DensePose 模型 (v1/src/models/densepose_head.py)
+
+```python
+# 前向传播 (lines 151-184)
+def forward(self, x: torch.Tensor) -> Dict[str, torch.Tensor]:
+    if self.use_fpn:
+        x = self.fpn['level_2'](x)
+    shared_features = self.shared_conv(x)
+    segmentation_logits = self.segmentation_head(shared_features)
+    uv_coordinates = self.uv_regression_head(shared_features)
+    uv_coordinates = torch.sigmoid(uv_coordinates)
+    return {
+        'segmentation': segmentation_logits,
+        'uv_coordinates': uv_coordinates
     }
 ```
 
-#### 4.4.2 API 吞吐量测试核心代码
+#### 4.2.4 模态转换网络 (v1/src/models/modality_translation.py)
 
 ```python
-# v1/tests/performance/test_api_throughput.py:33-81
-async def handle_request(self, endpoint: str, method: str = "GET", 
-                        data: Dict[str, Any] = None) -> Dict[str, Any]:
-    """Handle API request."""
-    start_time = time.time()
-    self.concurrent_requests += 1
-    self.max_concurrent = max(self.max_concurrent, self.concurrent_requests)
-    
-    try:
-        # Check rate limiting
-        if self.rate_limit_enabled:
-            recent_requests = [...]
-            if len(recent_requests) > self.rate_limit_per_second:
-                return {"status": 429, "error": "Rate limit exceeded"}
-        
-        # Simulate processing time
-        processing_time = self._get_processing_time(endpoint, method)
-        await asyncio.sleep(processing_time)
-        
-        end_time = time.time()
-        response_time = (end_time - start_time) * 1000
-        self.response_times.append(response_time)
-        
-        return {"status": 200, "data": response, "response_time_ms": response_time}
-    finally:
-        self.concurrent_requests -= 1
+# 编码器-解码器架构 (lines 69-145)
+def _build_encoder(self) -> nn.ModuleList:
+    for out_channels in self.hidden_channels:
+        layer_block = nn.Sequential(
+            nn.Conv2d(in_channels, out_channels, ...),
+            self._get_normalization(out_channels),
+            self._get_activation(),
+            nn.Dropout2d(self.dropout_rate)
+        )
+        layers.append(layer_block)
+
+def _build_decoder(self) -> nn.ModuleList:
+    # 反向构建，使用 ConvTranspose2d 上采样
+    for out_channels in reversed(self.hidden_channels[:-1]):
+        layer_block = nn.Sequential(
+            nn.ConvTranspose2d(in_channels, out_channels, 
+                              kernel_size=self.kernel_size,
+                              stride=2,  # 上采样
+                              ...),
+            ...
+        )
 ```
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 Python 依赖
+### 5.1 测试文件依赖关系
 
-#### 5.1.1 核心依赖（来自 pyproject.toml）
+```
+test_api_throughput.py
+├── pytest (测试框架)
+├── asyncio (异步测试)
+├── aiohttp (HTTP 客户端 - 虽然 Mock 中未直接使用，但保留在导入中)
+├── numpy (数值计算，用于随机延迟)
+├── statistics (统计计算)
+└── json (JSON 处理)
 
-| 依赖包 | 版本 | 用途 |
-|--------|------|------|
-| pytest | >=7.4.0 | 测试框架 |
-| pytest-asyncio | >=0.21.0 | 异步测试支持 |
-| numpy | >=1.24.0 | 数值计算、百分位统计 |
-| psutil | >=5.9.0 | 内存/CPU 监控 |
-| torch | >=2.1.0 | 神经网络推理（被测系统） |
-| fastapi | >=0.104.0 | API 框架（被测系统） |
-| aiohttp | (测试文件导入) | 异步 HTTP 客户端 |
-| asyncio | (内置) | 异步编程 |
-
-#### 5.1.2 测试文件导入分析
-
-```python
-# test_inference_speed.py 导入
-time, datetime, typing, unittest.mock, psutil, os, numpy, pytest, asyncio
-
-# test_api_throughput.py 导入  
-time, datetime, typing, unittest.mock, json, statistics, numpy, pytest, asyncio, aiohttp
+test_inference_speed.py
+├── pytest (测试框架)
+├── pytest-asyncio (异步测试支持)
+├── asyncio (异步 I/O)
+├── numpy (数值计算，特征数据生成)
+├── psutil (内存监控)
+├── os (进程信息)
+└── time (时间测量)
 ```
 
-### 5.2 外部系统交互
+### 5.2 被测试系统依赖
 
-#### 5.2.1 无外部依赖设计
+```
+v1/src/api/main.py
+├── fastapi (Web 框架)
+├── uvicorn (ASGI 服务器)
+├── src.config.settings (配置管理)
+├── src.api.routers.pose (Pose API 路由)
+├── src.services.pose_service (姿态服务)
+└── src.api.websocket.connection_manager (WebSocket 管理)
 
-性能测试采用 **纯模拟 (Mock-based)** 设计，不依赖：
-- ❌ 真实 GPU/CPU 推理
-- ❌ 真实 API 服务器
-- ❌ 真实数据库
-- ❌ 真实 Redis
-- ❌ 真实 CSI 硬件
+v1/src/services/pose_service.py
+├── torch (PyTorch 深度学习)
+├── numpy (数值计算)
+├── src.models.densepose_head (DensePose 模型)
+├── src.models.modality_translation (模态转换)
+├── src.core.csi_processor (CSI 处理)
+└── src.core.phase_sanitizer (相位清洗)
 
-#### 5.2.2 模拟交互
+v1/src/models/densepose_head.py
+├── torch
+├── torch.nn
+└── torch.nn.functional
 
-| 被模拟组件 | 模拟方式 | 交互接口 |
-|------------|----------|----------|
-| PoseModel | MockPoseModel 类 | `load_model()`, `predict()` |
-| APIServer | MockAPIServer 类 | `handle_request()` |
-| 内存监控 | psutil.Process | `memory_info().rss` |
-| 时间测量 | time.time() | 计算耗时 |
+v1/src/models/modality_translation.py
+├── torch
+├── torch.nn
+└── torch.nn.functional
+```
 
 ### 5.3 配置依赖
 
-```python
-# 来自 v1/src/config/settings.py 的关键配置
-{
-    "pose_confidence_threshold": 0.5,
-    "pose_processing_batch_size": 32,
-    "pose_max_persons": 10,
-    "rate_limit_requests": 100,
-    "rate_limit_window": 3600,
-    "stream_fps": 30,
-    "mock_pose_data": False  # 性能测试时通常为 False
-}
-```
+性能测试依赖的关键配置项 (v1/src/config/settings.py):
+
+| 配置项 | 默认值 | 用途 |
+|-------|-------|------|
+| `pose_model_path` | None | 模型加载路径 |
+| `pose_confidence_threshold` | 0.5 | 置信度阈值 |
+| `pose_processing_batch_size` | 32 | 批处理大小 |
+| `pose_max_persons` | 10 | 最大检测人数 |
+| `mock_pose_data` | False | 是否使用模拟数据 |
+| `csi_sampling_rate` | 1000 | CSI 采样率 |
+| `csi_window_size` | 512 | 窗口大小 |
+| `rate_limit_requests` | 100 | 限流请求数 |
+| `rate_limit_window` | 3600 | 限流窗口(秒) |
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 当前风险
+### 6.1 当前实现的风险
 
-#### 6.1.1 测试设计风险
+#### 6.1.1 Mock 实现的局限性
 
-| 风险 | 描述 | 影响 |
-|------|------|------|
-| 模拟与真实差距 | Mock 模型使用固定延迟模拟，与真实神经网络推理特征不符 | 测试结果可能无法反映真实性能瓶颈 |
-| 无 GPU 测试 | 未测试 CUDA/GPU 推理性能 | 生产环境 GPU 性能未知 |
-| 单进程测试 | 测试在单进程中运行，未模拟多 worker 部署 | 无法发现多进程竞争问题 |
-| 理想环境假设 | 测试在无负载的理想环境中运行 | 无法反映真实场景的资源竞争 |
+| 风险点 | 描述 | 影响 |
+|-------|------|------|
+| 固定延迟模拟 | MockAPIServer 使用固定的处理时间范围 (0.8-1.2x) | 无法反映真实系统的长尾延迟 |
+| 无真实网络开销 | 未模拟网络延迟、丢包、抖动 | 生产环境性能可能显著不同 |
+| 简化模型推理 | MockPoseModel 使用 sleep 模拟推理 | 未考虑 GPU/CPU 差异、内存带宽限制 |
+| 无资源竞争 | 测试在隔离环境运行 | 未考虑多服务共享资源的场景 |
 
-#### 6.1.2 代码风险
+#### 6.1.2 测试覆盖盲区
 
-| 风险 | 位置 | 描述 |
-|------|------|------|
-| 硬编码阈值 | 多处 | 性能阈值（如 100ms, 10 FPS）硬编码，缺乏配置化 |
-| 随机性未控制 | MockPoseModel | `np.random.uniform(0.8, 1.2)` 引入不可控方差 |
-| 资源泄漏风险 | 测试方法 | 部分测试未确保资源清理（如大数组） |
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  当前未覆盖的性能测试场景                                        │
+├─────────────────────────────────────────────────────────────────┤
+│  1. 真实硬件 CSI 数据流性能                                      │
+│     - ESP32 数据采集速率                                         │
+│     - 路由器 CSI 数据包丢失率                                    │
+│     - USB/UART 传输带宽限制                                      │
+│                                                                  │
+│  2. 数据库性能                                                   │
+│     - PostgreSQL/SQLite 写入吞吐量                               │
+│     - 历史数据查询性能                                           │
+│     - 数据保留策略执行性能                                       │
+│                                                                  │
+│  3. WebSocket 流性能                                             │
+│     - 并发连接数限制                                             │
+│     - 消息广播延迟                                               │
+│     - 连接保活机制开销                                           │
+│                                                                  │
+│  4. 端到端延迟                                                   │
+│     - CSI 采集 -> 姿态输出 完整链路延迟                          │
+│     - 多路由器数据融合延迟                                       │
+│     - 多区域协同处理延迟                                         │
+└─────────────────────────────────────────────────────────────────┘
+```
 
 ### 6.2 边界条件
 
-#### 6.2.1 已测试边界
+#### 6.2.1 API 吞吐量边界
 
-- ✅ 批大小边界：1, 4, 8, 16
-- ✅ 并发边界：10, 25, 50, 100, 200
-- ✅ 持续负载边界：3秒、5秒
-- ✅ 内存边界：50MB 增量、100MB 总量
+| 边界条件 | 当前测试值 | 预期系统极限 | 风险等级 |
+|---------|-----------|-------------|---------|
+| 并发连接数 | 200 | 1000+ | 中 |
+| 单端点 RPS | 100 | 500+ | 低 |
+| 响应时间 P99 | < 1000ms | < 500ms | 中 |
+| 内存增长 | < 100MB | 视负载而定 | 高 |
 
-#### 6.2.2 未覆盖边界
+#### 6.2.2 推理性能边界
 
-- ❌ 超大输入：> 256x128 特征矩阵
-- ❌ 极端并发：> 1000 并发连接
-- ❌ 长时间运行：> 1小时持续测试
-- ❌ 内存不足：低内存环境下的行为
-- ❌ 网络延迟：高延迟网络环境下的 API 表现
+| 边界条件 | 当前测试值 | 预期系统极限 | 风险等级 |
+|---------|-----------|-------------|---------|
+| Batch Size | 16 | 64+ | 低 |
+| 输入尺寸 | 256x128 | 512x512 | 中 |
+| 并发模型实例 | 3 | 视 GPU 显存 | 高 |
+| 持续推理时间 | 5 秒 | 24 小时 | 高 |
 
 ### 6.3 改进建议
 
-#### 6.3.1 短期改进（高优先级）
+#### 6.3.1 短期改进 (1-2 周)
 
-1. **引入真实模型推理测试**
+1. **添加真实 API 客户端测试**
    ```python
-   # 建议添加
-   @pytest.mark.gpu
-   @pytest.mark.skipif(not torch.cuda.is_available(), reason="No GPU")
-   async def test_real_model_inference_performance(self):
-       """使用真实模型权重测试推理性能"""
+   # 建议添加 test_api_integration_performance.py
+   class RealAPIPerformanceTest:
+       """使用真实 HTTP 客户端的集成性能测试"""
+       
+       async def test_with_httpx_client(self):
+           """使用 httpx 进行真实 HTTP 性能测试"""
+           import httpx
+           async with httpx.AsyncClient() as client:
+               # 真实网络请求测试
+               ...
    ```
 
-2. **配置化性能阈值**
+2. **添加 GPU 性能监控**
    ```python
-   # 建议从 settings 读取
-   INFERENCE_TIME_THRESHOLD = settings.perf_inference_threshold_ms
-   THROUGHPUT_THRESHOLD = settings.perf_throughput_fps
+   # 在 test_inference_speed.py 中添加
+   def test_gpu_utilization(self):
+       """测试 GPU 利用率"""
+       if torch.cuda.is_available():
+           torch.cuda.reset_peak_memory_stats()
+           # 执行推理
+           memory_allocated = torch.cuda.max_memory_allocated()
+           assert memory_allocated < GPU_MEMORY_LIMIT
    ```
 
-3. **增加内存泄漏检测**
+3. **扩展压力测试持续时间**
    ```python
-   # 建议添加
+   # 当前 5 秒 -> 建议 5 分钟
+   duration_seconds = 300  # 5 分钟持续负载
+   ```
+
+#### 6.3.2 中期改进 (1 个月)
+
+1. **引入 Locust 负载测试框架**
+   ```python
+   # locustfile.py
+   from locust import HttpUser, task, between
+   
+   class PoseAPIUser(HttpUser):
+       wait_time = between(1, 5)
+       
+       @task(3)
+       def get_pose(self):
+           self.client.post("/api/v1/pose/detect", json={...})
+       
+       @task(1)
+       def health_check(self):
+           self.client.get("/health")
+   ```
+
+2. **添加端到端延迟测试**
+   ```python
+   # test_e2e_latency.py
+   class TestEndToEndLatency:
+       """测试 CSI 采集到姿态输出的完整链路延迟"""
+       
+       async def test_full_pipeline_latency(self):
+           """完整链路延迟应 < 200ms"""
+           csi_data = generate_realistic_csi()
+           start = time.time()
+           result = await pose_service.process_csi_data(csi_data, {})
+           latency = (time.time() - start) * 1000
+           assert latency < 200
+   ```
+
+3. **添加内存泄漏检测**
+   ```python
+   # 使用 tracemalloc 或 memory_profiler
    import tracemalloc
-   tracemalloc.start()
-   # ... 测试代码 ...
-   current, peak = tracemalloc.get_traced_memory()
+   
+   def test_no_memory_leak(self):
+       tracemalloc.start()
+       initial = tracemalloc.take_snapshot()
+       
+       # 执行 1000 次推理
+       for _ in range(1000):
+           await model.predict(features)
+       
+       current = tracemalloc.take_snapshot()
+       diff = current.compare_to(initial, 'lineno')
+       # 验证无显著内存增长
    ```
 
-#### 6.3.2 中期改进
+#### 6.3.3 长期改进 (3 个月)
 
-4. **分布式负载测试**
-   - 使用 `locust` 或 `k6` 进行真实分布式负载测试
-   - 模拟多客户端、多地域访问
+1. **建立性能基准 CI/CD 流程**
+   ```yaml
+   # .github/workflows/performance.yml
+   name: Performance Benchmarks
+   on: [push, pull_request]
+   jobs:
+     benchmark:
+       runs-on: ubuntu-latest
+       steps:
+         - uses: actions/checkout@v3
+         - name: Run benchmarks
+           run: pytest v1/tests/performance/ --benchmark-only
+         - name: Compare with baseline
+           run: |
+             # 与基准性能对比，退化 > 10% 则失败
+             python scripts/compare_benchmark.py
+   ```
 
-5. **性能回归测试**
+2. **建立性能监控 Dashboard**
+   - 集成 Prometheus + Grafana
+   - 实时展示 API RPS、延迟分布
+   - 推理吞吐量、GPU 利用率监控
+
+3. **添加混沌测试**
    ```python
-   # 建议添加基准对比
-   @pytest.mark.benchmark
-   def test_inference_performance_regression(benchmark):
-       result = benchmark(run_inference)
-       assert result.stats["mean"] < BASELINE * 1.1  # 不超过基线 110%
+   # 模拟网络分区、服务故障
+   class TestChaosPerformance:
+       def test_with_network_partition(self):
+           """测试网络分区下的性能降级"""
+           ...
+       
+       def test_with_service_degradation(self):
+           """测试服务降级场景"""
+           ...
    ```
 
-6. **全链路性能测试**
-   - 从 CSI 数据采集到姿态估计输出的端到端延迟测试
-   - 包含 WebSocket 流式传输性能
+### 6.4 测试命名规范问题
 
-#### 6.3.3 长期改进
+当前测试方法名包含 `_should_fail_initially` 后缀，这是 TDD (测试驱动开发) 过程中的临时命名，建议：
 
-7. **性能监控集成**
-   - 集成 Prometheus 指标收集
-   - 实时性能 Dashboard
+```python
+# 当前命名 (TDD 临时)
+async def test_single_inference_speed_should_fail_initially(self, ...):
 
-8. **混沌工程测试**
-   - 模拟网络分区、服务降级
-   - 测试系统在异常条件下的性能表现
-
-9. **自动性能报告**
-   ```python
-   # 生成性能测试报告
-   pytest tests/performance/ --benchmark-json=perf.json
-   # 对比历史数据，自动标记性能退化
-   ```
-
-### 6.4 测试覆盖率建议
-
-| 模块 | 当前覆盖 | 目标覆盖 | 优先级 |
-|------|----------|----------|--------|
-| 推理速度测试 | Mock 层 | 真实模型 | 高 |
-| API 吞吐量 | 模拟服务器 | 真实服务器 | 高 |
-| 内存监控 | 进程级 | 细粒度分配追踪 | 中 |
-| GPU 性能 | 无 | CUDA 推理 | 高 |
-| 并发测试 | 单进程 | 多进程/分布式 | 中 |
+# 建议改为 (生产就绪)
+async def test_single_inference_speed_meets_sla(self, ...):
+# 或
+async def test_single_inference_speed_under_100ms(self, ...):
+```
 
 ---
 
 ## 7. 附录
 
-### 7.1 文件清单
+### 7.1 性能测试执行命令
 
+```bash
+# 运行所有性能测试
+cd /home/sansha/Github/RuView/v1
+pytest tests/performance/ -v
+
+# 运行特定测试类
+pytest tests/performance/test_api_throughput.py::TestAPIThroughput -v
+pytest tests/performance/test_inference_speed.py::TestInferenceSpeed -v
+
+# 运行基准测试 (带 benchmark 标记)
+pytest tests/performance/ -m benchmark -v
+
+# 生成性能报告
+pytest tests/performance/ --benchmark-json=benchmark_report.json
 ```
-v1/tests/performance/
-├── test_inference_speed.py    # 507 lines
-└── test_api_throughput.py     # 649 lines
 
-Total: 2 files, 1156 lines
-```
+### 7.2 关键性能指标汇总
 
-### 7.2 测试统计
-
-| 测试文件 | 测试类 | 测试方法 |
-|----------|--------|----------|
-| test_inference_speed.py | 5 | ~20 |
-| test_api_throughput.py | 3 | ~15 |
-| **合计** | **8** | **~35** |
-
-### 7.3 相关文档
-
-- 项目配置：`/home/sansha/Github/RuView/pyproject.toml`
-- 被测服务：`/home/sansha/Github/RuView/v1/src/services/pose_service.py`
-- API 路由：`/home/sansha/Github/RuView/v1/src/api/routers/pose.py`
-- 模型定义：`/home/sansha/Github/RuView/v1/src/models/densepose_head.py`
+| 指标 | 目标值 | 当前测试验证 |
+|-----|-------|-------------|
+| API 单请求响应时间 | < 50ms | ✓ |
+| API 并发 10 请求 | < 200ms | ✓ |
+| API 持续 RPS | ≥ 40 | ✓ |
+| API P95 响应时间 | < 100ms | ✓ |
+| 推理单次延迟 | < 100ms | ✓ |
+| 推理吞吐量 | > 10 FPS | ✓ |
+| 轻量模型推理 | < 50ms | ✓ |
+| 批量 8 推理 | < 200ms | ✓ |
+| 内存增长 | < 100MB | ✓ |
 
 ---
 
-*文档结束*
+*文档生成时间: 2026-04-05*
+*研究范围: v1/tests/performance/*
+*相关代码: v1/src/api/, v1/src/services/, v1/src/models/, v1/src/core/*

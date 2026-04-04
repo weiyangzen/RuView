@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:49:47 +0800
+Generated at: 2026-04-05 05:49:52 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -263,8 +263,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/github-safe.js
 - [x] [FILE] .claude/helpers/github-setup.sh
 - [x] [FILE] .claude/helpers/guidance-hook.sh
-- [ ] [FILE] .claude/helpers/guidance-hooks.sh
-- [ ] [FILE] .claude/helpers/health-monitor.sh
+- [x] [FILE] .claude/helpers/guidance-hooks.sh
+- [x] [FILE] .claude/helpers/health-monitor.sh
 - [ ] [FILE] .claude/helpers/hook-handler.cjs
 - [ ] [FILE] .claude/helpers/intelligence.cjs
 - [ ] [FILE] .claude/helpers/learning-hooks.sh
@@ -276,9 +276,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/perf-worker.sh
 - [ ] [FILE] .claude/helpers/quick-start.sh
 - [x] [FILE] .claude/helpers/router.js
-- [ ] [FILE] .claude/helpers/security-scanner.sh
-- [ ] [FILE] .claude/helpers/session.js
-- [ ] [FILE] .claude/helpers/setup-mcp.sh
+- [x] [FILE] .claude/helpers/security-scanner.sh
+- [x] [FILE] .claude/helpers/session.js
+- [x] [FILE] .claude/helpers/setup-mcp.sh
 - [ ] [FILE] .claude/helpers/standard-checkpoint-hooks.sh
 - [ ] [FILE] .claude/helpers/statusline-hook.sh
 - [x] [FILE] .claude/helpers/statusline.cjs
@@ -286,8 +286,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/helpers/swarm-comms.sh
 - [x] [FILE] .claude/helpers/swarm-hooks.sh
 - [x] [FILE] .claude/helpers/swarm-monitor.sh
-- [ ] [FILE] .claude/helpers/sync-v3-metrics.sh
-- [ ] [FILE] .claude/helpers/update-v3-progress.sh
+- [x] [FILE] .claude/helpers/sync-v3-metrics.sh
+- [x] [FILE] .claude/helpers/update-v3-progress.sh
 - [ ] [FILE] .claude/helpers/v3-quick-status.sh
 - [ ] [FILE] .claude/helpers/v3.sh
 - [ ] [FILE] .claude/helpers/validate-v3-config.sh
@@ -295,17 +295,17 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] .claude/settings.json
 - [x] [FILE] .claude/settings.local.json
 - [x] [FILE] .claude/skills/skill-builder/.claude-flow/metrics/agent-metrics.json
-- [ ] [FILE] .claude/skills/skill-builder/.claude-flow/metrics/performance.json
+- [x] [FILE] .claude/skills/skill-builder/.claude-flow/metrics/performance.json
 - [ ] [FILE] .claude/skills/skill-builder/.claude-flow/metrics/task-metrics.json
-- [ ] [FILE] .github/workflows/cd.yml
-- [ ] [FILE] .github/workflows/ci.yml
+- [x] [FILE] .github/workflows/cd.yml
+- [x] [FILE] .github/workflows/ci.yml
 - [ ] [FILE] .github/workflows/desktop-release.yml
 - [ ] [FILE] .github/workflows/firmware-ci.yml
 - [ ] [FILE] .github/workflows/firmware-qemu.yml
 - [ ] [FILE] .github/workflows/security-scan.yml
 - [ ] [FILE] .github/workflows/update-submodules.yml
 - [ ] [FILE] .github/workflows/verify-pipeline.yml
-- [ ] [FILE] .mcp.json
+- [x] [FILE] .mcp.json
 - [ ] [FILE] .swarm/schema.sql
 - [ ] [FILE] .swarm/state.json
 - [ ] [FILE] .vscode/launch.json
