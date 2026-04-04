@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:54:27 +0800
+Generated at: 2026-04-05 07:54:31 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1006,8 +1006,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/components/OccupancyGrid.tsx
 - [x] [FILE] ui/mobile/src/components/SignalBar.tsx
 - [x] [FILE] ui/mobile/src/components/SparklineChart.tsx
-- [ ] [FILE] ui/mobile/src/components/StatusDot.tsx
-- [ ] [FILE] ui/mobile/src/components/ThemedText.tsx
+- [x] [FILE] ui/mobile/src/components/StatusDot.tsx
+- [x] [FILE] ui/mobile/src/components/ThemedText.tsx
 - [ ] [FILE] ui/mobile/src/components/ThemedView.tsx
 - [x] [FILE] ui/mobile/src/constants/api.ts
 - [x] [FILE] ui/mobile/src/constants/simulation.ts
@@ -1047,8 +1047,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/services/rssi.service.android.ts
 - [x] [FILE] ui/mobile/src/services/rssi.service.ios.ts
 - [x] [FILE] ui/mobile/src/services/rssi.service.ts
-- [ ] [FILE] ui/mobile/src/services/rssi.service.web.ts
-- [ ] [FILE] ui/mobile/src/services/simulation.service.ts
+- [x] [FILE] ui/mobile/src/services/rssi.service.web.ts
+- [x] [FILE] ui/mobile/src/services/simulation.service.ts
 - [ ] [FILE] ui/mobile/src/services/ws.service.ts
 - [x] [FILE] ui/mobile/src/stores/matStore.ts
 - [x] [FILE] ui/mobile/src/stores/poseStore.ts
@@ -1066,39 +1066,39 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/mobile/src/types/sensing.ts
 - [x] [FILE] ui/mobile/src/utils/colorMap.ts
 - [x] [FILE] ui/mobile/src/utils/formatters.ts
-- [ ] [FILE] ui/mobile/src/utils/ringBuffer.ts
-- [ ] [FILE] ui/mobile/src/utils/urlValidator.ts
+- [x] [FILE] ui/mobile/src/utils/ringBuffer.ts
+- [x] [FILE] ui/mobile/src/utils/urlValidator.ts
 - [x] [FILE] ui/mobile/tsconfig.json
 - [x] [FILE] ui/observatory/js/convergence-engine.js
-- [ ] [FILE] ui/observatory/js/demo-data.js
+- [x] [FILE] ui/observatory/js/demo-data.js
 - [ ] [FILE] ui/observatory/js/figure-pool.js
 - [x] [FILE] ui/observatory/js/holographic-panel.js
-- [ ] [FILE] ui/observatory/js/hud-controller.js
+- [x] [FILE] ui/observatory/js/hud-controller.js
 - [ ] [FILE] ui/observatory/js/main.js
 - [ ] [FILE] ui/observatory/js/nebula-background.js
 - [ ] [FILE] ui/observatory/js/phase-constellation.js
 - [ ] [FILE] ui/observatory/js/pose-system.js
 - [ ] [FILE] ui/observatory/js/post-processing.js
 - [ ] [FILE] ui/observatory/js/presence-cartography.js
-- [ ] [FILE] ui/observatory/js/scenario-props.js
-- [ ] [FILE] ui/observatory/js/subcarrier-manifold.js
+- [x] [FILE] ui/observatory/js/scenario-props.js
+- [x] [FILE] ui/observatory/js/subcarrier-manifold.js
 - [ ] [FILE] ui/observatory/js/vitals-oracle.js
 - [x] [FILE] ui/pose-fusion/build.sh
-- [ ] [FILE] ui/pose-fusion/js/canvas-renderer.js
-- [ ] [FILE] ui/pose-fusion/js/cnn-embedder.js
+- [x] [FILE] ui/pose-fusion/js/canvas-renderer.js
+- [x] [FILE] ui/pose-fusion/js/cnn-embedder.js
 - [ ] [FILE] ui/pose-fusion/js/csi-simulator.js
 - [ ] [FILE] ui/pose-fusion/js/fusion-engine.js
 - [ ] [FILE] ui/pose-fusion/js/main.js
 - [ ] [FILE] ui/pose-fusion/js/pose-decoder.js
 - [ ] [FILE] ui/pose-fusion/js/video-capture.js
-- [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/package.json
+- [x] [FILE] ui/pose-fusion/pkg/ruvector-attention/package.json
 - [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_browser.js
 - [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm.d.ts
 - [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm.js
 - [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm_bg.wasm.d.ts
-- [ ] [FILE] ui/pose-fusion/pkg/ruvector_cnn_wasm/package.json
+- [x] [FILE] ui/pose-fusion/pkg/ruvector_cnn_wasm/package.json
 - [ ] [FILE] ui/pose-fusion/pkg/ruvector_cnn_wasm/ruvector_cnn_wasm.js
-- [ ] [FILE] ui/services/api.service.js
+- [x] [FILE] ui/services/api.service.js
 - [ ] [FILE] ui/services/data-processor.js
 - [ ] [FILE] ui/services/health.service.js
 - [ ] [FILE] ui/services/model.service.js
