@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:07:58 +0800
+Generated at: 2026-04-05 07:08:03 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -745,12 +745,12 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/src/virtual_aug.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/tests/test_config.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/tests/test_dataset.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/tests/test_losses.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/tests/test_losses.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/tests/test_metrics.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/tests/test_proof.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-train/tests/test_subcarrier.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/Cargo.toml
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/anomaly.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/anomaly.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/breathing.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/heartrate.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/wifi-densepose-vitals/src/lib.rs
