@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 05:54:03 +0800
+Generated at: 2026-04-05 05:54:11 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -382,7 +382,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] monitoring/alerting-rules.yml
 - [ ] [FILE] monitoring/grafana-dashboard.json
 - [ ] [FILE] monitoring/prometheus-config.yml
-- [ ] [FILE] pyproject.toml
+- [x] [FILE] pyproject.toml
 - [ ] [FILE] references/app.js
 - [ ] [FILE] references/chart_script.py
 - [ ] [FILE] references/script.py
