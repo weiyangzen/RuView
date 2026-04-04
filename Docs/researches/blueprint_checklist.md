@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:45:32 +0800
+Generated at: 2026-04-05 07:45:43 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -991,14 +991,14 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/__tests__/services/simulation.service.test.ts
 - [x] [FILE] ui/mobile/src/__tests__/services/ws.service.test.ts
 - [x] [FILE] ui/mobile/src/__tests__/stores/matStore.test.ts
-- [ ] [FILE] ui/mobile/src/__tests__/stores/poseStore.test.ts
+- [x] [FILE] ui/mobile/src/__tests__/stores/poseStore.test.ts
 - [ ] [FILE] ui/mobile/src/__tests__/stores/settingsStore.test.ts
 - [x] [FILE] ui/mobile/src/__tests__/test-utils.tsx
 - [x] [FILE] ui/mobile/src/__tests__/utils/colorMap.test.ts
-- [ ] [FILE] ui/mobile/src/__tests__/utils/ringBuffer.test.ts
+- [x] [FILE] ui/mobile/src/__tests__/utils/ringBuffer.test.ts
 - [ ] [FILE] ui/mobile/src/__tests__/utils/urlValidator.test.ts
 - [x] [FILE] ui/mobile/src/components/ConnectionBanner.tsx
-- [ ] [FILE] ui/mobile/src/components/ErrorBoundary.tsx
+- [x] [FILE] ui/mobile/src/components/ErrorBoundary.tsx
 - [ ] [FILE] ui/mobile/src/components/GaugeArc.tsx
 - [ ] [FILE] ui/mobile/src/components/HudOverlay.tsx
 - [ ] [FILE] ui/mobile/src/components/LoadingSpinner.tsx
