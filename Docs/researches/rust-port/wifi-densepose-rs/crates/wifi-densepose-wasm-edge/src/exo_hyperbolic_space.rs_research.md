@@ -1,359 +1,265 @@
-# exo_hyperbolic_space.rs 深度研究文档
+# exo_hyperbolic_space.rs 研究文档
 
-## 文件信息
-- **路径**: `rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/exo_hyperbolic_space.rs`
-- **大小**: 15,668 bytes
-- **所属模块**: WiFi-DensePose WASM Edge (Exotic/Research 类别)
-- **ADR 参考**: ADR-041
-- **事件 ID 范围**: 685-687
+## 场景与职责
 
----
+本模块实现**双曲空间嵌入（Poincare Ball Embedding）**算法，用于室内位置的层次化分类。作为 ADR-041 规范下的"异域/研究"类别模块（事件 ID 685-687），它将 WiFi CSI 指纹映射到双曲几何空间，利用双曲空间"边界附近面积指数增长"的特性来表示室内空间的自然层次结构（房间包含区域）。
 
-## 一、场景与职责
-
-### 1.1 功能定位
-`exo_hyperbolic_space` 是一个基于**双曲几何 (Hyperbolic Geometry)** 的层级位置分类器，属于 ADR-041 定义的"Exotic/Research"类别模块。该模块将 WiFi CSI (Channel State Information) 指纹嵌入到 2D Poincare 圆盘模型中，利用双曲空间"边界附近面积指数增长"的特性，对室内空间进行树状层级分类。
-
-### 1.2 核心应用场景
-- **室内定位**: 区分房间级别 (Room-level) 和区域级别 (Zone-level) 的位置
-- **层级空间理解**: 利用双曲几何自然表达"房间包含区域"的层级关系
-- **CSI 指纹分类**: 将 8D CSI 特征向量映射到 2D 双曲空间进行分类
-
-### 1.3 设计哲学
-双曲几何相比欧几里得几何更适合表示层级结构：
-- 在 Poincare 圆盘中，越靠近边界"面积"越大
-- 可以自然地将"房间"放在中心附近，"区域"放在外围
-- 16 个参考点布局：4 个房间 (半径 0.3) + 12 个区域 (半径 0.7)
+### 核心应用场景
+- **室内定位与分层区域识别**：区分房间级别（room-level）和区域级别（zone-level）位置
+- **层次化位置分类**：4个房间（浴室、厨房、客厅、卧室）各包含3个子区域，共16个参考点
+- **CSI指纹嵌入**：将高维CSI特征压缩到2D双曲空间进行高效匹配
 
 ---
 
-## 二、功能点目的
+## 功能点目的
 
-### 2.1 主要功能点
+### 1. 双曲空间嵌入（Poincare Disk Embedding）
+- **目的**：将CSI幅度特征映射到曲率c=1的Poincare圆盘
+- **优势**：双曲空间在边界附近提供指数级增长的"面积"，适合表示树状层次结构
+- **输出**：2D坐标点，其到原点的距离表示层次深度
 
-| 功能点 | 目的 | 输出事件 |
-|--------|------|----------|
-| CSI 特征提取 | 从原始 CSI 数据中提取 8D 特征向量 | - |
-| Poincare 嵌入 | 将特征向量投影到 2D 双曲空间 | - |
-| 层级分类 | 根据嵌入半径判断房间/区域级别 | HIERARCHY_LEVEL (685) |
-| 位置标记 | 找到最近的参考点作为位置标签 | LOCATION_LABEL (687) |
-| 半径计算 | 计算嵌入点到原点的双曲距离 | HYPERBOLIC_RADIUS (686) |
+### 2. 层次级别检测（Hierarchy Level Detection）
+- **目的**：根据嵌入点半径判断当前处于房间级还是区域级
+- **阈值**：`LEVEL_RADIUS_THRESHOLD = 0.5`
+  - `||p|| < 0.5` → 房间级别（room-level）
+  - `||p|| >= 0.5` → 区域级别（zone-level）
 
-### 2.2 事件定义
-```rust
-pub const EVENT_HIERARCHY_LEVEL: i32 = 685;    // 0=房间级, 1=区域级
-pub const EVENT_HYPERBOLIC_RADIUS: i32 = 686;  // Poincare 圆盘半径 [0, 1)
-pub const EVENT_LOCATION_LABEL: i32 = 687;     // 最近参考点标签 0-15
-```
+### 3. 最近参考点匹配
+- **目的**：通过双曲距离找到最匹配的预定义位置标签
+- **参考布局**：16个预配置参考点
+  - 4个房间级参考点：半径0.3，角度均匀分布（0, π/2, π, 3π/2）
+  - 12个区域级参考点：半径0.7，每个房间周围聚集3个
+
+### 4. EMA平滑与滞后处理
+- **目的**：减少位置抖动，避免标签频繁切换
+- **机制**：
+  - 位置EMA平滑（`POS_ALPHA = 0.3`）
+  - 标签切换滞后（`LABEL_HYSTERESIS = 0.2`）：新标签必须显著更接近才切换
 
 ---
 
-## 三、具体技术实现
+## 具体技术实现
 
-### 3.1 核心数据结构
+### 关键数据结构
 
 ```rust
 pub struct HyperbolicEmbedder {
-    references: [[f32; DIM]; N_REFS],        // 16 个参考点坐标 [16][2]
-    projection_w: [[f32; FEAT_DIM]; DIM],    // 投影矩阵 W [2][8]
-    prev_label: u8,                          // 上一个最佳标签 (滞后用)
-    prev_dist: f32,                          // 上一个最佳距离
-    smooth_pos: [f32; DIM],                  // EMA 平滑后的位置
-    pos_ema_x: Ema,                          // X 坐标 EMA
-    pos_ema_y: Ema,                          // Y 坐标 EMA
+    references: [[f32; DIM]; N_REFS],      // 16个参考点坐标 [N_REFS][2]
+    projection_w: [[f32; FEAT_DIM]; DIM],  // 投影矩阵 W: [2][8]
+    prev_label: u8,                        // 上一个最佳标签
+    prev_dist: f32,                        // 上一个最佳距离
+    smooth_pos: [f32; DIM],                // EMA平滑后的位置
+    pos_ema_x: Ema,                        // X坐标EMA
+    pos_ema_y: Ema,                        // Y坐标EMA
     initialized: bool,
     frame_count: u32,
 }
 ```
 
-### 3.2 关键常量定义
+### 核心算法流程
 
+#### 1. 特征提取（8D特征向量）
 ```rust
-const DIM: usize = 2;                    // Poincare 磁盘维度
-const FEAT_DIM: usize = 8;               // CSI 特征维度 (8 子载波组)
-const N_REFS: usize = 16;                // 参考点数量
-const MAX_SC: usize = 32;                // 最大子载波数
-const MAX_NORM: f32 = 0.95;              // Poincare 磁盘最大范数 (<1)
-const LEVEL_RADIUS_THRESHOLD: f32 = 0.5; // 层级阈值半径
-const POS_ALPHA: f32 = 0.3;              // EMA 平滑因子
-const LABEL_HYSTERESIS: f32 = 0.2;       // 标签切换滞后阈值
-const ROOM_RADIUS: f32 = 0.3;            // 房间级参考点半径
-const ZONE_RADIUS: f32 = 0.7;            // 区域级参考点半径
-```
-
-### 3.3 参考点布局算法
-
-参考点按角度均匀分布，形成 4 房间 × 3 区域的层级结构：
-
-```rust
-const fn default_references() -> [[f32; DIM]; N_REFS] {
-    let r = ROOM_RADIUS;  // 0.3
-    let z = ZONE_RADIUS;  // 0.7
-    [
-        // 房间 0-3: 半径 0.3，角度 0, π/2, π, 3π/2
-        [r * 1.0,  r * 0.0],   // Room 0: bathroom
-        [r * 0.0,  r * 1.0],   // Room 1: kitchen
-        [r * -1.0, r * 0.0],   // Room 2: living room
-        [r * 0.0,  r * -1.0],  // Room 3: bedroom
-        
-        // 区域 4-15: 半径 0.7，每个房间周围 3 个区域
-        // Room 0 区域 (4-6): 角度围绕 0
-        [z * 0.9553, z * -0.2955],  // Zone 0a
-        [z * 1.0,    z * 0.0],      // Zone 0b
-        [z * 0.9553, z * 0.2955],   // Zone 0c
-        // ... 类似布局其他房间
-    ]
-}
-```
-
-### 3.4 处理流程
-
-#### Step 1: 8D 特征提取
-```rust
-// 将 32 个子载波分成 8 组，每组计算平均幅度
-let n_sc = min(amplitudes.len(), MAX_SC);
-let subs_per = n_sc / FEAT_DIM;  // 每组 4 个子载波
+// 将最多32个子载波分成8组，计算每组平均幅度
+let n_sc = min(amplitudes.len(), MAX_SC);  // MAX_SC = 32
+let subs_per = n_sc / FEAT_DIM;            // FEAT_DIM = 8
 for g in 0..FEAT_DIM {
-    let start = g * subs_per;
-    let end = if g == FEAT_DIM - 1 { n_sc } else { start + subs_per };
-    features[g] = mean(&amplitudes[start..end]);
+    features[g] = mean(amplitudes[g*subs_per .. (g+1)*subs_per]);
 }
 ```
 
-#### Step 2: 线性投影到 2D
+#### 2. 线性投影（8D → 2D）
 ```rust
-// p = W * features, W 是 2×8 矩阵
-for d in 0..DIM {
-    let mut val = 0.0f32;
-    for f in 0..FEAT_DIM {
-        val += self.projection_w[d][f] * features[f];
-    }
-    point[d] = val;
+// p = W * features，其中 W 是 2x8 投影矩阵
+for d in 0..DIM {  // DIM = 2
+    point[d] = sum(projection_w[d][f] * features[f] for f in 0..FEAT_DIM);
 }
 ```
 
-#### Step 3: Poincare 圆盘归一化
+#### 3. Poincare圆盘归一化
 ```rust
-let norm = sqrtf(point[0] * point[0] + point[1] * point[1]);
+let norm = sqrt(point[0]^2 + point[1]^2);
 if norm >= 1.0 {
-    let scale = MAX_NORM / norm;
-    point[0] *= scale;
-    point[1] *= scale;
+    // 强制缩放到单位圆盘内（MAX_NORM = 0.95）
+    point *= MAX_NORM / norm;
 }
 ```
 
-#### Step 4: EMA 平滑
-```rust
-self.smooth_pos[0] = self.pos_ema_x.update(point[0]);
-self.smooth_pos[1] = self.pos_ema_y.update(point[1]);
+#### 4. 双曲距离计算
+Poincare距离公式：
+```
+d(x,y) = acosh(1 + 2*||x-y||^2 / ((1-||x||^2)*(1-||y||^2)))
 ```
 
-#### Step 5: Poincare 距离计算与最近邻搜索
+实现代码：
 ```rust
-// d(x,y) = acosh(1 + 2*||x-y||² / ((1-||x||²)*(1-||y||²)))
 fn poincare_distance(x: &[f32; 2], y: &[f32; 2]) -> f32 {
-    let diff_sq = ||x - y||²;
-    let x_sq = ||x||²;
-    let y_sq = ||y||²;
-    let denom = (1.0 - x_sq) * (1.0 - y_sq);
+    let diff_sq = ||x - y||^2;
+    let x_sq = ||x||^2;
+    let y_sq = ||y||^2;
+    let denom = (1 - x_sq) * (1 - y_sq);
+    if denom < EPSILON { return f32::MAX; }
     let arg = 1.0 + 2.0 * diff_sq / denom;
     acoshf(arg)
 }
 ```
 
-#### Step 6: 滞后标签切换
+#### 5. 标签选择与滞后
 ```rust
-if best_label != self.prev_label {
-    let prev_d = poincare_distance(&self.smooth_pos, &self.references[self.prev_label as usize]);
+// 找到最近参考点
+for r in 0..N_REFS {
+    let d = poincare_distance(&smooth_pos, &references[r]);
+    if d < best_dist { best_label = r; best_dist = d; }
+}
+
+// 滞后检查：仅当新标签显著更接近时才切换
+if best_label != prev_label {
+    let prev_d = poincare_distance(&smooth_pos, &references[prev_label]);
     if prev_d - best_dist < LABEL_HYSTERESIS {
-        best_label = self.prev_label;  // 保持原标签
+        best_label = prev_label;  // 保持原标签
     }
 }
 ```
 
-#### Step 7: 层级判定
-```rust
-let radius = sqrtf(self.smooth_pos[0]² + self.smooth_pos[1]²);
-let level = if radius < LEVEL_RADIUS_THRESHOLD { 0 } else { 1 };
-```
+### 事件输出
 
-### 3.5 默认投影矩阵
-
-```rust
-const fn default_projection() -> [[f32; 8]; 2] {
-    [
-        [0.04, 0.03, 0.02, 0.01, -0.01, -0.02, -0.03, -0.04],
-        [-0.02, -0.01, 0.01, 0.02, 0.04, 0.03, 0.01, -0.01],
-    ]
-}
-```
-该矩阵设计成递减/递增模式，模拟子载波频率响应的梯度特征。
+| 事件ID | 名称 | 值范围 | 说明 |
+|--------|------|--------|------|
+| 685 | HIERARCHY_LEVEL | 0-1 | 0=房间级, 1=区域级 |
+| 686 | HYPERBOLIC_RADIUS | [0, 1) | Poincare圆盘嵌入半径 |
+| 687 | LOCATION_LABEL | 0-15 | 最近参考点标签 |
 
 ---
 
-## 四、关键代码路径与文件引用
+## 关键代码路径与文件引用
 
-### 4.1 内部依赖
+### 文件内关键路径
+
+```
+process_frame() [line 168]
+├── 特征提取 [line 178-194]
+│   └── 8组子载波平均幅度计算
+├── 线性投影 [line 196-204]
+│   └── 2x8矩阵乘法
+├── Poincare归一化 [line 206-212]
+│   └── 强制限制在单位圆盘内
+├── EMA平滑 [line 214-216]
+├── 最近参考点搜索 [line 218-243]
+│   └── poincare_distance() [line 309-331]
+├── 层次级别判定 [line 245-250]
+└── 事件发射 [line 252-268]
+
+set_reference() [line 272-276]      // 运行时更新参考点
+set_projection_row() [line 279-283] // 运行时更新投影矩阵
+reset() [line 301-303]              // 状态重置
+```
+
+### 预配置参考点布局 [line 127-153]
+
+```rust
+// 房间级参考点（半径0.3）
+Room 0 (浴室):    [0.3, 0.0]
+Room 1 (厨房):    [0.0, 0.3]
+Room 2 (客厅):    [-0.3, 0.0]
+Room 3 (卧室):    [0.0, -0.3]
+
+// 区域级参考点（半径0.7，每个房间3个）
+Room 0 zones: [0.6687, -0.2069], [0.7, 0.0], [0.6687, 0.2069]
+Room 1 zones: [0.2069, 0.6687], [0.0, 0.7], [-0.2069, 0.6687]
+Room 2 zones: [-0.6687, 0.2069], [-0.7, 0.0], [-0.6687, -0.2069]
+Room 3 zones: [-0.2069, -0.6687], [0.0, -0.7], [0.2069, -0.6687]
+```
+
+### 默认投影矩阵 [line 156-161]
+
+```rust
+projection_w = [
+    [0.04, 0.03, 0.02, 0.01, -0.01, -0.02, -0.03, -0.04],  // 行0
+    [-0.02, -0.01, 0.01, 0.02, 0.04, 0.03, 0.01, -0.01],   // 行1
+]
+```
+
+---
+
+## 依赖与外部交互
+
+### 内部依赖
+
 | 依赖项 | 路径 | 用途 |
 |--------|------|------|
-| Ema | `vendor_common.rs` | 指数移动平均平滑 |
-| libm::acoshf | 外部 crate | 双曲余弦反函数 |
-| libm::sqrtf | 外部 crate | 平方根计算 |
+| `Ema` | `crate::vendor_common::Ema` | 位置坐标指数移动平均平滑 |
+| `acoshf`, `sqrtf` | `libm` | 双曲距离计算数学函数 |
 
-### 4.2 代码调用图
-```
-process_frame()
-├── 特征提取 (8D CSI → 特征向量)
-├── 线性投影 (W @ features → 2D 点)
-├── Poincare 归一化 (确保 ||p|| < 1)
-├── EMA 平滑 (pos_ema_x/y.update())
-├── 最近邻搜索 (16 个参考点 Poincare 距离)
-├── 滞后标签切换 (防止抖动)
-├── 层级判定 (半径阈值)
-└── 事件发射 (3 个事件)
-```
+### 外部输入
 
-### 4.3 关键函数清单
+| 参数 | 类型 | 来源 | 说明 |
+|------|------|------|------|
+| `amplitudes` | `&[f32]` | CSI帧数据 | 每子载波幅度值（最多32个） |
 
-| 函数 | 行号 | 复杂度 | 说明 |
-|------|------|--------|------|
-| `HyperbolicEmbedder::new()` | 112 | O(1) | const 构造函数 |
-| `process_frame()` | 168 | O(N_REFS) | 主处理流程 |
-| `default_references()` | 127 | O(1) | const 参考点生成 |
-| `default_projection()` | 156 | O(1) | const 投影矩阵 |
-| `poincare_distance()` | 309 | O(1) | 双曲距离计算 |
-| `set_reference()` | 272 | O(1) | 运行时校准 |
-| `set_projection_row()` | 279 | O(1) | 运行时投影调整 |
+### 外部输出
+
+通过返回值 `&[(i32, f32)]` 返回事件元组数组，由调用方通过 `csi_emit_event` 发送到主机。
 
 ---
 
-## 五、依赖与外部交互
+## 风险、边界与改进建议
 
-### 5.1 外部依赖
-```toml
-[dependencies]
-libm = "0.2"  # no_std 数学函数
-```
+### 已知风险
 
-### 5.2 与 vendor_common 的交互
-- **Ema**: 用于位置平滑 (`pos_ema_x`, `pos_ema_y`)
-  - `Ema::new(alpha)` - 创建 EMA
-  - `ema.update(sample)` - 更新并返回平滑值
+1. **静态缓冲区不安全使用** [line 169]
+   - 使用 `static mut EVENTS` 存储事件结果
+   - 在多线程/并发环境下可能导致数据竞争
+   - **建议**：使用线程局部存储或要求调用方提供输出缓冲区
 
-### 5.3 与 libm 的交互
-- `acoshf(x)`: 计算反双曲余弦，用于 Poincare 距离
-- `sqrtf(x)`: 计算平方根，用于范数计算
+2. **投影矩阵固定** [line 156-161]
+   - 使用硬编码的投影矩阵，未针对具体环境校准
+   - 不同房间布局可能需要不同的投影参数
+   - **建议**：提供运行时校准接口或自适应学习
 
-### 5.4 宿主环境交互 (WASM)
-该模块本身不直接调用宿主 API，由调用者传入 CSI 数据。事件通过返回值传递，由上层转换为 `csi_emit_event` 调用。
+3. **双曲距离数值稳定性** [line 321-324]
+   - 当点接近边界时（||x||→1），分母趋近于0
+   - 已实现EPSILON保护，但极端情况下仍可能溢出
+   - **建议**：增加更多数值边界检查
 
----
+### 边界条件
 
-## 六、风险、边界与改进建议
+| 边界 | 处理 | 代码位置 |
+|------|------|----------|
+| 输入子载波不足 | 返回空数组 | line 172-174 |
+| 投影点超出单位圆 | 强制缩放到0.95 | line 207-212 |
+| 分母接近零 | 返回MAX距离 | line 322-324 |
+| acosh参数<1 | 返回0距离 | line 327-329 |
 
-### 6.1 潜在风险
+### 性能特征
 
-#### 风险 1: 投影矩阵固定
-- **问题**: `default_projection()` 使用硬编码矩阵，可能不适应不同环境
-- **影响**: 分类精度受限
-- **缓解**: 提供 `set_projection_row()` 允许运行时校准
+- **时间复杂度**：O(N_REFS) = O(16) 每帧，计算16个双曲距离
+- **空间复杂度**：O(1)，所有存储静态分配
+- **预算等级**：S（标准，< 5ms）
 
-#### 风险 2: 静态事件缓冲区 (unsafe)
-```rust
-static mut EVENTS: [(i32, f32); 3] = [(0, 0.0); 3];
-```
-- **问题**: 使用 mutable static，存在线程安全问题
-- **影响**: 多线程环境下可能产生数据竞争
-- **缓解**: WASM 单线程执行，当前设计可接受
+### 改进建议
 
-#### 风险 3: Poincare 距离数值稳定性
-```rust
-let denom = (1.0 - x_sq) * (1.0 - y_sq);
-if denom < EPSILON { return f32::MAX; }
-```
-- **问题**: 当点靠近边界时，denom 接近 0
-- **影响**: 可能返回 f32::MAX 导致分类失效
-- **缓解**: 已有 EPSILON 检查，但边界附近精度下降
+1. **自适应投影矩阵**
+   - 实现在线学习，根据用户标注自动调整投影矩阵
+   - 使用梯度下降最小化分类错误
 
-### 6.2 边界条件
+2. **多尺度层次**
+   - 当前仅支持2级层次（房间/区域）
+   - 可扩展为3级或更多（建筑→楼层→房间→区域→子区域）
 
-| 边界条件 | 行为 |
-|----------|------|
-| amplitudes.len() < 8 | 返回空事件切片 |
-| norm >= 1.0 | 缩放到 0.95 |
-| denom < EPSILON | 返回 f32::MAX 距离 |
-| 空房间 (no motion) | 仍可进行位置分类 |
+3. **不确定性量化**
+   - 输出位置估计的置信度
+   - 当嵌入点接近分类边界时发出警告
 
-### 6.3 性能特征
-- **时间复杂度**: O(N_REFS) = O(16) 每帧
-- **空间复杂度**: 固定栈分配，无堆分配
-- **预算等级**: S (standard, < 5ms)
-- **计算量**: 16 次 Poincare 距离 + 1 次投影
+4. **动态参考点更新**
+   - 允许运行时添加/删除参考点
+   - 支持自定义房间布局配置
 
-### 6.4 改进建议
+### 测试覆盖
 
-#### 建议 1: 自适应投影矩阵学习
-```rust
-// 添加在线学习功能
-pub fn calibrate_from_labeled_data(&mut self, samples: &[(CSI, Label)]) {
-    // 使用梯度下降优化投影矩阵 W
-}
-```
+模块包含18个单元测试，覆盖：
+- Poincare距离数学性质（对称性、单调性、边界行为）
+- 特征提取和事件生成
+- 归一化和标签范围验证
+- 状态重置功能
 
-#### 建议 2: 多尺度层级
-当前仅支持 2 层 (房间/区域)，可扩展为 3 层：
-```rust
-const LEVEL_RADIUS_THRESHOLDS: [f32; 2] = [0.3, 0.6];  // 建筑/房间/区域
-```
-
-#### 建议 3: 不确定性量化
-```rust
-// 返回分类置信度
-pub fn classification_confidence(&self) -> f32 {
-    let best_dist = self.prev_dist;
-    let second_best = /* find second nearest */;
-    (second_best - best_dist) / second_best  // 距离差越大，置信度越高
-}
-```
-
-#### 建议 4: 参考点在线调整
-```rust
-// 根据观测数据微调参考点位置
-pub fn adapt_references(&mut self, learning_rate: f32) {
-    // 使用竞争学习调整 reference 位置
-}
-```
-
-### 6.5 测试覆盖分析
-
-现有测试覆盖：
-- ✅ const 构造函数
-- ✅ Poincare 距离恒等性、对称性
-- ✅ 距离随分离增加
-- ✅ 边界发散行为
-- ✅ 不足振幅处理
-- ✅ 事件 ID 正确性
-- ✅ 标签范围检查
-- ✅ 半径范围检查
-- ✅ 参考点在圆盘内
-- ✅ 归一化限幅
-- ✅ reset 功能
-
-缺失测试：
-- ❌ 投影矩阵校准
-- ❌ 滞后切换行为
-- ❌ 多帧 EMA 平滑效果
-- ❌ 实际 CSI 数据分类精度
-
----
-
-## 七、总结
-
-`exo_hyperbolic_space` 是一个创新的位置分类模块，将双曲几何引入 WiFi 感知领域。其核心优势在于：
-
-1. **数学优雅**: 利用 Poincare 圆盘的自然层级特性
-2. **计算高效**: O(16) 复杂度，适合边缘设备
-3. **无堆分配**: 完全 `no_std` 兼容，适合 WASM 部署
-4. **可校准**: 提供运行时调整接口
-
-主要限制在于固定投影矩阵和参考点布局，需要针对具体环境进行校准才能达到最佳性能。
+测试文件位置：内联测试模块 `[line 335-468]`
