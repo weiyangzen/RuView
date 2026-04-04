@@ -1,40 +1,33 @@
 # DashboardTab.js 深度研究文档
 
-## 1. 场景与职责
-
-### 1.1 功能定位
-`DashboardTab.js` 是 WiFi-DensePose UI 系统的**仪表盘标签页组件**，负责展示系统整体健康状态、实时统计数据和硬件连接状态。它是用户进入系统后首先看到的核心监控界面。
-
-### 1.2 核心职责
-- **系统健康监控**: 展示 API、流服务、硬件等组件的健康状态
-- **实时统计数据**: 显示检测人数、准确率、采样率等关键指标
-- **数据源指示**: 区分 ESP32 实时数据、服务器模拟数据和离线模式
-- **系统资源监控**: 展示 CPU、内存、磁盘使用率
-- **区域统计**: 显示各检测区域的人员分布
-
-### 1.3 使用场景
-| 场景 | 说明 |
-|------|------|
-| 系统概览 | 用户快速了解系统运行状态 |
-| 故障排查 | 通过健康状态指示器定位问题组件 |
-| 性能监控 | 实时查看系统资源使用情况 |
-| 数据源确认 | 确认当前数据来源是硬件还是模拟 |
+## 文件信息
+- **路径**: `ui/components/DashboardTab.js`
+- **大小**: 14,788 bytes
+- **类型**: JavaScript UI 组件
 
 ---
 
-## 2. 功能点目的
+## 一、场景与职责
 
-### 2.1 健康状态展示
-```javascript
-// 组件状态映射
-const componentMap = {
-  'pose': 'inference',      // 姿态估计推理服务
-  'stream': 'streaming',    // 数据流服务
-  'hardware': 'hardware'    // 硬件连接状态
-};
-```
-- **目的**: 将后端组件状态映射为前端可理解的 UI 状态
-- **价值**: 帮助用户快速识别故障组件
+DashboardTab 是 WiFi-DensePose UI 系统的**核心仪表盘组件**，负责展示系统整体运行状态、健康度指标和实时统计数据。它是用户进入系统后首先看到的主要界面，提供系统概览功能。
+
+### 核心职责
+1. **系统状态监控**: 展示 API 服务、流服务、硬件组件的健康状态
+2. **实时数据统计**: 显示检测人数、平均置信度、检测次数等关键指标
+3. **数据源指示**: 区分 ESP32 实时硬件数据 vs 模拟数据
+4. **系统资源监控**: CPU、内存、磁盘使用率可视化
+5. **功能特性展示**: 列出系统启用的功能模块
+
+---
+
+## 二、功能点目的
+
+### 2.1 健康状态监控
+| 功能 | 目的 | 实现方式 |
+|------|------|----------|
+| 整体健康状态 | 一眼判断系统是否正常运行 | 颜色编码的状态指示器 (healthy/degraded/unhealthy) |
+| 组件级状态 | 定位具体哪个子系统出问题 | 映射后端组件到 UI 组件 (pose→inference, stream→streaming) |
+| 自动健康检查 | 定期轮询确保实时性 | 30秒间隔的健康检查定时器 |
 
 ### 2.2 数据源指示器
 ```javascript
@@ -42,308 +35,282 @@ const config = {
   'live':             { text: 'ESP32',     status: 'healthy', msg: 'Real hardware connected' },
   'server-simulated': { text: 'SIMULATED', status: 'warning', msg: 'Server running without hardware' },
   'reconnecting':     { text: 'RECONNECTING', status: 'degraded', msg: 'Attempting to connect...' },
-  'simulated':        { text: 'OFFLINE',   status: 'unhealthy', msg: 'Server unreachable, local fallback' }
+  'simulated':        { text: 'OFFLINE',   status: 'unhealthy', msg: 'Server unreachable, local fallback' },
 };
 ```
-- **目的**: 清晰区分四种数据源状态
-- **价值**: 避免用户混淆真实数据和模拟数据
 
-### 2.3 实时统计更新
-- **5秒周期更新**: `statsInterval = setInterval(() => this.updateLiveStats(), 5000)`
-- **数据来源**: `poseService.getCurrentPose()` 和 `poseService.getZonesSummary()`
-- **目的**: 提供近实时的检测统计
+**设计意图**: 明确告知用户当前数据来源，避免在演示/开发环境中产生"系统在工作但没有真实数据"的误解。
 
----
-
-## 3. 具体技术实现
-
-### 3.1 类结构与初始化流程
-
-```javascript
-export class DashboardTab {
-  constructor(containerElement) {
-    this.container = containerElement;
-    this.statsElements = {};        // DOM 元素缓存
-    this.healthSubscription = null; // 健康状态订阅
-    this.statsInterval = null;      // 统计更新定时器
-  }
-
-  async init() {
-    this.cacheElements();           // 1. 缓存 DOM 元素
-    await this.loadInitialData();   // 2. 加载初始数据
-    this.startMonitoring();         // 3. 启动监控
-  }
-}
-```
-
-### 3.2 关键数据流
-
-```
-┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
-│  healthService  │────▶│ subscribeToHealth│────▶│ updateHealthStatus
-│  (健康服务)      │     │ (订阅健康更新)    │     │ (更新UI状态)     │
-└─────────────────┘     └──────────────────┘     └─────────────────┘
-
-┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
-│ sensingService  │────▶│ onStateChange    │────▶│ updateDataSourceIndicator
-│ (感知服务)       │     │ (状态变更监听)    │     │ (更新数据源指示)  │
-└─────────────────┘     └──────────────────┘     └─────────────────┘
-
-┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
-│  poseService    │────▶│  getStats(1)     │────▶│   updateStats   
-│ (姿态服务)       │     │ (获取统计数据)    │     │ (更新统计展示)   │
-└─────────────────┘     └──────────────────┘     └─────────────────┘
-```
-
-### 3.3 健康状态处理逻辑
-
-```javascript
-updateHealthStatus(health) {
-  // 1. 更新整体状态
-  const overallStatus = this.container.querySelector('.overall-health');
-  overallStatus.className = `overall-health status-${health.status}`;
-  
-  // 2. 更新各组件状态
-  Object.entries(health.components).forEach(([component, status]) => {
-    this.updateComponentStatus(component, status);
-  });
-  
-  // 3. 更新系统指标
-  if (health.metrics) {
-    this.updateSystemMetrics(health.metrics);
-  }
-}
-```
-
-### 3.4 系统指标解析
-
-```javascript
-updateSystemMetrics(metrics) {
-  // 支持两种数据结构
-  // 后端返回: system_metrics.cpu.percent
-  // Mock返回: metrics.cpu_percent
-  const systemMetrics = metrics.system_metrics || metrics;
-  const cpuPercent = systemMetrics.cpu?.percent || systemMetrics.cpu_percent;
-  const memoryPercent = systemMetrics.memory?.percent || systemMetrics.memory_percent;
-  const diskPercent = systemMetrics.disk?.percent || systemMetrics.disk_percent;
-  
-  // 更新进度条样式
-  fill.className = `progress-fill ${this.getProgressClass(percent)}`;
-}
-
-getProgressClass(percent) {
-  if (percent >= 90) return 'critical';  // 红色
-  if (percent >= 75) return 'warning';   // 黄色
-  return 'normal';                        // 绿色
-}
-```
-
-### 3.5 区域统计渲染
-
-```javascript
-updateZonesDisplay(zonesSummary) {
-  // 处理两种区域数据格式
-  let zones = {};
-  if (zonesSummary && zonesSummary.zones) {
-    zones = zonesSummary.zones;
-  } else if (zonesSummary && typeof zonesSummary === 'object') {
-    zones = zonesSummary;
-  }
-  
-  // 使用安全 DOM 方法防止 XSS
-  const zoneNameSpan = document.createElement('span');
-  zoneNameSpan.className = 'zone-name';
-  zoneNameSpan.textContent = zoneId;  // 使用 textContent 而非 innerHTML
-}
-```
+### 2.3 区域统计展示
+- 支持动态区域数据展示 (zone_1 ~ zone_n)
+- 处理空数据回退: 当没有区域数据时显示默认区域占位
+- 数据格式兼容: 支持 `{zoneId: count}` 和 `{zoneId: {person_count: n}}` 两种格式
 
 ---
 
-## 4. 关键代码路径与文件引用
+## 三、具体技术实现
 
-### 4.1 文件依赖关系
-
+### 3.1 架构设计
 ```
-DashboardTab.js
-├── services/health.service.js    # 健康检查服务
-├── services/pose.service.js      # 姿态检测服务
-└── services/sensing.service.js   # 感知数据服务
+DashboardTab (容器组件)
+├── cacheElements()       - DOM 元素缓存
+├── loadInitialData()     - 初始数据加载
+├── startMonitoring()     - 启动监控循环
+│   ├── healthService.subscribeToHealth()
+│   ├── sensingService.onStateChange()
+│   └── setInterval(statsUpdate, 5000ms)
+└── dispose()             - 资源清理
 ```
 
-### 4.2 关键方法调用链
+### 3.2 关键数据结构
 
-| 方法 | 调用路径 | 触发频率 |
-|------|----------|----------|
-| `updateHealthStatus` | healthService.subscribeToHealth → callback | 30秒/次 |
-| `updateLiveStats` | setInterval → poseService.getCurrentPose | 5秒/次 |
-| `updateDataSourceIndicator` | sensingService.onStateChange → callback | 实时 |
-| `updateSystemMetrics` | updateHealthStatus → 解析 metrics | 30秒/次 |
-
-### 4.3 DOM 查询选择器
-
+#### 健康状态消息格式
 ```javascript
-// 系统统计元素
-'.system-stats [data-stat="body-regions"] .stat-value'
-'.system-stats [data-stat="sampling-rate"] .stat-value'
-'.system-stats [data-stat="accuracy"] .stat-value'
-'.system-stats [data-stat="hardware-cost"] .stat-value'
-
-// 状态指示器
-'#dashboard-datasource'
-'.api-status', '.stream-status', '.hardware-status'
-
-// 资源使用进度条
-'.progress-bar[data-type="cpu"]'
-'.progress-bar[data-type="memory"]'
-'.progress-bar[data-type="disk"]'
-```
-
----
-
-## 5. 依赖与外部交互
-
-### 5.1 服务依赖
-
-| 服务 | 用途 | 关键方法 |
-|------|------|----------|
-| `healthService` | 系统健康监控 | `subscribeToHealth()`, `startHealthMonitoring()` |
-| `poseService` | 获取检测统计 | `getStats()`, `getCurrentPose()`, `getZonesSummary()` |
-| `sensingService` | 数据源状态 | `onStateChange()`, `onData()`, `dataSource` |
-
-### 5.2 API 端点
-
-```javascript
-// health.service.js 中定义
-ENDPOINTS.HEALTH.SYSTEM  // GET /health/health
-ENDPOINTS.INFO           // GET /api/v1/info
-
-// pose.service.js 中定义
-ENDPOINTS.POSE.CURRENT        // GET /api/v1/pose/current
-ENDPOINTS.POSE.ZONES_SUMMARY  // GET /api/v1/pose/zones/summary
-ENDPOINTS.POSE.STATS          // GET /api/v1/pose/stats
-```
-
-### 5.3 事件订阅管理
-
-```javascript
-startMonitoring() {
-  // 健康状态订阅
-  this.healthSubscription = healthService.subscribeToHealth(health => {
-    this.updateHealthStatus(health);
-  });
-  
-  // 感知服务状态订阅
-  this._sensingUnsub = sensingService.onStateChange(() => {
-    this.updateDataSourceIndicator();
-  });
-  
-  // 感知数据订阅（捕获流中数据源变化）
-  this._sensingDataUnsub = sensingService.onData(() => {
-    this.updateDataSourceIndicator();
-  });
-}
-```
-
----
-
-## 6. 风险、边界与改进建议
-
-### 6.1 已知风险
-
-| 风险点 | 影响 | 当前处理 |
-|--------|------|----------|
-| DensePose API 未启动 | 初始化失败 | try-catch 静默处理，记录日志 |
-| 数据结构不一致 | 指标解析错误 | 兼容两种数据结构（嵌套/扁平） |
-| XSS 攻击 | 安全漏洞 | 使用 textContent 替代 innerHTML |
-| 内存泄漏 | 组件卸载后定时器残留 | dispose() 方法清理所有订阅 |
-
-### 6.2 边界情况
-
-```javascript
-// 1. 无区域数据时显示默认区域
-if (Object.keys(zones).length === 0) {
-  ['zone_1', 'zone_2', 'zone_3', 'zone_4'].forEach(zoneId => {
-    // 显示 undefined 占位
-  });
-}
-
-// 2. 无姿态数据时
-if (!poseData.persons || poseData.persons.length === 0) {
-  avgConfidence.textContent = '0%';
-}
-
-// 3. 健康状态为空
-if (!health) return;
-```
-
-### 6.3 改进建议
-
-#### 6.3.1 性能优化
-```javascript
-// 建议: 添加防抖处理，避免频繁 DOM 操作
-import { debounce } from '../utils/debounce.js';
-
-this.updateHealthStatus = debounce(this._updateHealthStatus.bind(this), 100);
-```
-
-#### 6.3.2 错误处理增强
-```javascript
-// 建议: 添加重试机制和错误边界
-async loadInitialData() {
-  const maxRetries = 3;
-  for (let i = 0; i < maxRetries; i++) {
-    try {
-      const info = await healthService.getApiInfo();
-      this.updateApiInfo(info);
-      break;
-    } catch (error) {
-      if (i === maxRetries - 1) {
-        this.showError(`Failed to load dashboard data: ${error.message}`);
-      }
-      await delay(1000 * (i + 1));
+{
+  status: 'healthy' | 'degraded' | 'unhealthy',
+  components: {
+    pose: { status: 'healthy', message: '...' },
+    stream: { status: 'healthy', message: '...' },
+    hardware: { status: 'healthy', message: '...' }
+  },
+  metrics: {
+    system_metrics: {
+      cpu: { percent: 45.2 },
+      memory: { percent: 62.1 },
+      disk: { percent: 78.5 }
     }
   }
 }
 ```
 
-#### 6.3.3 可访问性改进
+#### 统计数据结构
 ```javascript
-// 建议: 添加 ARIA 属性
-updateDataSourceIndicator() {
-  const el = this.container.querySelector('#dashboard-datasource');
-  el.setAttribute('role', 'status');
-  el.setAttribute('aria-live', 'polite');
-  el.setAttribute('aria-label', `Data source: ${cfg.text}`);
+{
+  total_detections: 15420,
+  average_confidence: 0.87,
+  persons: [{ confidence: 0.92 }, ...]
 }
 ```
 
-#### 6.3.4 数据可视化增强
-- 建议添加历史趋势图表（使用 Chart.js 或 D3.js）
-- 建议添加资源使用的实时曲线图
-- 建议添加检测准确率的历史趋势
+### 3.3 关键流程
 
-### 6.4 测试建议
+#### 初始化流程
+```javascript
+async init() {
+  this.cacheElements();        // 1. 缓存 DOM 引用
+  await this.loadInitialData(); // 2. 加载 API 信息和统计数据
+  this.startMonitoring();       // 3. 启动健康监控和定时更新
+}
+```
+
+#### 健康状态更新流程
+```javascript
+updateHealthStatus(health) {
+  // 1. 更新整体状态
+  updateOverallStatus(health.status);
+  
+  // 2. 更新各组件状态
+  Object.entries(health.components).forEach(([component, status]) => {
+    updateComponentStatus(component, status);
+  });
+  
+  // 3. 更新系统指标 (CPU/内存/磁盘)
+  updateSystemMetrics(health.metrics);
+}
+```
+
+### 3.4 进度条颜色逻辑
+```javascript
+getProgressClass(percent) {
+  if (percent >= 90) return 'critical';  // 红色 - 危险
+  if (percent >= 75) return 'warning';   // 黄色 - 警告
+  return 'normal';                       // 绿色 - 正常
+}
+```
+
+---
+
+## 四、关键代码路径与文件引用
+
+### 4.1 依赖关系图
+```
+DashboardTab.js
+├── health.service.js      (健康检查 API)
+├── pose.service.js        (姿态数据统计)
+├── sensing.service.js     (数据源状态)
+└── 被调用方:
+    └── TabManager.js      (标签页管理)
+```
+
+### 4.2 关键代码位置
+
+| 功能 | 行号 | 说明 |
+|------|------|------|
+| 构造函数 | 7-13 | 初始化容器引用和状态变量 |
+| init() | 16-20 | 组件初始化入口 |
+| cacheElements() | 23-41 | DOM 元素缓存，避免重复查询 |
+| loadInitialData() | 44-58 | 加载 API 信息和统计数据 |
+| startMonitoring() | 61-85 | 启动健康监控和定时更新 |
+| updateDataSourceIndicator() | 88-104 | 数据源状态指示器更新 |
+| updateHealthStatus() | 154-175 | 健康状态主处理函数 |
+| updateSystemMetrics() | 223-251 | 系统资源指标处理 |
+| updateProgressBar() | 254-263 | 进度条渲染 |
+| updateLiveStats() | 273-286 | 实时统计数据更新 |
+| dispose() | 424-436 | 资源清理和取消订阅 |
+
+### 4.3 外部 API 调用
 
 ```javascript
-// 单元测试要点
-describe('DashboardTab', () => {
-  it('should handle missing API gracefully', () => {});
-  it('should update health status correctly', () => {});
-  it('should format large numbers correctly', () => {});
-  it('should clean up subscriptions on dispose', () => {});
-  it('should handle XSS in zone names', () => {});
+// health.service.js
+healthService.getApiInfo()           // 获取 API 版本和环境
+healthService.subscribeToHealth()    // 订阅健康状态更新
+healthService.startHealthMonitoring(30000)  // 启动健康监控
+
+// pose.service.js
+poseService.getStats(1)              // 获取最近1小时统计
+poseService.getCurrentPose()         // 获取当前姿态数据
+poseService.getZonesSummary()        // 获取区域汇总
+
+// sensing.service.js
+sensingService.dataSource            // 数据源标识
+sensingService.onStateChange()       // 状态变化监听
+sensingService.onData()              // 数据更新监听
+```
+
+---
+
+## 五、依赖与外部交互
+
+### 5.1 依赖服务
+
+| 服务 | 路径 | 用途 | 耦合度 |
+|------|------|------|--------|
+| healthService | `../services/health.service.js` | 系统健康检查 | 高 |
+| poseService | `../services/pose.service.js` | 姿态数据统计 | 高 |
+| sensingService | `../services/sensing.service.js` | 数据源状态 | 中 |
+
+### 5.2 DOM 结构期望
+
+组件期望容器内包含以下结构：
+```html
+<div class="system-stats">
+  <div data-stat="body-regions"><span class="stat-value"></span></div>
+  <div data-stat="sampling-rate"><span class="stat-value"></span></div>
+  <div data-stat="accuracy"><span class="stat-value"></span></div>
+  <div data-stat="hardware-cost"><span class="stat-value"></span></div>
+</div>
+<div class="api-status"></div>
+<div class="stream-status"></div>
+<div class="hardware-status"></div>
+<div id="dashboard-datasource"></div>
+```
+
+### 5.3 事件订阅
+
+```javascript
+// 健康状态订阅
+this.healthSubscription = healthService.subscribeToHealth(health => {
+  this.updateHealthStatus(health);
+});
+
+// 数据源状态订阅
+this._sensingUnsub = sensingService.onStateChange(() => {
+  this.updateDataSourceIndicator();
+});
+this._sensingDataUnsub = sensingService.onData(() => {
+  this.updateDataSourceIndicator();
 });
 ```
 
 ---
 
-## 7. 总结
+## 六、风险、边界与改进建议
 
-`DashboardTab.js` 是一个设计良好的监控组件，通过清晰的分层架构实现了系统状态的实时展示。其核心优势包括：
+### 6.1 已知风险
 
-1. **健壮的错误处理**: 对 DensePose API 不可用的场景做了优雅降级
-2. **安全的设计**: 使用 textContent 防止 XSS 攻击
-3. **清晰的职责分离**: 数据获取、状态管理、UI 更新各司其职
-4. **完善的资源清理**: dispose() 方法确保无内存泄漏
+#### 风险1: 静默失败处理
+```javascript
+// 第54-57行
+try {
+  // ... API 调用
+} catch (error) {
+  // DensePose API may not be running (sensing-only mode) — fail silently
+  console.log('Dashboard: DensePose API not available (sensing-only mode)');
+}
+```
+**问题**: 静默失败可能导致用户不知道后端服务未启动。
+**建议**: 添加视觉提示，区分"加载中"和"服务不可用"。
 
-主要改进方向应聚焦于性能优化（防抖/节流）、可访问性增强和可视化能力提升。
+#### 风险2: 内存泄漏隐患
+```javascript
+// 第428-429行
+dispose() {
+  if (this._sensingUnsub) this._sensingUnsub();
+  if (this._sensingDataUnsub) this._sensingDataUnsub();
+  // ...
+}
+```
+**问题**: 如果订阅失败，这些变量可能为 undefined，但 dispose 被多次调用时可能出错。
+**建议**: 添加防御性检查或统一订阅管理。
+
+#### 风险3: 定时器未清理
+```javascript
+// 第79-81行
+this.statsInterval = setInterval(() => {
+  this.updateLiveStats();
+}, 5000);
+```
+**问题**: 如果 init() 被多次调用，会创建多个定时器。
+**建议**: 在 startMonitoring 前检查并清理已有定时器。
+
+### 6.2 边界情况
+
+| 场景 | 当前行为 | 建议 |
+|------|----------|------|
+| 后端返回空 stats | 显示空白或默认值 | 添加空状态提示 |
+| 组件状态快速切换 | UI 可能闪烁 | 添加防抖或过渡动画 |
+| 长时间运行 | 内存可能累积 | 定期清理历史数据 |
+| 网络抖动 | 频繁重连提示 | 添加重连次数阈值 |
+
+### 6.3 改进建议
+
+#### 建议1: 添加加载状态
+```javascript
+// 建议添加
+this.state = {
+  isLoading: false,
+  loadError: null
+};
+```
+
+#### 建议2: 统一错误处理
+```javascript
+// 建议添加错误边界
+handleError(error, context) {
+  this.logger.error(`[${context}]`, error);
+  this.showError(`Failed to ${context}: ${error.message}`);
+}
+```
+
+#### 建议3: 性能优化
+- 使用 `requestAnimationFrame` 批量 DOM 更新
+- 对频繁更新的指标使用虚拟滚动或采样
+- 考虑使用 Web Workers 处理数据计算
+
+#### 建议4: 可访问性改进
+- 为状态指示器添加 `aria-live` 区域
+- 为进度条添加 `role="progressbar"` 和 `aria-valuenow`
+- 确保颜色不是唯一的状态指示方式
+
+### 6.4 测试建议
+
+1. **单元测试**: 模拟各种健康状态数据，验证 UI 渲染
+2. **集成测试**: 验证与服务的订阅/取消订阅生命周期
+3. **边界测试**: 空数据、超大数值、快速状态切换
+4. **性能测试**: 长时间运行的内存占用监控
+
+---
+
+## 七、总结
+
+DashboardTab 是一个功能完整的仪表盘组件，设计上考虑了多种运行模式（完整模式 vs sensing-only 模式）。代码结构清晰，职责分离良好，但在错误处理和边界情况方面还有改进空间。建议在生产环境中添加更完善的错误提示和加载状态管理。
