@@ -1,298 +1,341 @@
-# mock_csi.h 研究报告
+# mock_csi.h 深度研究文档
 
-## 场景与职责
+## 文件信息
+- **路径**: `firmware/esp32-csi-node/main/mock_csi.h`
+- **大小**: 4,012 bytes
+- **功能**: ADR-061 Mock CSI 生成器公共接口定义
 
-`mock_csi.h` 是 ADR-061 模拟 CSI 生成器的公共头文件，定义了：
+---
 
-1. **场景标识符**：10 种测试场景的标准化命名和编号
-2. **时序常量**：模拟 CSI 帧生成的时间参数
-3. **几何常量**：HT20 子载波配置
-4. **状态结构**：模拟生成器的内部状态暴露
-5. **公共 API**：启动、停止和查询模拟生成器
+## 一、场景与职责
 
-该头文件是测试框架与模拟 CSI 子系统之间的契约，确保测试用例可以精确控制模拟行为。
+### 1.1 定位
+`mock_csi.h` 是 Mock CSI 生成器的公共头文件，定义了：
+- 测试场景枚举
+- HT20 子载波几何参数
+- 状态数据结构
+- 驱动程序 API 接口
 
-## 功能点目的
+### 1.2 设计目标
+1. **测试场景标准化**: 明确定义 10 种标准测试场景
+2. **物理模型参数**: 提供 I/Q 生成的几何参数
+3. **易用性**: 简单的初始化/停止/查询 API
+4. **可扩展性**: 支持自定义场景扩展
 
-### 1. 时序常量定义
-- **`MOCK_CSI_INTERVAL_MS = 50`**：20 Hz 帧率，与真实 CSI 采集率一致
-- **设计决策**：
-  - 50ms 是 WiFi 标准帧间隔的典型值
-  - 与边缘处理流水线的期望输入率匹配
+---
 
-### 2. HT20 几何定义
-- **`MOCK_N_SUBCARRIERS = 52`**：802.11n HT20 模式的子载波数
-  - 数据子载波：48
-  - 导频子载波：4
-  - 总有效子载波：52
-- **`MOCK_IQ_LEN = 104`**：52 子载波 × 2 字节 (I + Q)
+## 二、功能点目的
 
-### 3. 场景枚举 (`mock_scenario_t`)
-- **标准化场景 ID**：确保测试用例和固件使用一致的标识
-- **元场景 `MOCK_SCENARIO_ALL = 255`**：顺序执行所有场景
-- **场景计数 `MOCK_SCENARIO_COUNT = 10`**：便于循环遍历
+### 2.1 时序参数
+```c
+#define MOCK_CSI_INTERVAL_MS    50   // 20 Hz 采样率
+```
 
-### 4. 状态结构 (`mock_state_t`)
-- **目的**：允许测试框架检查和验证模拟状态
-- **关键字段**：
-  - `frame_count`：验证帧生成数量
-  - `scenario_start_ms`：验证场景切换时机
-  - `person_x`：验证运动轨迹
+**设计考量**:
+- 20 Hz 是 CSI 处理的典型频率
+- 50ms 间隔与真实 WiFi 数据包到达率匹配
+- 足够低以避免 QEMU 性能问题
 
-### 5. 生命周期 API
-- **`mock_csi_init`**：启动指定场景的模拟
-- **`mock_csi_stop`**：清理资源
-- **`mock_csi_get_frame_count`**：验证测试进度
+### 2.2 HT20 子载波几何
+```c
+#define MOCK_N_SUBCARRIERS      52   // OFDM HT20 子载波数
+#define MOCK_IQ_LEN             (MOCK_N_SUBCARRIERS * 2)  // 104 bytes
+```
 
-## 具体技术实现
+**802.11n HT20 子载波布局**:
+```
+总子载波: 64 (FFT 大小)
+数据子载波: 52
+导频子载波: 4
+保护带: 8 (每侧 4 个)
 
-### 场景枚举详解
+索引映射:
+-26 到 -1: 26 个负频率子载波
+0: DC (空)
++1 到 +26: 26 个正频率子载波
+```
 
+### 2.3 测试场景枚举 (`mock_scenario_t`)
 ```c
 typedef enum {
-    MOCK_SCENARIO_EMPTY         = 0,   /* 空房间基线 */
-    MOCK_SCENARIO_STATIC_PERSON = 1,   /* 静态人员生命体征 */
-    MOCK_SCENARIO_WALKING       = 2,   /* 行走运动检测 */
-    MOCK_SCENARIO_FALL          = 3,   /* 跌倒事件 */
-    MOCK_SCENARIO_MULTI_PERSON  = 4,   /* 多人分离 */
-    MOCK_SCENARIO_CHANNEL_SWEEP = 5,   /* 多频扫描 */
-    MOCK_SCENARIO_MAC_FILTER    = 6,   /* MAC 过滤测试 */
-    MOCK_SCENARIO_RING_OVERFLOW = 7,   /* 缓冲区压力测试 */
-    MOCK_SCENARIO_BOUNDARY_RSSI = 8,   /* 信号边界 */
-    MOCK_SCENARIO_ZERO_LENGTH   = 9,   /* 错误处理 */
-    
-    MOCK_SCENARIO_COUNT         = 10,  /* 场景总数 */
-    MOCK_SCENARIO_ALL           = 255  /* 顺序运行所有 */
+    MOCK_SCENARIO_EMPTY         = 0,   // 空房间基线
+    MOCK_SCENARIO_STATIC_PERSON = 1,   // 静态人员呼吸
+    MOCK_SCENARIO_WALKING       = 2,   // 行走人员
+    MOCK_SCENARIO_FALL          = 3,   // 跌倒事件
+    MOCK_SCENARIO_MULTI_PERSON  = 4,   // 多人场景
+    MOCK_SCENARIO_CHANNEL_SWEEP = 5,   // 信道扫描
+    MOCK_SCENARIO_MAC_FILTER    = 6,   // MAC 过滤测试
+    MOCK_SCENARIO_RING_OVERFLOW = 7,   // 环形缓冲区溢出
+    MOCK_SCENARIO_BOUNDARY_RSSI = 8,   // RSSI 边界测试
+    MOCK_SCENARIO_ZERO_LENGTH   = 9,   // 零长度错误
+
+    MOCK_SCENARIO_COUNT         = 10,  // 场景总数
+    MOCK_SCENARIO_ALL           = 255  // 顺序运行所有场景
 } mock_scenario_t;
 ```
 
-**设计决策**：
-- 显式数值赋值确保 ABI 稳定性
-- `MOCK_SCENARIO_ALL` 使用 255 避免与未来场景冲突
-- 场景 0-9 保留给具体场景，255 作为元控制
+**场景分类**:
+| 类别 | 场景 | 测试目标 |
+|------|------|----------|
+| 基线 | EMPTY | 噪声基线校准 |
+| 单人 | STATIC_PERSON, WALKING, FALL | 基本检测算法 |
+| 多人 | MULTI_PERSON | 分离算法 |
+| 系统 | CHANNEL_SWEEP, MAC_FILTER | 系统功能 |
+| 边界 | RING_OVERFLOW, BOUNDARY_RSSI, ZERO_LENGTH | 鲁棒性 |
 
-### 几何常量详解
-
-```c
-/* 时序 */
-#define MOCK_CSI_INTERVAL_MS    50   /* 20 Hz */
-
-/* HT20 子载波几何 */
-#define MOCK_N_SUBCARRIERS      52   /* 802.11n HT20 */
-#define MOCK_IQ_LEN             (MOCK_N_SUBCARRIERS * 2)  /* 104 字节 */
-```
-
-**参考**：
-- 802.11n-2009 标准
-- HT20 模式：20 MHz 信道带宽
-- 子载波间隔：312.5 kHz
-
-### 状态结构设计
-
+### 2.4 状态结构 (`mock_state_t`)
 ```c
 typedef struct {
-    uint8_t  scenario;          /* 当前场景 ID */
-    uint32_t frame_count;       /* 总帧计数 */
-    
-    /* 人员 1 状态 */
-    float    person_x;          /* X 位置 (米) */
-    float    person_speed;      /* 速度 (米/秒) */
-    float    breathing_phase;   /* 呼吸相位 (弧度) */
-    
-    /* 人员 2 状态 (多人场景) */
-    float    person2_x;
-    float    person2_speed;
-    
-    /* 信道扫描 */
-    uint8_t  channel_idx;       /* 当前信道索引 */
-    
-    /* RSSI 边界扫描 */
-    int8_t   rssi_sweep;        /* 当前 RSSI 值 */
-    
-    /* 场景管理 */
-    int64_t  scenario_start_ms; /* 场景开始时间 */
-    uint8_t  all_idx;           /* SCENARIO_ALL 模式索引 */
+    uint8_t  scenario;          // 当前场景 ID
+    uint32_t frame_count;       // 总帧计数
+    float    person_x;          // 人员 X 位置 (米)
+    float    person_speed;      // 移动速度 (m/s)
+    float    breathing_phase;   // 呼吸相位 (弧度)
+    float    person2_x;         // 第二人 X 位置
+    float    person2_speed;     // 第二人速度
+    uint8_t  channel_idx;       // 信道索引
+    int8_t   rssi_sweep;        // RSSI 扫描值
+    int64_t  scenario_start_ms; // 场景开始时间戳
+    uint8_t  all_idx;           // SCENARIO_ALL 模式索引
 } mock_state_t;
 ```
 
-**内存占用**：约 48 字节
+**内存布局**:
+```
+Offset  Field              Size  Alignment
+0       scenario           1     1
+1       (padding)          3     -
+4       frame_count        4     4
+8       person_x           4     4
+12      person_speed       4     4
+16      breathing_phase    4     4
+20      person2_x          4     4
+24      person2_speed      4     4
+28      channel_idx        1     1
+29      rssi_sweep         1     1
+30      (padding)          2     -
+32      scenario_start_ms  8     8
+40      all_idx            1     1
+41      (padding)          3     -
+Total: 44 bytes (对齐到 44)
+```
 
-### API 设计
+### 2.5 API 接口
 
+#### 初始化与启动
 ```c
-/**
- * 初始化并启动模拟 CSI 生成器。
- * 
- * @param scenario  场景 ID (0-9) 或 MOCK_SCENARIO_ALL (255)
- * @return ESP_OK 成功，ESP_ERR_INVALID_STATE 已运行
- */
 esp_err_t mock_csi_init(uint8_t scenario);
+```
+- **参数**: `scenario` - 场景 ID (0-9) 或 255 (ALL)
+- **返回**: `ESP_OK` 成功，`ESP_ERR_INVALID_STATE` 已运行
+- **副作用**: 创建并启动周期性定时器
 
-/**
- * 停止并销毁定时器。
- * 安全调用即使定时器未运行。
- */
+#### 停止
+```c
 void mock_csi_stop(void);
+```
+- **安全**: 可多次调用，无运行时错误
+- **清理**: 停止并删除定时器
 
-/**
- * 获取总帧计数。
- * 用于测试验证。
- */
+#### 状态查询
+```c
 uint32_t mock_csi_get_frame_count(void);
 ```
+- **用途**: 测试验证帧生成数量
+- **线程安全**: 只读访问 `s_state.frame_count`
 
-**设计原则**：
-- 简单生命周期管理（init/stop）
-- 查询接口用于测试断言
-- 无复杂配置，场景参数内聚
+---
 
-## 关键代码路径与文件引用
+## 三、具体技术实现
 
-### 包含关系
+### 3.1 头文件保护
+```c
+#ifndef MOCK_CSI_H
+#define MOCK_CSI_H
+...
+#endif /* MOCK_CSI_H */
+```
 
+### 3.2 C++ 兼容性
+```c
+#ifdef __cplusplus
+extern "C" {
+#endif
+...
+#ifdef __cplusplus
+}
+#endif
+```
+
+### 3.3 依赖头文件
+```c
+#include <stdint.h>     // 固定宽度整数
+#include "esp_err.h"    // ESP-IDF 错误码
+```
+
+---
+
+## 四、关键代码路径与文件引用
+
+### 4.1 文件依赖关系
 ```
 mock_csi.h
-├── <stdint.h>           /* 固定宽度整数 */
-└── esp_err.h            /* ESP 错误码 */
+├── <stdint.h>       // uint8_t, uint32_t, int64_t
+└── "esp_err.h"      // esp_err_t
 ```
 
-### 被包含关系
-
+### 4.2 被引用关系
 ```
-main.c ──────┐
-             ├──→ mock_csi.h
-mock_csi.c ──┘
+mock_csi.h ←──┬── mock_csi.c      // 实现
+              ├── main.c          // 条件包含和初始化
+              └── (其他测试文件)   // 可能直接使用场景枚举
 ```
 
-### 使用模式
-
-**启动特定场景**：
+### 4.3 条件包含模式
+在 `main.c` 中的使用：
 ```c
-esp_err_t ret = mock_csi_init(MOCK_SCENARIO_FALL);
-if (ret != ESP_OK) {
-    ESP_LOGE(TAG, "Mock CSI init failed");
-}
+#ifdef CONFIG_CSI_MOCK_ENABLED
+#include "mock_csi.h"
+#endif
+
+// ...
+
+#ifdef CONFIG_CSI_MOCK_ENABLED
+    mock_csi_init(CONFIG_CSI_MOCK_SCENARIO);
+#else
+    csi_collector_init();
+#endif
 ```
 
-**顺序运行所有场景**：
-```c
-mock_csi_init(MOCK_SCENARIO_ALL);  /* 自动切换场景 */
-```
+---
 
-**验证测试进度**：
-```c
-uint32_t count = mock_csi_get_frame_count();
-TEST_ASSERT_EQUAL(expected_frames, count);
-```
+## 五、依赖与外部交互
 
-## 依赖与外部交互
-
-### 标准库依赖
-
+### 5.1 编译时依赖
 | 头文件 | 用途 |
-|---|---|
-| `<stdint.h>` | `uint8_t`, `uint32_t`, `int64_t` |
+|--------|------|
+| `<stdint.h>` | 固定宽度整数类型 |
+| `"esp_err.h"` | ESP-IDF 错误码 |
 
-### ESP-IDF 依赖
+### 5.2 运行时依赖
+| 模块 | 交互方式 |
+|------|----------|
+| `main.c` | 条件调用 `mock_csi_init()` |
+| `edge_processing.c` | 接收注入的 CSI 帧 |
+| `esp_timer` | 底层定时器驱动 |
 
-| 头文件 | 用途 |
-|---|---|
-| `esp_err.h` | `esp_err_t` 错误码 |
+### 5.3 Kconfig 配置依赖
+```
+CONFIG_CSI_MOCK_ENABLED=y          // 启用 Mock 模块
+CONFIG_CSI_MOCK_SCENARIO=255       // 默认场景 (ALL)
+CONFIG_CSI_MOCK_SCENARIO_DURATION_MS=5000  // 场景时长
+CONFIG_CSI_MOCK_SKIP_WIFI_CONNECT=y // 跳过 WiFi
+```
 
-### 模块间契约
+---
 
-**与 main.c 的契约**：
-- main.c 根据 `CONFIG_CSI_MOCK_SCENARIO` 选择场景
-- 调用 `mock_csi_init()` 启动模拟
-- 在固件生命周期结束时可选调用 `mock_csi_stop()`
+## 六、风险、边界与改进建议
 
-**与测试框架的契约**：
-- 测试用例通过场景 ID 指定测试条件
-- 通过 `mock_csi_get_frame_count()` 验证执行进度
-- 通过检查边缘处理输出来验证数据质量
+### 6.1 已知风险
 
-## 风险、边界与改进建议
+#### R1: 场景 ID 硬编码
+**问题**: 场景编号 0-9 是硬编码的魔法数字  
+**影响**: 添加新场景时需要同步更新所有使用处  
+**建议**: 使用枚举值而非字面量
 
-### 设计风险
+#### R2: SCENARIO_ALL 魔法值
+**问题**: 255 作为 ALL 的标识是魔法数字  
+**建议**: 使用显式枚举或常量
 
-1. **场景 ID 冲突**
-   - 风险：新增场景可能破坏现有测试用例的硬编码 ID
-   - 现状：场景 0-9 已定义，255 为 ALL
-   - 建议：使用场景名称宏而非裸数字
+#### R3: 状态结构暴露
+**问题**: `mock_state_t` 定义在头文件中，但仅内部使用  
+**影响**: 不必要的编译依赖  
+**建议**: 移至 `.c` 文件，头文件仅保留 API
 
-2. **状态结构 ABI**
-   - 风险：`mock_state_t` 变更影响测试工具
-   - 现状：无版本字段
-   - 建议：添加 `struct_version` 字段
+### 6.2 边界条件
 
-3. **浮点 ABI**
-   - 风险：状态中的 `float` 字段在不同平台布局可能不同
-   - 现状：ESP32 使用 IEEE 754 单精度
+| 边界 | 处理 |
+|------|------|
+| 无效场景 ID | 实现中默认使用 EMPTY 场景 |
+| 重复初始化 | 返回错误，不重置状态 |
+| 未初始化查询 | 返回 0（静态变量默认） |
 
-### 边界条件
+### 6.3 改进建议
 
-| 边界 | 定义 | 处理 |
-|---|---|---|
-| 无效场景 ID | > 9 且 != 255 | 实现默认到 EMPTY |
-| 重复初始化 | 定时器已存在 | 返回 ESP_ERR_INVALID_STATE |
-| 未初始化查询 | 调用 get_frame_count | 返回 0 |
-| 场景完成 | ALL 模式所有场景执行完毕 | 停止生成 |
+#### I1: 场景元数据
+```c
+// 建议添加
+typedef struct {
+    const char *name;
+    const char *description;
+    uint32_t expected_duration_ms;
+    uint32_t expected_frames;
+} mock_scenario_info_t;
 
-### 改进建议
+const mock_scenario_info_t* mock_csi_get_scenario_info(uint8_t scenario);
+```
 
-1. **场景元数据**
-   ```c
-   typedef struct {
-       const char *name;
-       const char *description;
-       uint32_t expected_frames;
-       float expected_presence_score;
-   } mock_scenario_meta_t;
-   
-   const mock_scenario_meta_t *mock_csi_get_scenario_meta(uint8_t scenario);
-   ```
+#### I2: 场景组合
+```c
+// 建议添加
+#define MOCK_SCENARIO_QUICK_TEST  0x100  // 快速测试组合
+#define MOCK_SCENARIO_FULL_TEST   0x101  // 完整测试组合
+```
 
-2. **配置扩展**
-   ```c
-   typedef struct {
-       uint8_t scenario;
-       uint16_t interval_ms;      /* 覆盖默认 50ms */
-       uint16_t duration_ms;      /* 覆盖默认持续时间 */
-       float noise_level;         /* 自定义噪声水平 */
-   } mock_csi_config_t;
-   
-   esp_err_t mock_csi_init_ex(const mock_csi_config_t *config);
-   ```
+#### I3: 运行时场景查询
+```c
+// 建议添加
+uint8_t mock_csi_get_current_scenario(void);
+int64_t mock_csi_get_scenario_elapsed_ms(void);
+```
 
-3. **回调接口**
-   ```c
-   typedef void (*mock_csi_callback_t)(const mock_state_t *state);
-   
-   void mock_csi_set_callback(mock_csi_callback_t cb);
-   ```
+#### I4: 自定义场景注册
+```c
+// 建议添加
+typedef void (*mock_generator_fn_t)(uint8_t *iq_buf, uint8_t *channel, int8_t *rssi);
 
-4. **场景组合**
-   ```c
-   /* 支持自定义场景序列 */
-   uint8_t custom_sequence[] = {0, 1, 3, 1, 0};  /* 空→静态→跌倒→静态→空 */
-   mock_csi_init_sequence(custom_sequence, sizeof(custom_sequence));
-   ```
+esp_err_t mock_csi_register_custom(uint8_t scenario_id, mock_generator_fn_t generator);
+```
 
-5. **统计导出**
-   ```c
-   typedef struct {
-       uint32_t frames_generated;
-       uint32_t frames_injected;
-       uint32_t frames_dropped;
-       float avg_generation_time_us;
-   } mock_csi_stats_t;
-   
-   void mock_csi_get_stats(mock_csi_stats_t *stats);
-   ```
+#### I5: 场景参数化
+```c
+// 建议添加
+typedef struct {
+    float breathing_rate_hz;    // 默认 0.25
+    float walking_speed_ms;     // 默认 1.0
+    float room_width_m;         // 默认 6.0
+    float noise_level;          // 默认 3.0
+} mock_scenario_params_t;
 
-### 文档建议
+esp_err_t mock_csi_set_params(const mock_scenario_params_t *params);
+```
 
-1. **场景详细说明**：为每个场景提供物理场景图示
-2. **预期输出**：记录每个场景的边缘处理预期输出
-3. **使用示例**：提供典型测试用例的完整代码
-4. **性能特征**：记录各场景的计算开销
+---
+
+## 七、设计模式
+
+### 7.1 场景模式 (Scenario Pattern)
+将不同测试条件封装为独立场景，支持：
+- 单独测试特定功能
+- 顺序执行全量测试
+- 易于扩展新场景
+
+### 7.2 状态机模式
+`mock_state_t` 记录当前场景状态，支持：
+- 场景切换时重置状态
+- 场景内状态持续累积
+- 时间驱动的场景推进
+
+---
+
+## 八、ADR-061 合规性
+
+| 要求 | 实现状态 |
+|------|----------|
+| 场景枚举定义 | ✓ `mock_scenario_t` |
+| 子载波几何 | ✓ `MOCK_N_SUBCARRIERS`, `MOCK_IQ_LEN` |
+| 状态结构 | ✓ `mock_state_t` |
+| 初始化 API | ✓ `mock_csi_init()` |
+| 停止 API | ✓ `mock_csi_stop()` |
+| 查询 API | ✓ `mock_csi_get_frame_count()` |
+| C++ 兼容 | ✓ `extern "C"` 包裹 |
