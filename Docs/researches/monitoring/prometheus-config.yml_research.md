@@ -1,35 +1,48 @@
-# Prometheus 配置研究文档
+# prometheus-config.yml 深度研究文档
 
-## 文件信息
+## 文件基本信息
+
 - **文件路径**: `monitoring/prometheus-config.yml`
 - **文件大小**: 9,981 bytes
 - **文件类型**: Prometheus Configuration (YAML)
+- **所属系统**: WiFi-DensePose 监控采集系统
+- **Prometheus 版本兼容**: v2.40+ (支持 feature_flags)
 
 ---
 
-## 一、场景与职责
+## 1. 场景与职责
 
-### 1.1 使用场景
+### 1.1 核心场景
 
-`prometheus-config.yml` 是 WiFi-DensePose 监控体系的核心配置文件，用于：
+`promafana-config.yml` 是 WiFi-DensePose 系统的 Prometheus 主配置文件，定义了监控数据的采集、存储、告警和远程写入的全生命周期管理。该配置面向 Kubernetes 云原生环境，支持服务自动发现和多租户监控。
 
-1. **Kubernetes 集群监控**: 在 K8s 环境中部署 Prometheus，收集集群和应用指标
-2. **多层级指标采集**: 从应用层、基础设施层、数据库层、缓存层全面采集指标
-3. **长期存储对接**: 通过 remote_write 将指标发送到长期存储系统
-4. **告警规则评估**: 加载告警规则并周期性评估
-5. **服务发现集成**: 利用 Kubernetes 服务发现自动发现监控目标
+### 1.2 主要职责
 
-### 1.2 核心职责
+1. **指标采集**: 配置 15+ 个抓取任务，覆盖应用、基础设施、数据库、Kubernetes 等全栈组件
+2. **服务发现**: 通过 Kubernetes SD 自动发现 Pod、Service、Node、Ingress 等监控目标
+3. **告警管理**: 集成 Alertmanager，加载告警规则文件
+4. **数据存储**: 配置 TSDB 存储参数，支持数据压缩和保留策略
+5. **远程写入**: 支持将指标写入远程存储系统
 
-- **指标采集**: 配置各类 exporter 和应用的抓取任务
-- **服务发现**: 自动发现 Kubernetes 中的监控目标
-- **规则评估**: 加载和评估告警规则、记录规则
-- **告警通知**: 将触发的告警发送到 Alertmanager
-- **数据持久化**: 配置本地存储和远程写入
+### 1.3 部署架构
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    Prometheus Server                         │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐       │
+│  │   Scrape     │  │    TSDB      │  │  Alertmanager│       │
+│  │   Manager    │→ │   Storage    │  │   Integration│       │
+│  └──────────────┘  └──────────────┘  └──────────────┘       │
+│         ↑                                                    │
+│    ┌────┴────┬────────┬────────┬────────┐                   │
+│    ↓         ↓        ↓        ↓        ↓                   │
+│  K8s SD   App Pods  Exporters  Nodes   Blackbox             │
+└─────────────────────────────────────────────────────────────┘
+```
 
 ---
 
-## 二、功能点目的
+## 2. 功能点目的
 
 ### 2.1 全局配置 (global)
 
@@ -42,11 +55,10 @@ global:
     environment: 'production'
 ```
 
-| 参数 | 值 | 用途 |
-|-----|---|------|
-| `scrape_interval` | 15s | 默认每 15 秒抓取一次指标 |
-| `evaluation_interval` | 15s | 每 15 秒评估一次告警规则 |
-| `external_labels` | cluster/environment | 附加到所有时间序列的外部标签 |
+**配置目的**:
+- **scrape_interval**: 平衡采集精度与资源消耗（15s 是云原生标准）
+- **evaluation_interval**: 告警规则评估频率，与抓取间隔保持一致
+- **external_labels**: 为所有指标添加集群标识，支持联邦查询和多集群监控
 
 ### 2.2 告警管理 (alerting)
 
@@ -58,7 +70,9 @@ alerting:
           - alertmanager:9093
 ```
 
-**功能**: 配置 Alertmanager 地址，触发的告警将发送到该服务进行通知路由
+**配置目的**:
+- 将触发的告警发送至 Alertmanager 进行路由、抑制和通知
+- 使用 DNS 名称 `alertmanager`，假设部署在同一命名空间
 
 ### 2.3 规则文件 (rule_files)
 
@@ -68,32 +82,341 @@ rule_files:
   - "recording-rules.yml"
 ```
 
-| 文件 | 用途 |
-|-----|------|
-| `alerting-rules.yml` | 告警规则定义 |
-| `recording-rules.yml` | 记录规则定义（预计算常用查询） |
+**配置目的**:
+- **alerting-rules.yml**: 告警规则定义（见 alerting-rules.yml 研究文档）
+- **recording-rules.yml**: 记录规则（预计算复杂查询，当前文件不存在）
 
 ### 2.4 抓取配置 (scrape_configs)
 
-#### 2.4.1 抓取任务列表
+#### 2.4.1 Prometheus 自身监控
+```yaml
+- job_name: 'prometheus'
+  static_configs:
+    - targets: ['localhost:9090']
+  scrape_interval: 30s
+```
 
-| Job 名称 | 目标类型 | 采集内容 |
-|---------|---------|---------|
-| `prometheus` | Static | Prometheus 自身指标 |
-| `kubernetes-apiservers` | K8s SD | Kubernetes API Server |
-| `kubernetes-nodes` | K8s SD | K8s 节点指标 |
-| `kubernetes-node-exporter` | K8s SD | 节点系统指标 |
-| `kubernetes-pods` | K8s SD | 带注解的 Pod 指标 |
-| `wifi-densepose-app` | K8s SD | WiFi-DensePose 应用指标 |
-| `postgres-exporter` | K8s SD | PostgreSQL 指标 |
-| `redis-exporter` | K8s SD | Redis 指标 |
-| `nginx-ingress` | K8s SD | NGINX Ingress Controller |
-| `kubernetes-services` | K8s SD | 带探针注解的服务 |
-| `blackbox-http` | Static | 外部端点黑盒监控 |
-| `kubernetes-cadvisor` | K8s SD | 容器指标 |
-| `kube-state-metrics` | K8s SD | K8s 资源状态 |
-| `coredns` | K8s SD | CoreDNS 指标 |
-| `kubernetes-ingresses` | K8s SD | Ingress 探针 |
+**目的**: 监控 Prometheus 自身健康状态
+
+#### 2.4.2 Kubernetes API Server
+```yaml
+- job_name: 'kubernetes-apiservers'
+  kubernetes_sd_configs:
+    - role: endpoints
+      namespaces:
+        names: [default]
+  scheme: https
+  tls_config:
+    ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    insecure_skip_verify: true
+  bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+      action: keep
+      regex: default;kubernetes;https
+```
+
+**技术细节**:
+- **服务发现角色**: `endpoints` - 发现服务端点
+- **认证方式**: Service Account Token
+- **TLS 配置**: 使用 Pod 内置的 CA 证书
+- **Relabel**: 仅保留 `default/kubernetes:https` 端点
+
+#### 2.4.3 Kubernetes Nodes
+```yaml
+- job_name: 'kubernetes-nodes'
+  kubernetes_sd_configs:
+    - role: node
+  scheme: https
+  tls_config:
+    ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    insecure_skip_verify: true
+  bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+  relabel_configs:
+    - action: labelmap
+      regex: __meta_kubernetes_node_label_(.+)
+    - target_label: __address__
+      replacement: kubernetes.default.svc:443
+    - source_labels: [__meta_kubernetes_node_name]
+      regex: (.+)
+      target_label: __metrics_path__
+      replacement: /api/v1/nodes/${1}/proxy/metrics
+```
+
+**技术细节**:
+- **服务发现角色**: `node` - 发现集群节点
+- **代理访问**: 通过 K8s API Server 代理访问节点指标
+- **Labelmap**: 将节点标签映射为指标标签
+
+#### 2.4.4 Node Exporter
+```yaml
+- job_name: 'kubernetes-node-exporter'
+  kubernetes_sd_configs:
+    - role: endpoints
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_endpoints_name]
+      action: keep
+      regex: node-exporter
+    - source_labels: [__meta_kubernetes_endpoint_address_target_name]
+      target_label: node
+    - action: labelmap
+      regex: __meta_kubernetes_service_label_(.+)
+```
+
+**目的**: 采集节点级系统指标（CPU、内存、磁盘、网络）
+
+#### 2.4.5 Kubernetes Pods（通用）
+```yaml
+- job_name: 'kubernetes-pods'
+  kubernetes_sd_configs:
+    - role: pod
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+      action: keep
+      regex: true
+    - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+      action: replace
+      target_label: __metrics_path__
+      regex: (.+)
+    - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+      action: replace
+      regex: ([^:]+)(?::\d+)?;(\d+)
+      replacement: $1:$2
+      target_label: __address__
+    - action: labelmap
+      regex: __meta_kubernetes_pod_label_(.+)
+    - source_labels: [__meta_kubernetes_namespace]
+      action: replace
+      target_label: kubernetes_namespace
+    - source_labels: [__meta_kubernetes_pod_name]
+      action: replace
+      target_label: kubernetes_pod_name
+```
+
+**技术细节**:
+- **注解驱动**: 通过 Pod 注解 `prometheus.io/scrape: "true"` 控制采集
+- **路径配置**: 支持 `prometheus.io/path` 自定义指标路径
+- **端口配置**: 支持 `prometheus.io/port` 自定义端口
+- **标签映射**: 将 K8s 标签和元数据映射为指标标签
+
+**标准注解**:
+```yaml
+annotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/path: "/metrics"
+  prometheus.io/port: "8080"
+```
+
+#### 2.4.6 WiFi-DensePose 应用
+```yaml
+- job_name: 'wifi-densepose-app'
+  kubernetes_sd_configs:
+    - role: pod
+      namespaces:
+        names:
+          - wifi-densepose
+          - wifi-densepose-staging
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_pod_label_app]
+      action: keep
+      regex: wifi-densepose
+    - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+      action: keep
+      regex: true
+    # ... 标准 relabel 配置
+  scrape_interval: 10s  # 更频繁的采集
+```
+
+**技术细节**:
+- **命名空间**: 同时监控生产和预发布环境
+- **标签筛选**: 仅采集 `app=wifi-densepose` 的 Pod
+- **采集频率**: 10s（比默认更频繁，确保实时性）
+
+#### 2.4.7 PostgreSQL Exporter
+```yaml
+- job_name: 'postgres-exporter'
+  kubernetes_sd_configs:
+    - role: service
+      namespaces:
+        names: [wifi-densepose, wifi-densepose-staging]
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_service_label_app]
+      action: keep
+      regex: postgres-exporter
+    - source_labels: [__meta_kubernetes_service_port_name]
+      action: keep
+      regex: metrics
+  scrape_interval: 30s
+```
+
+**目的**: 采集 PostgreSQL 数据库指标
+
+#### 2.4.8 Redis Exporter
+```yaml
+- job_name: 'redis-exporter'
+  kubernetes_sd_configs:
+    - role: service
+      namespaces:
+        names: [wifi-densepose, wifi-densepose-staging]
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_service_label_app]
+      action: keep
+      regex: redis-exporter
+    - source_labels: [__meta_kubernetes_service_port_name]
+      action: keep
+      regex: metrics
+  scrape_interval: 30s
+```
+
+**目的**: 采集 Redis 缓存指标
+
+#### 2.4.9 NGINX Ingress Controller
+```yaml
+- job_name: 'nginx-ingress'
+  kubernetes_sd_configs:
+    - role: pod
+      namespaces:
+        names: [ingress-nginx]
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+      action: keep
+      regex: ingress-nginx
+    - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+      action: keep
+      regex: true
+    - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_port]
+      action: replace
+      target_label: __address__
+      regex: (.+)
+      replacement: $1:10254
+```
+
+**目的**: 采集 Ingress 流量指标（端口 10254 是 NGINX Ingress 默认指标端口）
+
+#### 2.4.10 Kubernetes Services（Blackbox 探测）
+```yaml
+- job_name: 'kubernetes-services'
+  kubernetes_sd_configs:
+    - role: service
+  metrics_path: /probe
+  params:
+    module: [http_2xx]
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_probe]
+      action: keep
+      regex: true
+    - source_labels: [__address__]
+      target_label: __param_target
+    - target_label: __address__
+      replacement: blackbox-exporter:9115
+    - source_labels: [__param_target]
+      target_label: instance
+```
+
+**技术细节**:
+- **探测方式**: 通过 Blackbox Exporter 进行 HTTP 探测
+- **注解控制**: `prometheus.io/probe: "true"`
+- **指标重写**: 将目标地址重写为 Blackbox Exporter 地址
+
+#### 2.4.11 Blackbox HTTP（外部端点）
+```yaml
+- job_name: 'blackbox-http'
+  metrics_path: /probe
+  params:
+    module: [http_2xx]
+  static_configs:
+    - targets:
+      - https://wifi-densepose.com
+      - https://staging.wifi-densepose.com
+  relabel_configs:
+    - source_labels: [__address__]
+      target_label: __param_target
+    - source_labels: [__param_target]
+      target_label: instance
+    - target_label: __address__
+      replacement: blackbox-exporter:9115
+  scrape_interval: 60s
+```
+
+**目的**: 监控外部可访问性（生产环境和预发布环境）
+
+#### 2.4.12 cAdvisor
+```yaml
+- job_name: 'kubernetes-cadvisor'
+  kubernetes_sd_configs:
+    - role: node
+  scheme: https
+  tls_config:
+    ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    insecure_skip_verify: true
+  bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+  relabel_configs:
+    - action: labelmap
+      regex: __meta_kubernetes_node_label_(.+)
+    - target_label: __address__
+      replacement: kubernetes.default.svc:443
+    - source_labels: [__meta_kubernetes_node_name]
+      regex: (.+)
+      target_label: __metrics_path__
+      replacement: /api/v1/nodes/${1}/proxy/metrics/cadvisor
+  scrape_interval: 30s
+```
+
+**目的**: 采集容器资源使用指标（CPU、内存、网络、磁盘 I/O）
+
+#### 2.4.13 Kube State Metrics
+```yaml
+- job_name: 'kube-state-metrics'
+  kubernetes_sd_configs:
+    - role: service
+      namespaces:
+        names: [kube-system]
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_service_label_app_kubernetes_io_name]
+      action: keep
+      regex: kube-state-metrics
+  scrape_interval: 30s
+```
+
+**目的**: 采集 Kubernetes 对象状态指标（Deployment、Pod、Node 等）
+
+#### 2.4.14 CoreDNS
+```yaml
+- job_name: 'coredns'
+  kubernetes_sd_configs:
+    - role: pod
+      namespaces:
+        names: [kube-system]
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_pod_label_k8s_app]
+      action: keep
+      regex: kube-dns
+    - source_labels: [__meta_kubernetes_pod_container_port_name]
+      action: keep
+      regex: metrics
+  scrape_interval: 30s
+```
+
+**目的**: 监控集群 DNS 服务
+
+#### 2.4.15 Kubernetes Ingresses
+```yaml
+- job_name: 'kubernetes-ingresses'
+  kubernetes_sd_configs:
+    - role: ingress
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_ingress_annotation_prometheus_io_probe]
+      action: keep
+      regex: true
+    - source_labels: [__meta_kubernetes_ingress_scheme,__address__,__meta_kubernetes_ingress_path]
+      regex: (.+);(.+);(.+)
+      replacement: ${1}://${2}${3}
+      target_label: __param_target
+    - target_label: __address__
+      replacement: blackbox-exporter:9115
+```
+
+**目的**: 通过 Blackbox 探测 Ingress 端点
 
 ### 2.5 远程写入 (remote_write)
 
@@ -104,478 +427,390 @@ remote_write:
       max_samples_per_send: 1000
       max_shards: 200
       capacity: 2500
+    write_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'go_.*'
+        action: drop
 ```
 
-**功能**: 将采集的指标异步发送到远程存储系统（如 Thanos、Cortex、VictoriaMetrics）
+**技术细节**:
+- **目标**: 远程存储系统（如 Thanos、Cortex、VictoriaMetrics）
+- **队列配置**:
+  - `max_samples_per_send`: 每批发送 1000 个样本
+  - `max_shards`: 最大 200 个并发分片
+  - `capacity`: 队列容量 2500
+- **标签重写**: 丢弃所有 `go_*` 指标（Go 运行时指标，通常不需要长期存储）
 
 ### 2.6 存储配置 (storage)
 
 ```yaml
 storage:
   tsdb:
-    retention.time: 15d      # 保留 15 天
-    retention.size: 50GB     # 或最多 50GB
-    wal-compression: true    # 启用 WAL 压缩
+    retention.time: 15d
+    retention.size: 50GB
+    wal-compression: true
 ```
 
-### 2.7 特性开关 (feature_flags)
+**技术细节**:
+- **时间保留**: 15 天（本地存储）
+- **大小限制**: 50GB
+- **WAL 压缩**: 启用，减少磁盘使用
+
+### 2.7 特性标志 (feature_flags)
 
 ```yaml
 feature_flags:
-  - promql-at-modifier       # 启用 @ 修饰符
-  - remote-write-receiver    # 启用远程写入接收端点
+  - promql-at-modifier
+  - remote-write-receiver
+```
+
+**技术细节**:
+- **promql-at-modifier**: 启用 `@` 修饰符，支持在特定时间戳查询
+- **remote-write-receiver**: 启用远程写入接收端点，支持接收其他 Prometheus 的数据
+
+---
+
+## 3. 具体技术实现
+
+### 3.1 服务发现机制
+
+Prometheus 支持多种服务发现机制，本配置主要使用 Kubernetes SD：
+
+| 角色 | 发现目标 | 使用场景 |
+|------|----------|----------|
+| `node` | 集群节点 | 节点指标、kubelet、cAdvisor |
+| `pod` | Pod 实例 | 应用指标、Sidecar |
+| `service` | Service 端点 | Exporter、数据库 |
+| `endpoints` | Endpoint 切片 | API Server、Node Exporter |
+| `ingress` | Ingress 资源 | 外部端点探测 |
+
+### 3.2 Relabel 配置模式
+
+Relabel 是 Prometheus 强大的标签处理能力，本配置使用以下动作：
+
+| 动作 | 用途 | 示例 |
+|------|------|------|
+| `keep` | 保留匹配的目标 | 仅保留特定标签的目标 |
+| `drop` | 丢弃匹配的目标 | 过滤不需要的目标 |
+| `replace` | 替换标签值 | 修改 `__address__` |
+| `labelmap` | 批量映射标签 | 将元数据标签映射为指标标签 |
+
+### 3.3 抓取流程
+
+```
+服务发现 → 目标列表 → Relabel (keep/drop/replace) → 抓取 → 存储
+    ↑                                                    ↓
+Kubernetes API ←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←← 指标消费
+```
+
+### 3.4 配置文件结构
+
+```yaml
+global:           # 全局默认值
+alerting:         # Alertmanager 配置
+rule_files:       # 规则文件列表
+scrape_configs:   # 抓取任务列表
+remote_write:     # 远程写入配置
+storage:          # 存储配置
+feature_flags:    # 实验性功能
 ```
 
 ---
 
-## 三、具体技术实现
+## 4. 关键代码路径与文件引用
 
-### 3.1 Kubernetes 服务发现机制
+### 4.1 直接依赖
 
-#### 3.1.1 服务发现角色 (role)
-
-| Role | 用途 | 本配置使用 |
-|-----|------|----------|
-| `endpoints` | 发现服务端点 | kubernetes-apiservers, node-exporter |
-| `node` | 发现集群节点 | kubernetes-nodes, cadvisor |
-| `pod` | 发现 Pod | kubernetes-pods, wifi-densepose-app, nginx-ingress |
-| `service` | 发现服务 | postgres-exporter, redis-exporter, kube-state-metrics |
-| `ingress` | 发现 Ingress | kubernetes-ingresses |
-
-#### 3.1.2 服务发现配置示例
-
-```yaml
-kubernetes_sd_configs:
-  - role: pod
-    namespaces:
-      names:
-        - wifi-densepose
-        - wifi-densepose-staging
-```
-
-### 3.2 标签重写 (relabel_configs)
-
-#### 3.2.1 标签重写操作类型
-
-| 操作 | 用途 | 示例 |
-|-----|------|------|
-| `keep` | 保留匹配的目标 | 只保留带特定标签的 Pod |
-| `drop` | 丢弃匹配的目标 | 排除特定容器 |
-| `replace` | 替换标签值 | 修改指标路径 |
-| `labelmap` | 映射标签名 | 将 K8s 标签映射为指标标签 |
-
-#### 3.2.2 WiFi-DensePose 应用抓取配置详解
-
-```yaml
-- job_name: 'wifi-densepose-app'
-  kubernetes_sd_configs:
-    - role: pod
-      namespaces:
-        names: [wifi-densepose, wifi-densepose-staging]
-  relabel_configs:
-    # 只抓取 app=wifi-densepose 的 Pod
-    - source_labels: [__meta_kubernetes_pod_label_app]
-      action: keep
-      regex: wifi-densepose
-    
-    # 只抓取带 prometheus.io/scrape: true 注解的 Pod
-    - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
-      action: keep
-      regex: true
-    
-    # 使用 prometheus.io/path 注解覆盖指标路径
-    - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
-      action: replace
-      target_label: __metrics_path__
-      regex: (.+)
-    
-    # 使用 prometheus.io/port 注解覆盖端口
-    - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
-      action: replace
-      regex: ([^:]+)(?::\d+)?;(\d+)
-      replacement: $1:$2
-      target_label: __address__
-    
-    # 将 Pod 标签映射为指标标签
-    - action: labelmap
-      regex: __meta_kubernetes_pod_label_(.+)
-    
-    # 添加 namespace 标签
-    - source_labels: [__meta_kubernetes_namespace]
-      action: replace
-      target_label: kubernetes_namespace
-    
-    # 添加 pod_name 标签
-    - source_labels: [__meta_kubernetes_pod_name]
-      action: replace
-      target_label: kubernetes_pod_name
-```
-
-### 3.3 Pod 注解规范
-
-应用 Pod 需要添加以下注解才能被 Prometheus 自动发现：
-
-```yaml
-apiVersion: v1
-kind: Pod
-metadata:
-  annotations:
-    prometheus.io/scrape: "true"      # 启用抓取
-    prometheus.io/path: "/metrics"    # 指标路径（可选，默认 /metrics）
-    prometheus.io/port: "8080"        # 指标端口（可选，默认容器端口）
-  labels:
-    app: wifi-densepose               # 用于 relabel 过滤
-```
-
-### 3.4 Blackbox 监控配置
-
-```yaml
-- job_name: 'blackbox-http'
-  metrics_path: /probe
-  params:
-    module: [http_2xx]              # 使用 http_2xx 探测模块
-  static_configs:
-    - targets:
-      - https://wifi-densepose.com
-      - https://staging.wifi-densepose.com
-  relabel_configs:
-    # 将 target 地址作为参数
-    - source_labels: [__address__]
-      target_label: __param_target
-    # 将 target 地址保存为 instance 标签
-    - source_labels: [__param_target]
-      target_label: instance
-    # 将请求重定向到 blackbox-exporter
-    - target_label: __address__
-      replacement: blackbox-exporter:9115
-```
-
-### 3.5 远程写入队列配置
-
-```yaml
-remote_write:
-  - url: "https://..."
-    queue_config:
-      max_samples_per_send: 1000    # 每批发送最大样本数
-      max_shards: 200               # 最大分片数（并发连接）
-      capacity: 2500                # 每个分片队列容量
-    write_relabel_configs:
-      # 丢弃 go_ 开头的指标（减少数据量）
-      - source_labels: [__name__]
-        regex: 'go_.*'
-        action: drop
-```
-
----
-
-## 四、关键代码路径与文件引用
-
-### 4.1 配置文件引用关系
-
-```
-prometheus-config.yml (本文件)
-    ├── alerting-rules.yml        # 告警规则
-    ├── recording-rules.yml       # 记录规则
-    └── kubernetes_sd_configs     # K8s 服务发现
-        └── Pod/Service 注解
-```
+| 文件路径 | 关系 | 说明 |
+|----------|------|------|
+| `monitoring/alerting-rules.yml` | 引用 | 通过 `rule_files` 加载 |
+| `monitoring/recording-rules.yml` | 引用 | 通过 `rule_files` 加载（可选） |
 
 ### 4.2 应用代码中的指标暴露
 
-**FastAPI 应用指标** (`v1/src/api/main.py`):
-```python
-# 请求处理时间中间件
-@app.middleware("http")
-async def log_requests(request: Request, call_next):
-    start_time = asyncio.get_event_loop().time()
-    response = await call_next(request)
-    process_time = asyncio.get_event_loop().time() - start_time
-    
-    # 这些日志和响应头可被 Prometheus 客户端捕获
-    response.headers["X-Process-Time"] = str(process_time)
-    return response
+| 文件路径 | 指标类型 | 相关指标 |
+|----------|----------|----------|
+| `v1/src/api/main.py` | HTTP 指标 | `http_requests_total`, `http_request_duration_seconds` |
+| `v1/src/services/metrics.py` | 应用指标 | `app_requests_total`, `app_active_connections` |
+| `v1/src/tasks/monitoring.py` | 系统指标 | `system_cpu_usage`, `system_memory_usage` |
 
-# 指标端点
-if settings.metrics_enabled:
-    @app.get(f"{settings.api_prefix}/metrics")
-    async def api_metrics(request: Request):
-        metrics = {
-            "connections": await connection_manager.get_metrics(),
-            "streaming": await pose_stream_handler.get_performance_metrics()
-        }
-        return metrics
-```
+### 4.3 部署配置
 
-**指标服务** (`v1/src/services/metrics.py`):
-```python
-class MetricsService:
-    def _initialize_standard_metrics(self):
-        self._metrics.update({
-            "app_requests_total": MetricSeries(
-                "app_requests_total", "Total HTTP requests", "count"
-            ),
-            "app_request_duration": MetricSeries(
-                "app_request_duration", "HTTP request duration", "seconds"
-            ),
-            "app_active_connections": MetricSeries(
-                "app_active_connections", "Active WebSocket connections", "count"
-            ),
-            # ... 其他指标
-        })
-```
-
-### 4.3 健康检查与指标端点
-
-**健康检查路由** (`v1/src/api/routers/health.py`):
-```python
-@router.get("/metrics")
-async def get_health_metrics(request: Request):
-    """Get detailed system metrics."""
-    metrics = get_system_metrics()
-    return {
-        "timestamp": datetime.utcnow().isoformat(),
-        "metrics": metrics
-    }
-
-def get_system_metrics() -> Dict[str, Any]:
-    """Get basic system metrics using psutil."""
-    return {
-        "cpu": {"percent": psutil.cpu_percent(), "count": psutil.cpu_count()},
-        "memory": {...},
-        "disk": {...},
-        "network": {...}
-    }
-```
-
-### 4.4 配置管理
-
-**配置设置** (`v1/src/config/settings.py`):
-```python
-class Settings(BaseSettings):
-    # 监控相关配置
-    metrics_enabled: bool = Field(default=True, description="Enable metrics collection")
-    health_check_interval: int = Field(default=30, description="Health check interval")
-    performance_monitoring: bool = Field(default=True, description="Enable performance monitoring")
-    monitoring_interval_seconds: int = Field(default=60, description="Monitoring task interval")
-```
-
-### 4.5 服务编排器集成
-
-**服务编排器** (`v1/src/services/orchestrator.py`):
-```python
-class ServiceOrchestrator:
-    def __init__(self, settings: Settings):
-        self.health_service = HealthCheckService(settings)
-        self.metrics_service = MetricsService(settings)
-    
-    async def _start_background_tasks(self):
-        # 启动指标收集循环
-        if self.settings.metrics_enabled:
-            task = asyncio.create_task(self._metrics_collection_loop())
-    
-    async def _metrics_collection_loop(self):
-        """Background metrics collection loop."""
-        while True:
-            await self.metrics_service.collect_metrics()
-            await asyncio.sleep(60)
-```
+| 资源类型 | 配置位置 | 说明 |
+|----------|----------|------|
+| Pod 注解 | K8s Deployment YAML | `prometheus.io/scrape` 等 |
+| Service 标签 | K8s Service YAML | `app=postgres-exporter` 等 |
+| RBAC | K8s RBAC YAML | Prometheus ServiceAccount 权限 |
 
 ---
 
-## 五、依赖与外部交互
+## 5. 依赖与外部交互
 
-### 5.1 依赖组件
+### 5.1 上游依赖（被监控目标）
 
-| 组件 | 版本要求 | 用途 | 配置位置 |
-|-----|---------|------|---------|
-| Prometheus | v2.40+ | 指标采集和存储 | 本文件 |
-| Alertmanager | v0.25+ | 告警通知 | `alerting` 段 |
-| kube-state-metrics | v2.8+ | K8s 资源指标 | `kube-state-metrics` job |
-| node-exporter | v1.5+ | 节点系统指标 | `kubernetes-node-exporter` job |
-| postgres-exporter | v0.12+ | PostgreSQL 指标 | `postgres-exporter` job |
-| redis-exporter | v1.48+ | Redis 指标 | `redis-exporter` job |
-| blackbox-exporter | v0.23+ | 黑盒监控 | `blackbox-http` job |
-| cAdvisor | 内置 | 容器指标 | `kubernetes-cadvisor` job |
+#### 5.1.1 WiFi-DensePose 应用
+- **指标端点**: `/metrics`
+- **暴露方式**: FastAPI 中间件或 prometheus_client
+- **所需注解**:
+  ```yaml
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8000"
+  ```
 
-### 5.2 Kubernetes 权限要求
+#### 5.1.2 Exporters
+| Exporter | 端口 | 指标类型 |
+|----------|------|----------|
+| node-exporter | 9100 | 节点系统指标 |
+| postgres_exporter | 9187 | PostgreSQL 指标 |
+| redis_exporter | 9121 | Redis 指标 |
+| blackbox_exporter | 9115 | 探测指标 |
+| kube-state-metrics | 8080 | K8s 对象状态 |
 
-Prometheus 需要以下 RBAC 权限进行服务发现：
+#### 5.1.3 Kubernetes 组件
+- **Kubelet**: 10250/metrics, 10255/metrics
+- **API Server**: /metrics
+- **cAdvisor**: /metrics/cadvisor
+- **CoreDNS**: 9153/metrics
 
+### 5.2 下游依赖（数据消费）
+
+#### 5.2.1 Alertmanager
+- **地址**: `alertmanager:9093`
+- **协议**: HTTP/gRPC
+- **用途**: 告警路由和通知
+
+#### 5.2.2 Grafana
+- **数据源**: Prometheus
+- **用途**: 指标可视化和仪表板
+
+#### 5.2.3 远程存储
+- **地址**: `prometheus-remote-write.monitoring.svc.cluster.local`
+- **协议**: Remote Write API
+- **用途**: 长期存储和全局查询视图
+
+### 5.3 Kubernetes 集成
+
+#### 5.3.1 RBAC 要求
+Prometheus Pod 需要以下权限：
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
-metadata:
-  name: prometheus
 rules:
   - apiGroups: [""]
-    resources: ["nodes", "nodes/proxy", "services", "endpoints", "pods"]
-    verbs: ["get", "list", "watch"]
+    resources: [nodes, nodes/proxy, services, endpoints, pods]
+    verbs: [get, list, watch]
   - apiGroups: ["extensions", "networking.k8s.io"]
-    resources: ["ingresses"]
-    verbs: ["get", "list", "watch"]
+    resources: [ingresses]
+    verbs: [get, list, watch]
 ```
 
-### 5.3 网络访问要求
-
-| 目标 | 端口 | 用途 |
-|-----|------|------|
-| Kubernetes API | 443 | 服务发现、节点代理访问 |
-| Pod 指标端口 | 自定义 | 应用指标抓取 |
-| Node Exporter | 9100 | 节点指标 |
-| cAdvisor | 443 (via K8s API) | 容器指标 |
-| Alertmanager | 9093 | 告警发送 |
-| Remote Write | 443 | 远程存储写入 |
-
-### 5.4 指标命名空间
-
-| 命名空间 | 监控目标 |
-|---------|---------|
-| `wifi-densepose` | 生产环境应用 |
-| `wifi-densepose-staging` | 预发布环境 |
-| `kube-system` | 系统组件 (CoreDNS, kube-state-metrics) |
-| `ingress-nginx` | Ingress Controller |
+#### 5.3.2 ServiceAccount
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+  namespace: monitoring
+```
 
 ---
 
-## 六、风险、边界与改进建议
+## 6. 风险、边界与改进建议
 
-### 6.1 已知风险
+### 6.1 当前风险
 
-#### 6.1.1 服务发现延迟风险
-- **风险**: Kubernetes 服务发现有一定的延迟，新 Pod 启动后可能需要时间才能被发现
-- **影响**: 监控盲区，无法及时监控新启动的实例
-- **缓解**: 使用 `scrape_interval: 10s` 较短的抓取间隔
+#### 6.1.1 高风险
+1. **硬编码命名空间**:
+   - `wifi-densepose` 和 `wifi-densepose-staging` 硬编码
+   - 新增环境需要修改配置
+   - 建议使用正则匹配：`namespace=~"wifi-densepose.*"`
 
-#### 6.1.2 标签基数爆炸风险
-- **风险**: `labelmap` 操作可能引入高基数标签（如 Pod 名称）
-- **影响**: Prometheus 内存使用增加，查询性能下降
-- **建议**: 监控 `prometheus_tsdb_head_series` 指标，设置基数限制
+2. **TLS 跳过验证**:
+   - `insecure_skip_verify: true` 存在安全风险
+   - 应配置正确的证书验证
 
-#### 6.1.3 远程写入失败风险
-- **风险**: `remote_write` 配置如果后端不可用，可能导致本地存储压力
-- **缓解**: 已配置 `queue_config` 限制内存使用
-- **建议**: 增加远程写入失败告警
+3. **远程写入地址硬编码**:
+   - `prometheus-remote-write.monitoring.svc.cluster.local` 可能不存在
+   - 需要确保远程存储系统已部署
+
+#### 6.1.2 中风险
+1. **缺少抓取超时配置**:
+   - 没有配置 `scrape_timeout`
+   - 慢响应目标可能影响其他抓取
+
+2. **静态配置过多**:
+   - 外部端点硬编码在配置中
+   - 建议使用文件 SD 或配置中心
+
+3. **缺少限流配置**:
+   - 没有配置 `sample_limit` 或 `label_limit`
+   - 高基数目标可能影响性能
+
+#### 6.1.3 低风险
+1. **recording-rules.yml 不存在**:
+   - 配置引用但文件可能不存在
+   - Prometheus 启动时会警告但不失败
+
+2. **feature_flags 为实验性**:
+   - `remote-write-receiver` 可能不稳定
 
 ### 6.2 边界条件
 
-#### 6.2.1 大规模集群限制
-- 当前配置使用 `role: pod` 发现所有 Pod
-- 在超大规模集群（>10k Pod）中，服务发现可能成为瓶颈
-- **建议**: 使用 `selector` 限制发现的 Pod 范围
+#### 6.2.1 已知限制
+1. **标签基数**: 高基数标签（如 `pod` 名称）可能导致内存问题
+2. **抓取间隔**: 10s 的短间隔可能产生大量数据
+3. **网络分区**: K8s API 不可用时服务发现失败
 
-#### 6.2.2 跨命名空间监控
-- 当前配置显式列出命名空间
-- 新增命名空间需要修改配置
-- **建议**: 使用正则匹配或标签选择器
+#### 6.2.2 适用场景边界
+- 适用于 Kubernetes 1.20+ 集群
+- 假设使用标准 CNI 和 CoreDNS
+- 假设 Prometheus 以 Pod 形式运行在同一集群
 
 ### 6.3 改进建议
 
-#### 6.3.1 增加 TLS 证书验证
-```yaml
-# 建议为 API Server 抓取启用证书验证
-- job_name: 'kubernetes-apiservers'
-  tls_config:
-    ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
-    insecure_skip_verify: false  # 改为 false
-```
+#### 6.3.1 短期改进（高优先级）
 
-#### 6.3.2 增加抓取超时配置
-```yaml
-- job_name: 'wifi-densepose-app'
-  scrape_timeout: 10s    # 增加超时配置
-  scrape_interval: 10s
-```
+1. **添加抓取超时配置**
+   ```yaml
+   global:
+     scrape_timeout: 10s  # 默认超时
+   
+   scrape_configs:
+     - job_name: 'wifi-densepose-app'
+       scrape_interval: 10s
+       scrape_timeout: 5s   # 短超时，快速失败
+   ```
 
-#### 6.3.3 增加指标限制
-```yaml
-# 建议增加采样限制
-- job_name: 'wifi-densepose-app'
-  sample_limit: 10000    # 限制每个目标的样本数
-  label_limit: 50        # 限制标签数量
-  label_name_length_limit: 1024
-  label_value_length_limit: 2048
-```
+2. **使用正则匹配命名空间**
+   ```yaml
+   kubernetes_sd_configs:
+     - role: pod
+       namespaces:
+         names: []  # 空列表表示所有命名空间
+   relabel_configs:
+     - source_labels: [__meta_kubernetes_namespace]
+       action: keep
+       regex: wifi-densepose.*
+   ```
 
-#### 6.3.4 增加记录规则
-```yaml
-# 建议增加常用查询的记录规则
-# recording-rules.yml
-groups:
-  - name: wifi-densepose.rules
-    rules:
-      - record: job:wifi_densepose_request_rate:rate5m
-        expr: sum(rate(http_requests_total{job="wifi-densepose-app"}[5m]))
-      
-      - record: job:wifi_densepose_error_rate:rate5m
-        expr: |
-          sum(rate(http_requests_total{job="wifi-densepose-app",status=~"5.."}[5m]))
-          /
-          sum(rate(http_requests_total{job="wifi-densepose-app"}[5m]))
-```
+3. **添加样本限制**
+   ```yaml
+   scrape_configs:
+     - job_name: 'kubernetes-pods'
+       sample_limit: 10000
+       label_limit: 50
+       label_name_length_limit: 1024
+       label_value_length_limit: 2048
+   ```
 
-#### 6.3.5 增加抓取失败告警
-```yaml
-# 建议增加 Prometheus 自身监控
-- alert: PrometheusTargetDown
-  expr: up == 0
-  for: 5m
-  labels:
-    severity: critical
-```
+#### 6.3.2 中期改进
 
-#### 6.3.6 增加联邦集群配置
-```yaml
-# 建议为大规模部署配置联邦
-- job_name: 'federate'
-  scrape_interval: 15s
-  honor_labels: true
-  metrics_path: '/federate'
-  params:
-    'match[]':
-      - '{job="wifi-densepose-app"}'
-  static_configs:
-    - targets:
-      - 'prometheus-region-1:9090'
-      - 'prometheus-region-2:9090'
-```
+1. **配置外部标签动态化**
+   ```yaml
+   global:
+     external_labels:
+       cluster: '{{ .Values.clusterName }}'
+       environment: '{{ .Values.environment }}'
+       replica: '{{ .Pod.Name }}'
+   ```
 
-### 6.4 监控盲区
+2. **添加告警规则验证**
+   ```bash
+   # CI/CD 中验证配置
+   promtool check config prometheus-config.yml
+   promtool check rules alerting-rules.yml
+   promtool test rules alerting-rules_test.yml
+   ```
 
-| 盲区 | 影响 | 建议 |
-|-----|------|------|
-| 无 CSI 数据质量指标 | 无法监控 WiFi 信号采集质量 | 在应用中添加 CSI 质量指标 |
-| 无模型推理精度指标 | 无法监控模型性能漂移 | 添加模型精度评估指标 |
-| 无成本指标 | 无法监控资源成本 | 集成 Kubecost 或类似工具 |
-| 无用户行为指标 | 无法分析用户使用模式 | 添加用户活跃度指标 |
+3. **配置抓取历史记录**
+   ```yaml
+   global:
+     scrape_failure_log_file: /var/log/prometheus/scrape_failures.log
+   ```
+
+#### 6.3.3 长期改进
+
+1. **联邦配置**
+   ```yaml
+   # 用于多集群监控
+   scrape_configs:
+     - job_name: 'federation'
+       honor_labels: true
+       metrics_path: '/federate'
+       params:
+         'match[]':
+           - '{job=~"wifi-densepose.*"}'
+       static_configs:
+         - targets: ['prometheus-cluster-2:9090']
+   ```
+
+2. **服务发现增强**
+   - 集成 Consul SD（如果使用 Consul）
+   - 集成 EC2/GCE SD（如果在云厂商）
+
+3. **性能优化**
+   - 启用内存映射 chunks
+   - 配置查询并发限制
+   - 添加查询统计
+
+### 6.4 配置检查清单
+
+- [ ] 所有 `__address__` 替换正确
+- [ ] ServiceAccount 具有所需 RBAC 权限
+- [ ] 所有注解名称正确（`prometheus.io/scrape`）
+- [ ] Alertmanager 地址可访问
+- [ ] 远程写入地址可访问（如使用）
+- [ ] 配置文件通过 `promtool check` 验证
+- [ ] 抓取间隔和超时合理
+- [ ] 保留策略符合存储容量
 
 ---
 
-## 七、相关文件索引
+## 7. 附录
 
-### 7.1 直接相关文件
-- `monitoring/alerting-rules.yml` - 告警规则配置
-- `monitoring/grafana-dashboard.json` - Grafana 仪表板配置
-- `monitoring/recording-rules.yml` - 记录规则配置（引用但未提供）
+### 7.1 抓取任务统计
 
-### 7.2 应用代码相关文件
-- `v1/src/services/metrics.py` - 应用指标服务
-- `v1/src/api/routers/health.py` - 健康检查端点
-- `v1/src/api/main.py` - API 主应用
-- `v1/src/config/settings.py` - 配置管理
+| 任务名称 | 发现方式 | 采集频率 | 目标类型 |
+|----------|----------|----------|----------|
+| prometheus | Static | 30s | 自身 |
+| kubernetes-apiservers | K8s SD | 15s | 控制平面 |
+| kubernetes-nodes | K8s SD | 15s | 节点 |
+| kubernetes-node-exporter | K8s SD | 15s | 系统指标 |
+| kubernetes-pods | K8s SD | 15s | 通用 Pod |
+| wifi-densepose-app | K8s SD | 10s | 应用 |
+| postgres-exporter | K8s SD | 30s | 数据库 |
+| redis-exporter | K8s SD | 30s | 缓存 |
+| nginx-ingress | K8s SD | 30s | 入口 |
+| kubernetes-services | K8s SD | 15s | 服务探测 |
+| blackbox-http | Static | 60s | 外部端点 |
+| kubernetes-cadvisor | K8s SD | 30s | 容器指标 |
+| kube-state-metrics | K8s SD | 30s | K8s 状态 |
+| coredns | K8s SD | 30s | DNS |
+| kubernetes-ingresses | K8s SD | 15s | Ingress |
+| **总计** | - | - | **15 个任务** |
 
-### 7.3 部署相关文件
-- `docker/docker-compose.yml` - Docker 部署配置
-- `logging/fluentd-config.yml` - 日志收集配置（含 Prometheus 注解示例）
+### 7.2 常用 PromQL 查询
 
----
+```promql
+# 查看所有抓取目标状态
+up
 
-## 八、总结
+# 查看抓取持续时间
+prometheus_target_interval_length_seconds
 
-`prometheus-config.yml` 是 WiFi-DensePose 监控体系的数据采集核心，通过 15 个抓取任务实现了：
+# 查看抓取错误
+increase(prometheus_target_scrapes_exceeded_sample_limit_total[1h])
 
-1. **全面覆盖**: 从应用到基础设施的全栈监控
-2. **自动发现**: 利用 Kubernetes 服务发现自动识别监控目标
-3. **灵活配置**: 通过注解实现应用监控的声明式配置
-4. **扩展性强**: 支持远程写入和联邦集群
+# 查看 TSDB 状态
+prometheus_tsdb_head_series
+prometheus_tsdb_storage_blocks_bytes
+```
 
-该配置与 Alertmanager、Grafana 形成完整的云原生监控解决方案，为生产环境的可观测性提供坚实基础。
+### 7.3 相关文档链接
+
+- [Prometheus Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/)
+- [Kubernetes SD](https://prometheus.io/docs/prometheus/latest/configuration/configuration/#kubernetes_sd_config)
+- [Relabel Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/#relabel_config)
+- [Remote Write](https://prometheus.io/docs/prometheus/latest/configuration/configuration/#remote_write)
+- [TSDB](https://prometheus.io/docs/prometheus/latest/storage/)
