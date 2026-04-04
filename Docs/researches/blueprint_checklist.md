@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 06:16:41 +0800
+Generated at: 2026-04-05 06:16:46 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -463,14 +463,14 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-memory/src/longitudinal.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-memory/src/persistence.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-memory/src/session.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-memory/src/store.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-memory/src/store.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-mincut/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-mincut/benches/benchmarks.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-mincut/src/benchmark.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-mincut/src/coherence.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-mincut/src/dynamic.rs
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-mincut/src/lib.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-mincut/src/multiway.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-mincut/src/multiway.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-mincut/src/normalized.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-mincut/src/spectral_cut.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-mincut/src/stoer_wagner.rs
@@ -491,9 +491,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-signal/src/lib.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-signal/src/preprocessing.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-signal/src/spectral.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-viz/Cargo.toml
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-viz/Cargo.toml
 - [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-viz/src/animation.rs
-- [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-viz/src/ascii.rs
+- [x] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-viz/src/ascii.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-viz/src/colormap.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-viz/src/export.rs
 - [ ] [FILE] rust-port/wifi-densepose-rs/crates/ruv-neural/ruv-neural-viz/src/layout.rs
