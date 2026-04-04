@@ -1,389 +1,329 @@
-# DIR Research: rust-port/wifi-densepose-rs/.claude-flow/metrics
+# 研究文档: rust-port/wifi-densepose-rs/.claude-flow/metrics
+
+## 执行器信息
+- **executor**: kimi
+- **model**: k2p5
+- **研究目标**: `/home/sansha/Github/RuView/rust-port/wifi-densepose-rs/.claude-flow/metrics`
+- **文档生成时间**: 2026-04-05
+
+---
 
 ## 1. 场景与职责
 
 ### 1.1 目录定位
+`rust-port/wifi-densepose-rs/.claude-flow/metrics` 是 Claude Flow V3 智能开发工作流系统在 **wifi-densepose-rs** Rust 项目中的指标收集与持久化子目录。该目录属于 Claude Flow 的本地状态存储体系，用于记录代码库映射、模式整合、工作流统计等元数据。
 
-`rust-port/wifi-densepose-rs/.claude-flow/metrics` 是 Claude Flow V3 智能开发工作流在 Rust 项目 wifi-densepose-rs 子模块中的**指标收集与状态持久化目录**。该目录属于 Claude Flow 运行时系统的数据层组件，负责：
+### 1.2 核心职责
 
-- **运行时指标收集**：记录代码库映射、内存整合、工作器执行统计
-- **守护进程状态持久化**：存储 daemon-state.json 中的工作器运行状态
-- **趋势缓存**：保存 `.trend-cache.json` 中的智能评分趋势数据
+| 职责 | 说明 |
+|------|------|
+| **代码库结构映射** | 记录项目结构特征（hasPackageJson, hasTsConfig, hasClaudeFlow 等） |
+| **工作流状态持久化** | 存储 daemon-state.json 中各 worker 的运行统计（runCount, successCount, failureCount） |
+| **模式整合追踪** | 记录 pattern consolidation 的统计信息（patternsConsolidated, memoryCleaned, duplicatesRemoved） |
+| **趋势缓存** | 存储 .trend-cache.json 中的智能度评分（intelligence score） |
 
-### 1.2 与主项目的关系
+### 1.3 与项目根目录 metrics 的关系
 
-该目录是项目级 `.claude-flow/metrics` 的**子模块隔离实例**：
+```
+/home/sansha/Github/RuView/
+├── .claude-flow/metrics/          # 根级 metrics（V3 主项目）
+│   ├── v3-progress.json           # DDD 进度、Swarm 状态
+│   ├── security-audit.json        # CVE 修复状态
+│   ├── swarm-activity.json        # 代理活动统计
+│   ├── learning.json              # 学习系统状态
+│   └── performance.json           # 性能基准数据
+│
+└── rust-port/wifi-densepose-rs/
+    └── .claude-flow/metrics/      # 本研究目标（子项目）
+        ├── codebase-map.json      # 代码库结构映射
+        └── consolidation.json     # 模式整合统计
+```
 
-| 层级 | 路径 | 用途 |
-|------|------|------|
-| 项目根级 | `/.claude-flow/metrics/` | 主 RuView 项目的全局指标 |
-| Rust 子模块 | `/rust-port/wifi-densepose-rs/.claude-flow/metrics/` | wifi-densepose-rs 专用指标 |
-
-### 1.3 核心职责
-
-1. **代码库映射缓存** (`codebase-map.json`): 存储项目结构扫描结果，避免重复扫描
-2. **内存整合记录** (`consolidation.json`): 跟踪模式整合与重复数据清理
-3. **守护进程协调**: 通过 `daemon-state.json` 与上层目录共享工作器调度状态
-4. **趋势数据**: 记录智能评分历史，支持学习算法优化
+子项目的 metrics 目录结构精简，仅包含核心映射和整合统计，不包含根级 metrics 的完整功能集。
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 代码库映射 (Codebase Mapping)
+### 2.1 codebase-map.json
 
-**目的**: 快速识别项目技术栈和结构特征，为 Claude Flow 的智能路由提供上下文。
+**目的**: 记录项目扫描时的结构特征，用于 Claude Flow 快速判断项目类型和配置状态。
 
-**文件**: `codebase-map.json`
-
+**关键字段**:
 ```json
 {
-  "timestamp": "2026-02-28T14:40:51.151Z",
+  "timestamp": "2026-02-28T14:40:51.151Z",    // 扫描时间戳
   "projectRoot": "/home/user/wifi-densepose/rust-port/wifi-densepose-rs",
   "structure": {
-    "hasPackageJson": false,
-    "hasTsConfig": false,
-    "hasClaudeConfig": false,
-    "hasClaudeFlow": true
+    "hasPackageJson": false,    // 无 Node.js 项目配置
+    "hasTsConfig": false,       // 无 TypeScript 配置
+    "hasClaudeConfig": false,   // 无专用 Claude 配置
+    "hasClaudeFlow": true       // 已启用 Claude Flow
   },
-  "scannedAt": 1772289651152
+  "scannedAt": 1772289651152    // Unix 毫秒时间戳
 }
 ```
 
-**关键字段解析**:
-- `hasClaudeFlow`: 标识该子模块已启用 Claude Flow 集成
-- `hasPackageJson/hasTsConfig`: 区分 Node.js 与 Rust 项目（此处均为 false，符合 Rust 项目特征）
-- `scannedAt`: Unix 时间戳毫秒级精度，用于缓存失效判断
+**业务价值**:
+- 快速识别项目技术栈（此项目为纯 Rust 项目）
+- 判断是否需要初始化 Claude Flow 配置
+- 追踪项目结构变化历史
 
-### 2.2 内存整合 (Memory Consolidation)
+### 2.2 consolidation.json
 
-**目的**: 跟踪模式学习和记忆优化过程，防止记忆膨胀。
+**目的**: 追踪模式整合（Pattern Consolidation）工作流的执行效果。
 
-**文件**: `consolidation.json`
-
+**关键字段**:
 ```json
 {
   "timestamp": "2026-02-28T14:17:51.145Z",
-  "patternsConsolidated": 0,
-  "memoryCleaned": 0,
-  "duplicatesRemoved": 0
+  "patternsConsolidated": 0,   // 已整合的模式数量
+  "memoryCleaned": 0,          // 清理的内存条目数
+  "duplicatesRemoved": 0       // 移除的重复项数量
 }
 ```
 
-**设计意图**:
-- 当前实例显示未进行活跃整合（所有计数为 0）
-- 由 `consolidate` 工作器定期执行（默认间隔 30 分钟）
-- 与项目级 `.claude/memory.db` 协同工作
+**业务价值**:
+- 评估记忆系统的健康度
+- 检测重复知识积累问题
+- 触发自动清理工作流
 
-### 2.3 守护进程状态 (Daemon State)
+### 2.3 daemon-state.json（父目录）
 
-**目的**: 持久化后台工作器的执行状态和调度信息。
+虽然位于父目录 `.claude-flow/`，但与 metrics 紧密相关，记录 Worker 调度状态：
 
-**文件**: `../daemon-state.json`（父目录）
+**Worker 类型与状态**:
+| Worker | 用途 | 运行统计 |
+|--------|------|----------|
+| `map` | 代码库映射 | runCount: 5, successCount: 5 |
+| `audit` | 安全分析 | runCount: 3, failureCount: 3 |
+| `optimize` | 性能优化 | runCount: 2, failureCount: 2 |
+| `consolidate` | 内存整合 | runCount: 2, successCount: 2 |
+| `testgaps` | 测试覆盖分析 | runCount: 1, failureCount: 1 |
+| `predict` | 预测预加载 | 未运行 |
+| `document` | 自动文档 | 未运行 |
 
-**工作器类型与状态**:
-
-| 工作器 | 运行次数 | 成功 | 失败 | 平均耗时 | 优先级 | 间隔 |
-|--------|----------|------|------|----------|--------|------|
-| map | 5 | 5 | 0 | 1.6ms | normal | 15min |
-| audit | 3 | 0 | 3 | 0ms | critical | 10min |
-| optimize | 2 | 0 | 2 | 0ms | high | 15min |
-| consolidate | 2 | 2 | 0 | 1ms | low | 30min |
-| testgaps | 1 | 0 | 1 | 0ms | normal | 20min |
-| predict | 0 | 0 | 0 | - | low | 10min (禁用) |
-| document | 0 | 0 | 0 | - | low | 60min (禁用) |
-
-**关键观察**:
-- `audit` 和 `optimize` 工作器持续失败（3/3 和 2/2 失败率），可能存在配置或环境问题
-- `map` 工作器 100% 成功率，是核心稳定组件
-- `maxConcurrent: 2` 限制并行工作器数量，防止资源耗尽
-
-### 2.4 趋势缓存 (Trend Cache)
-
-**目的**: 为学习算法提供历史数据点，支持智能评分趋势分析。
-
-**文件**: `../.trend-cache.json`
+### 2.4 .trend-cache.json（父目录）
 
 ```json
 {"intelligence":35,"timestamp":1774903706609}
 ```
 
-**评分机制**:
-- 范围: 0-100
-- 当前值: 35（中等智能水平）
-- 由 `learning.json` 中的路由精度和模式质量计算得出
+存储智能度评分（0-100），反映 Claude Flow 对项目的理解深度。
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 数据流架构
+### 3.1 数据持久化协议
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Claude Flow V3 Runtime                        │
-├─────────────────────────────────────────────────────────────────┤
-│  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐      │
-│  │   Workers    │───▶│  Daemon Mgr  │───▶│  State Files │      │
-│  │  (7 types)   │    │              │    │              │      │
-│  └──────────────┘    └──────────────┘    └──────────────┘      │
-│         │                                     │                 │
-│         ▼                                     ▼                 │
-│  ┌──────────────┐                    ┌─────────────────┐       │
-│  │  Scheduler   │                    │  metrics/*.json │       │
-│  │ (intervalMs) │                    │  daemon-state   │       │
-│  └──────────────┘                    └─────────────────┘       │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│              rust-port/wifi-densepose-rs/.claude-flow            │
-├─────────────────────────────────────────────────────────────────┤
-│  metrics/codebase-map.json    - 项目结构缓存                     │
-│  metrics/consolidation.json   - 内存整合记录                     │
-│  daemon-state.json            - 工作器状态（引用父级配置）        │
-│  .trend-cache.json            - 智能评分趋势                     │
-└─────────────────────────────────────────────────────────────────┘
-```
+**文件格式**: JSON（纯文本，无加密）
+**编码**: UTF-8
+**换行**: Unix 风格（LF）
+
+**写入模式**:
+1. **原子写入**: 先写入临时文件，再重命名（避免半写状态）
+2. **时间戳同步**: 所有文件使用 ISO-8601 格式时间戳
+3. **双时间戳**: 同时记录人类可读格式和 Unix 毫秒格式
 
 ### 3.2 关键数据结构
 
-#### 3.2.1 WorkerState Schema
-
+#### WorkerStats（daemon-state.json 中的 worker 统计）
 ```typescript
-interface WorkerState {
+interface WorkerStats {
   runCount: number;           // 总运行次数
   successCount: number;       // 成功次数
   failureCount: number;       // 失败次数
-  averageDurationMs: number;  // 平均执行时间
-  lastRun: string;            // ISO 8601 时间戳
-  nextRun: string;            // 下次计划运行时间
-  isRunning: boolean;         // 当前是否执行中
+  averageDurationMs: number;  // 平均执行时长（毫秒）
+  lastRun: string;            // ISO-8601 最后运行时间
+  nextRun: string;            // ISO-8601 下次计划运行时间
+  isRunning: boolean;         // 当前是否正在运行
 }
 ```
 
-#### 3.2.2 WorkerConfig Schema
-
+#### WorkerConfig（daemon-state.json 中的 worker 配置）
 ```typescript
 interface WorkerConfig {
-  type: string;               // 工作器类型标识
+  type: string;               // worker 类型标识
   intervalMs: number;         // 执行间隔（毫秒）
-  offsetMs: number;           // 首次执行偏移（避免同时启动）
+  offsetMs: number;           // 首次执行偏移（毫秒）
   priority: 'critical' | 'high' | 'normal' | 'low';
   description: string;        // 人类可读描述
   enabled: boolean;           // 是否启用
 }
 ```
 
-#### 3.2.3 CodebaseMap Schema
+### 3.3 工作流程
 
-```typescript
-interface CodebaseMap {
-  timestamp: string;          // 扫描时间
-  projectRoot: string;        // 项目根路径（绝对路径）
-  structure: {
-    hasPackageJson: boolean;  // Node.js 项目标识
-    hasTsConfig: boolean;     // TypeScript 项目标识
-    hasClaudeConfig: boolean; // .claude/settings.json 存在性
-    hasClaudeFlow: boolean;   // .claude-flow 目录存在性
-  };
-  scannedAt: number;          // Unix 时间戳（毫秒）
-}
+```
+┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
+│   Worker 调度器  │────▶│   执行具体任务    │────▶│  更新 metrics   │
+│  (daemon-state) │     │  (map/audit/...) │     │  (JSON 文件)   │
+└─────────────────┘     └──────────────────┘     └─────────────────┘
+         │                                               │
+         │                                               ▼
+         │                                      ┌─────────────────┐
+         │                                      │  触发下游 hooks  │
+         │                                      │ (learning-hooks) │
+         │                                      └─────────────────┘
+         ▼
+┌─────────────────┐
+│  计算 nextRun   │
+│ (当前时间+interval)
+└─────────────────┘
 ```
 
-### 3.3 工作器调度算法
+### 3.4 与根级 metrics 的差异
 
-**调度策略**: 固定间隔 + 偏移量（避免 thundering herd）
-
-```javascript
-// 伪代码：工作器调度逻辑
-function scheduleNextRun(worker, now) {
-  const baseInterval = worker.intervalMs;
-  const offset = worker.offsetMs;
-  
-  // 计算下一个执行时间点
-  const nextRun = Math.floor((now + offset) / baseInterval) * baseInterval + offset;
-  
-  return new Date(nextRun);
-}
-```
-
-**偏移量分配**（当前配置）:
-- map: 0ms（立即启动）
-- audit: 120000ms（2分钟后）
-- optimize: 240000ms（4分钟后）
-- consolidate: 360000ms（6分钟后）
-- testgaps: 480000ms（8分钟后）
-
-### 3.4 资源阈值控制
-
-```json
-{
-  "resourceThresholds": {
-    "maxCpuLoad": 2,              // 最大 CPU 负载（核心数）
-    "minFreeMemoryPercent": 20    // 最小空闲内存百分比
-  }
-}
-```
-
-**保护机制**:
-- 当系统负载超过阈值时，新工作器任务会被推迟
-- `maxConcurrent: 2` 确保最多同时运行 2 个工作器
-- `workerTimeoutMs: 300000`（5分钟）防止任务挂起
+| 特性 | 根级 metrics (RuView) | 子项目 metrics (wifi-densepose-rs) |
+|------|----------------------|-----------------------------------|
+| 数据库后端 | SQLite (metrics.db) | 无（纯 JSON） |
+| 实时更新 | 是（daemon 进程） | 否（按需扫描） |
+| 安全审计 | 完整 CVE 追踪 | 无 |
+| 性能基准 | Flash Attention 等 | 无 |
+| Swarm 协调 | 15 代理层级网格 | 无 |
+| DDD 进度 | 5 域完整追踪 | 无 |
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 指标收集调用链
+### 4.1 直接文件清单
 
-#### 4.1.1 代码库映射更新
+| 文件路径 | 类型 | 大小 | 说明 |
+|---------|------|------|------|
+| `codebase-map.json` | JSON | 282 B | 代码库结构映射 |
+| `consolidation.json` | JSON | 122 B | 模式整合统计 |
 
-**触发点**: `.claude/helpers/metrics-db.mjs`
+### 4.2 关联文件（父目录）
+
+| 文件路径 | 类型 | 大小 | 说明 |
+|---------|------|------|------|
+| `../daemon-state.json` | JSON | 3.4 KB | Worker 调度状态 |
+| `../.trend-cache.json` | JSON | 45 B | 智能度缓存 |
+| `../daemon.pid` | TEXT | 5 B | Daemon 进程 ID |
+
+### 4.3 调用方代码路径
+
+**Bash 脚本调用**（来自根级 `.claude/helpers/`）:
+
+1. **worker-manager.sh** (行 9, 11)
+   ```bash
+   METRICS_DIR="$PROJECT_ROOT/.claude-flow/metrics"
+   PID_FILE="$METRICS_DIR/worker-manager.pid"
+   LOG_FILE="$METRICS_DIR/worker-manager.log"
+   ```
+
+2. **sync-v3-metrics.sh** (行 8-9)
+   ```bash
+   METRICS_DIR="$PROJECT_ROOT/.claude-flow/metrics"
+   SECURITY_DIR="$PROJECT_ROOT/.claude-flow/security"
+   ```
+
+3. **v3-quick-status.sh** (行 25-38)
+   ```bash
+   if [ -f ".claude-flow/metrics/v3-progress.json" ]; then
+     DOMAINS=$(jq -r '.domains.completed // 0' ".claude-flow/metrics/v3-progress.json")
+   fi
+   ```
+
+4. **perf-worker.sh** (行 9-12)
+   ```bash
+   METRICS_DIR="$PROJECT_ROOT/.claude-flow/metrics"
+   PERF_FILE="$METRICS_DIR/performance.json"
+   LAST_RUN_FILE="$METRICS_DIR/.perf-last-run"
+   ```
+
+**Node.js 调用**（metrics-db.mjs）:
 
 ```javascript
-// 文件扫描逻辑（metrics-db.mjs:147-185）
-function countFilesAndLines(dir, ext = '.ts') {
-  let files = 0;
-  let lines = 0;
-  
-  function walk(currentDir) {
-    // 路径遍历防护
-    if (entry.name.includes('..') || entry.name.includes('/')) {
-      continue;
-    }
-    // ... 递归统计
-  }
-}
+const DB_PATH = join(PROJECT_ROOT, '.claude-flow', 'metrics.db');
+const metricsDir = join(PROJECT_ROOT, '.claude-flow/metrics');
+
+// 导出到 JSON（向后兼容）
+writeFileSync(join(metricsDir, 'v3-progress.json'), ...);
+writeFileSync(join(metricsDir, 'swarm-activity.json'), ...);
 ```
 
-**输出**: `codebase-map.json`
+### 4.4 Rust 代码中的 metrics 引用
 
-#### 4.1.2 工作器状态更新
+在 `wifi-densepose-rs` 子项目中，metrics 目录本身**不被 Rust 代码直接引用**。但项目内的相关 metrics 功能分布在以下 Rust 模块：
 
-**触发点**: `.claude/helpers/daemon-manager.sh`
+1. **crates/ruv-neural/ruv-neural-graph/src/metrics.rs**
+   - 脑网络分析指标（global_efficiency, clustering_coefficient, betweenness_centrality 等）
+   - 与 `.claude-flow/metrics` 无直接关联
 
-```bash
-# 工作器执行状态记录（daemon-manager.sh:30-45）
-log() {
-    local msg="[$(date '+%Y-%m-%d %H:%M:%S')] $1"
-    echo -e "${CYAN}$msg${RESET}"
-    echo "$msg" >> "$DAEMON_LOG"
-}
-```
+2. **crates/wifi-densepose-sensing-server/src/trainer.rs**
+   - 训练指标（PCK, OKS, loss components）
+   - Checkpoint 保存/加载（与 consolidation 概念相关）
 
-**状态文件**: `daemon-state.json`
-
-#### 4.1.3 内存整合流程
-
-**触发点**: `.claude/helpers/pattern-consolidator.sh`
-
-```bash
-# 整合流程（pattern-consolidator.sh）
-# 1. 扫描 .claude/memory.db
-# 2. 检测重复模式
-# 3. 更新 consolidation.json
-```
-
-### 4.2 相关文件清单
-
-| 文件路径 | 类型 | 作用 |
-|----------|------|------|
-| `codebase-map.json` | JSON | 项目结构快照 |
-| `consolidation.json` | JSON | 内存整合统计 |
-| `../daemon-state.json` | JSON | 工作器运行时状态 |
-| `../.trend-cache.json` | JSON | 智能评分缓存 |
-| `../../../.claude/helpers/metrics-db.mjs` | Node.js | SQLite 指标数据库管理 |
-| `../../../.claude/helpers/daemon-manager.sh` | Bash | 守护进程生命周期管理 |
-| `../../../.claude/helpers/worker-manager.sh` | Bash | 工作器调度协调 |
-| `../../../.claude/helpers/swarm-monitor.sh` | Bash | Swarm 活动监控 |
-| `../../../.claude/helpers/sync-v3-metrics.sh` | Bash | 指标同步脚本 |
-| `../../../.claude/helpers/statusline.cjs` | Node.js | 状态栏生成器 |
-
-### 4.3 跨目录依赖关系
-
-```
-.claude-flow/metrics/
-    ├── codebase-map.json ◄────── .claude/helpers/metrics-db.mjs
-    ├── consolidation.json ◄───── .claude/helpers/pattern-consolidator.sh
-    └── (引用) ../daemon-state.json ◄──── .claude/helpers/daemon-manager.sh
-
-.claude/
-    ├── helpers/
-    │   ├── metrics-db.mjs ──────► 写入 metrics/*.json
-    │   ├── daemon-manager.sh ───► 写入 daemon-state.json
-    │   └── worker-manager.sh ───► 协调工作器执行
-    └── settings.json ───────────► 配置 hooks 和 workers
-```
+3. **crates/wifi-densepose-wasm-edge/src/lrn_ewc_lifelong.rs**
+   - EWC（Elastic Weight Consolidation）终身学习指标
+   - Fisher Information 更新、任务边界检测
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 外部系统依赖
+### 5.1 外部依赖
 
-| 依赖 | 用途 | 版本/要求 |
-|------|------|-----------|
-| Node.js | 执行 metrics-db.mjs, statusline.cjs | >= 18 |
-| sql.js | SQLite 数据库支持（metrics-db.mjs） | ^1.8.0 |
-| jq | JSON 处理（update-v3-progress.sh） | >= 1.6 |
-| ps | 进程监控（swarm-monitor.sh） | POSIX |
-| git | 分支和状态检测（statusline.cjs） | >= 2.30 |
+| 依赖类型 | 具体依赖 | 用途 |
+|---------|---------|------|
+| 运行时 | Node.js (>=18) | 执行 metrics-db.mjs |
+| 包管理 | npm/sql.js | SQLite 数据库支持 |
+| 包管理 | npm/better-sqlite3 | 学习服务数据库 |
+| 系统工具 | jq | JSON 查询处理 |
+| 系统工具 | ps | 进程计数 |
+| 系统工具 | bc | 数值计算 |
 
-### 5.2 项目内部依赖
+### 5.2 上游调用方
 
-#### 5.2.1 与 .claude 目录的交互
-
-```javascript
-// statusline.cjs 读取 settings.json（行 100-107）
-function getSettings() {
-  if (_settingsCache !== undefined) return _settingsCache;
-  _settingsCache = readJSON(path.join(CWD, '.claude', 'settings.json'))
-                || readJSON(path.join(CWD, '.claude', 'settings.local.json'))
-                || null;
-  return _settingsCache;
-}
+```
+Claude Flow CLI (npx @claude-flow/cli)
+    │
+    ├──▶ daemon-manager.sh ──▶ worker-manager.sh
+    │                              │
+    │                              ├──▶ perf-worker.sh
+    │                              ├──▶ pattern-consolidator.sh
+    │                              ├──▶ ddd-tracker.sh
+    │                              └──▶ ...
+    │
+    └──▶ metrics-db.mjs (Node.js daemon)
+            │
+            ├──▶ 读取 v3/ 目录结构
+            ├──▶ 更新 SQLite (metrics.db)
+            └──▶ 导出 JSON 到 metrics/
 ```
 
-#### 5.2.2 与 .claude-flow 父目录的交互
+### 5.3 下游消费方
 
-```javascript
-// statusline.cjs 读取 metrics（行 232-254）
-function getV3Progress() {
-  const dddData = readJSON(path.join(CWD, '.claude-flow', 'metrics', 'ddd-progress.json'));
-  // ... 计算进度
-}
+1. **statusline.cjs** - 状态栏实时显示
+2. **learning-hooks.sh** - 学习系统状态同步
+3. **v3-quick-status.sh** - 快速状态查询
+4. **GitHub Actions** - CI/CD 状态报告（潜在）
+
+### 5.4 文件系统交互
+
 ```
-
-### 5.3 守护进程通信协议
-
-**PID 文件机制**:
+.claude-flow/
+├── metrics/
+│   ├── codebase-map.json      ◀─── 由 map worker 写入
+│   ├── consolidation.json     ◀─── 由 consolidate worker 写入
+│   ├── v3-progress.json       ◀─── 由 metrics-db.mjs 导出
+│   ├── swarm-activity.json    ◀─── 由 metrics-db.mjs 导出
+│   ├── performance.json       ◀─── 由 perf-worker.sh 写入
+│   ├── learning.json          ◀─── 由 learning-hooks.sh 写入
+│   ├── security-audit.json    ◀─── 由 security-scanner.sh 写入
+│   └── .perf-last-run         ◀─── 节流控制文件
+│
+├── metrics.db                 ◀─── SQLite 主数据库
+├── daemon-state.json          ◀─── Worker 调度状态
+├── .trend-cache.json          ◀─── 智能度缓存
+└── logs/
+    ├── daemon.log
+    ├── metrics-daemon.log
+    └── worker-manager.log
 ```
-.claude-flow/pids/
-    ├── swarm-monitor.pid      # Swarm 监控进程 ID
-    └── metrics-daemon.pid     # 指标守护进程 ID
-```
-
-**日志文件**:
-```
-.claude-flow/logs/
-    ├── daemon.log             # 守护进程主日志
-    ├── swarm-monitor.log      # Swarm 监控日志
-    └── metrics-daemon.log     # 指标守护日志
-```
-
-### 5.4 与 Rust 项目的集成
-
-**特殊处理**: 由于 wifi-densepose-rs 是 Rust 项目而非 Node.js 项目，`metrics-db.mjs` 中的文件统计逻辑需要适配：
-
-```javascript
-// metrics-db.mjs:147 - 当前仅统计 .ts 文件
-function countFilesAndLines(dir, ext = '.ts') {
-  // 对于 Rust 项目，应扩展为 .rs 文件统计
-}
-```
-
-**当前状态**: `codebase-map.json` 显示 `hasPackageJson: false`，正确识别了 Rust 项目类型。
 
 ---
 
@@ -391,206 +331,138 @@ function countFilesAndLines(dir, ext = '.ts') {
 
 ### 6.1 当前风险
 
-#### 6.1.1 高失败率工作器
-
-**问题**: `audit` 和 `optimize` 工作器 100% 失败率
-
-```json
-{
-  "audit": {
-    "runCount": 3,
-    "successCount": 0,
-    "failureCount": 3
-  },
-  "optimize": {
-    "runCount": 2,
-    "successCount": 0,
-    "failureCount": 2
-  }
-}
-```
-
-**影响**: 
-- 安全审计无法执行（CVE 检查缺失）
-- 性能优化建议无法生成
-
-**建议**:
-1. 检查 `.claude/helpers/security-scanner.sh` 执行权限
-2. 验证 `optimize` 工作器依赖的工具链是否安装
-3. 添加失败重试机制和告警
-
-#### 6.1.2 路径硬编码风险
-
-**问题**: `daemon-state.json` 包含绝对路径
-
-```json
-{
-  "config": {
-    "logDir": "/home/user/wifi-densepose/rust-port/wifi-densepose-rs/.claude-flow/logs",
-    "stateFile": "/home/user/wifi-densepose/rust-port/wifi-densepose-rs/.claude-flow/daemon-state.json"
-  }
-}
-```
-
-**风险**: 路径 `/home/user/...` 与当前环境 `/home/sansha/...` 不匹配，可能导致日志写入失败
-
-**建议**: 使用相对路径或环境变量替换绝对路径
-
-#### 6.1.3 并发控制不足
-
-**问题**: `maxConcurrent: 2` 在资源受限环境可能导致工作器饥饿
-
-**建议**: 根据 CPU 核心数动态调整并发限制
+| 风险等级 | 风险描述 | 影响 |
+|---------|---------|------|
+| **中** | JSON 文件无并发控制 | 多 Worker 同时写入可能导致数据损坏 |
+| **中** | 无数据验证模式 | 字段类型错误可能导致解析失败 |
+| **低** | 时间戳使用字符串 | 时区处理可能存在歧义 |
+| **低** | 无历史版本控制 | 无法回溯 metrics 变化历史 |
+| **低** | 硬编码路径 | 项目迁移时需要手动更新路径 |
 
 ### 6.2 边界条件
 
-#### 6.2.1 时间戳精度
+1. **文件大小限制**: 当前 JSON 文件均小于 1KB，无大文件风险
+2. **Worker 失败处理**: `audit` 和 `optimize` worker 当前 failureCount > 0，需要调查
+3. **时区假设**: 时间戳使用 UTC（Z 后缀），但部分脚本可能使用本地时间
+4. **权限边界**: 假设运行用户对 `.claude-flow/` 目录有读写权限
 
-- `scannedAt` 使用毫秒级 Unix 时间戳
-- `timestamp` 使用 ISO 8601 格式（带时区）
-- **边界**: 跨时区协作时需注意 `timestamp` 的 `Z` 后缀（UTC）
+### 6.3 改进建议
 
-#### 6.2.2 文件大小限制
+#### 短期（高优先级）
 
-- `daemon-state.json`: ~3KB（当前）
-- `codebase-map.json`: ~300B（当前）
-- **边界**: 随着工作器运行次数增加，`daemon-state.json` 中的 `runCount` 字段可能溢出（但需数十亿次运行）
+1. **添加文件锁机制**
+   ```bash
+   # 写入前获取锁
+   flock "$METRICS_DIR/.lock" -c 'echo "$data" > "$file"'
+   ```
 
-#### 6.2.3 内存阈值
+2. **统一使用 SQLite 后端**
+   - 子项目 metrics 当前使用纯 JSON
+   - 建议复用根级的 `metrics-db.mjs` 实现
+
+3. **修复失败 Worker**
+   ```bash
+   # 调查 audit 和 optimize worker 的失败原因
+   cat .claude-flow/logs/worker-manager.log | grep -E "(audit|optimize)"
+   ```
+
+#### 中期（中优先级）
+
+4. **添加数据验证**
+   - 使用 JSON Schema 验证写入的数据
+   - 在 metrics-db.mjs 中添加类型检查
+
+5. **历史版本追踪**
+   ```javascript
+   // 在 metrics.db 中添加 history 表
+   CREATE TABLE metrics_history (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     table_name TEXT,
+     record_id TEXT,
+     old_value TEXT,
+     new_value TEXT,
+     changed_at TEXT
+   );
+   ```
+
+6. **路径配置化**
+   ```javascript
+   // 使用环境变量或配置文件
+   const METRICS_DIR = process.env.CLAUDE_FLOW_METRICS_DIR 
+     || join(PROJECT_ROOT, '.claude-flow/metrics');
+   ```
+
+#### 长期（低优先级）
+
+7. **与 Rust 项目深度集成**
+   - 在 `wifi-densepose-rs` 中添加 metrics 导出端点
+   - 使用 `metrics` crate（如 `metrics-rs`）实现内部指标收集
+   - 通过 WebSocket 或 HTTP 将 Rust 运行时指标同步到 Claude Flow
+
+8. **可视化仪表板**
+   - 基于 `wifi-densepose-desktop` 的 Tauri UI
+   - 添加 metrics 可视化组件
+   - 实时显示训练指标、代码库健康度等
+
+### 6.4 监控检查清单
+
+```bash
+# 每日检查
+- [ ] daemon-state.json 中无异常高的 failureCount
+- [ ] metrics 文件大小无异常增长（>10KB）
+- [ ] 时间戳保持更新（非陈旧数据）
+
+# 每周检查
+- [ ] consolidation.json 中 patternsConsolidated 合理增长
+- [ ] .trend-cache.json 中 intelligence 分数趋势
+- [ ] 日志文件无 ERROR 级别条目
+
+# 每月检查
+- [ ] 清理旧的 session-export 文件
+- [ ] 压缩或归档历史 metrics 数据
+- [ ] 评估 Worker 间隔配置是否合理
+```
+
+---
+
+## 7. 附录：相关代码片段
+
+### 7.1 daemon-state.json Worker 配置详解
+
+```json
+{
+  "workers": [
+    {
+      "type": "map",
+      "intervalMs": 900000,      // 15 分钟
+      "offsetMs": 0,
+      "priority": "normal",
+      "description": "Codebase mapping",
+      "enabled": true
+    },
+    {
+      "type": "audit",
+      "intervalMs": 600000,      // 10 分钟
+      "offsetMs": 120000,        // 首次延迟 2 分钟
+      "priority": "critical",
+      "description": "Security analysis",
+      "enabled": true
+    }
+  ]
+}
+```
+
+### 7.2 资源阈值配置
 
 ```json
 {
   "resourceThresholds": {
-    "minFreeMemoryPercent": 20
+    "maxCpuLoad": 2,             // 最大 CPU 负载（核心数）
+    "minFreeMemoryPercent": 20   // 最小空闲内存百分比
   }
 }
 ```
 
-**边界**: 在内存 < 4GB 的系统上，20% 空闲内存可能不足以支持大型编译任务
-
-### 6.3 改进建议
-
-#### 6.3.1 短期改进（高优先级）
-
-1. **修复工作器失败问题**
-   ```bash
-   # 诊断命令
-   bash .claude/helpers/security-scanner.sh check 2>&1 | head -50
-   bash .claude/helpers/perf-worker.sh check 2>&1 | head -50
-   ```
-
-2. **添加 Rust 文件统计支持**
-   ```javascript
-   // metrics-db.mjs 修改建议
-   const EXTENSIONS = ['.ts', '.tsx', '.rs', '.py', '.go'];
-   function countFilesAndLines(dir, exts = EXTENSIONS) {
-     // 支持多扩展名统计
-   }
-   ```
-
-3. **路径动态化**
-   ```json
-   {
-     "config": {
-       "logDir": "${PROJECT_ROOT}/.claude-flow/logs",
-       "stateFile": "${PROJECT_ROOT}/.claude-flow/daemon-state.json"
-     }
-   }
-   ```
-
-#### 6.3.2 中期改进（中优先级）
-
-1. **指标聚合**
-   - 当前每个子模块独立存储指标
-   - 建议添加聚合视图，汇总所有子模块状态
-
-2. **健康检查端点**
-   ```bash
-   # 建议添加
-   .claude/helpers/health-check.sh
-   # 输出: {"status": "healthy", "failed_workers": [], "last_check": "..."}
-   ```
-
-3. **指标保留策略**
-   - 当前 `runCount` 无限累积
-   - 建议添加滚动窗口或归档机制
-
-#### 6.3.3 长期改进（低优先级）
-
-1. **统一 SQLite 存储**
-   - 当前使用 JSON 文件分散存储
-   - 建议统一使用 `metrics.db`（sql.js）
-
-2. **分布式指标收集**
-   - 支持多主机 Swarm 场景下的指标聚合
-
-3. **可视化仪表板**
-   - 基于 `metrics/*.json` 生成 Web 仪表板
-
-### 6.4 监控建议
-
-建议添加以下监控点：
-
-```bash
-# 工作器健康检查
-if [ $(jq '.workers.audit.failureCount' daemon-state.json) -gt 5 ]; then
-  echo "WARNING: Audit worker failing consistently"
-fi
-
-# 磁盘空间检查
-if [ $(df .claude-flow | tail -1 | awk '{print $5}' | tr -d '%') -gt 90 ]; then
-  echo "WARNING: Metrics directory disk space low"
-fi
-
-# 指标新鲜度检查
-last_update=$(jq -r '.timestamp' metrics/codebase-map.json)
-if [ $(( ($(date +%s) - $(date -d "$last_update" +%s)) / 86400 )) -gt 7 ]; then
-  echo "WARNING: Codebase map stale (>7 days)"
-fi
-```
-
 ---
 
-## 7. 附录
-
-### 7.1 文件权限检查
-
-```bash
-# 推荐权限设置
-chmod 644 metrics/*.json
-chmod 644 daemon-state.json
-chmod 755 .claude-flow/
-chmod 755 metrics/
-```
-
-### 7.2 手动刷新指标
-
-```bash
-# 刷新代码库映射
-node .claude/helpers/metrics-db.mjs sync
-
-# 刷新守护进程状态
-bash .claude/helpers/daemon-manager.sh status
-
-# 强制运行所有工作器
-bash .claude/helpers/worker-manager.sh force
-```
-
-### 7.3 调试命令
-
-```bash
-# 查看工作器日志
-tail -f .claude-flow/logs/daemon.log
-
-# 验证 JSON 格式
-jq . rust-port/wifi-densepose-rs/.claude-flow/metrics/codebase-map.json
-
-# 检查守护进程运行状态
-ps aux | grep -E "(daemon-manager|swarm-monitor|metrics-db)"
-```
-
----
-
-*研究文档生成时间: 2026-04-05*
-*研究范围: rust-port/wifi-densepose-rs/.claude-flow/metrics 及其依赖上下文*
-*执行器: kimi (k2p5)*
+*文档结束*
