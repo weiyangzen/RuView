@@ -1,581 +1,597 @@
-# DIR Logging 研究文档
-
-> 研究范围：项目中的日志目录（logging/）及相关日志系统实现
-> 研究执行器：kimi (k2p5)
-> 研究时间：2026-04-05
-
----
+# Logging 目录研究报告
 
 ## 1. 场景与职责
 
-### 1.1 目录结构定位
-
-项目中的日志相关代码分布在以下位置：
-
-```
-logging/
-└── fluentd-config.yml          # Kubernetes 环境下的 Fluentd 日志收集配置
-
-v1/src/
-├── logger.py                   # 核心日志配置模块
-├── config/settings.py          # 日志配置参数（log_directory, log_file 等）
-├── commands/
-│   ├── start.py               # 启动时创建/检查日志目录
-│   ├── stop.py                # PID 文件存放在日志目录
-│   └── status.py              # 健康检查包含日志目录状态
-└── tasks/
-    ├── backup.py              # LogsBackup 任务备份日志目录
-    └── cleanup.py             # 清理旧审计日志
-```
+### 1.1 目录定位
+`logging/` 目录是 WiFi-DensePose 项目的**集中式日志收集与处理基础设施**配置目录，负责在 Kubernetes 环境下提供统一的日志聚合、处理和存储能力。
 
 ### 1.2 核心职责
 
-| 组件 | 职责描述 |
-|------|----------|
-| `logging/fluentd-config.yml` | Kubernetes 环境下集中式日志收集、处理和存储配置 |
-| `v1/src/logger.py` | 应用级日志配置：格式化、处理器、级别控制 |
-| `v1/src/config/settings.py` | 日志目录路径配置 (`log_directory` 默认为 `./logs`) |
-| `v1/src/commands/start.py` | 启动时验证并创建日志目录，PID 文件管理 |
-| `v1/src/tasks/backup.py` | 定期备份日志目录到压缩归档 |
+| 职责领域 | 具体描述 |
+|---------|---------|
+| **日志收集** | 从 Kubernetes 容器、系统服务(systemd)收集日志 |
+| **日志处理** | 解析、过滤、丰富日志内容，提取结构化数据 |
+| **日志路由** | 根据日志级别(error/warning/info)路由到不同索引 |
+| **指标提取** | 从日志中提取 Prometheus 格式的监控指标 |
+| **日志存储** | 输出到 Elasticsearch 索引和 S3 长期存储 |
+| **监控暴露** | 提供 Fluentd 自身的 Prometheus 指标端点 |
 
-### 1.3 运行环境场景
+### 1.3 使用场景
 
-1. **开发环境**：日志输出到控制台 + 本地文件（`./logs/` 目录）
-2. **生产环境（Kubernetes）**：Fluentd DaemonSet 收集容器日志，输出到 Elasticsearch + S3
-3. **守护进程模式**：PID 文件存放在日志目录，用于进程管理
+1. **生产环境故障排查**：通过 Elasticsearch 查询分布式日志
+2. **实时日志监控**：基于日志级别分离错误日志流
+3. **审计与合规**：S3 长期存储满足审计要求
+4. **性能分析**：从日志提取处理延迟、错误率等指标
+5. **容器化部署**：作为 DaemonSet 在每个节点运行收集日志
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 日志目录配置 (`log_directory`)
+### 2.1 功能架构图
 
-**目的**：统一管理应用日志文件的存储位置
-
-**配置项**（`v1/src/config/settings.py` 第111行）：
-```python
-log_directory: str = Field(default="./logs", description="Log directory path")
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                         Logging 系统架构                                 │
+├─────────────────────────────────────────────────────────────────────────┤
+│  Sources (输入源)                                                        │
+│  ├── Kubernetes 容器日志 (/var/log/containers/*.log)                    │
+│  ├── Systemd 服务日志 (kubelet, docker, containerd)                     │
+│  └── Prometheus 指标 (Fluentd 自身监控)                                  │
+├─────────────────────────────────────────────────────────────────────────┤
+│  Processing (处理层)                                                     │
+│  ├── 多格式解析 (JSON / 正则 / 多格式)                                    │
+│  ├── Kubernetes 元数据丰富 (pod, namespace, labels)                     │
+│  ├── 日志级别检测 (level/severity 字段提取)                              │
+│  ├── WiFi-DensePose 应用特定解析                                        │
+│  └── 标签重写 (按级别路由: error/warning/info)                           │
+├─────────────────────────────────────────────────────────────────────────┤
+│  Outputs (输出目标)                                                      │
+│  ├── Elasticsearch (按级别分索引)                                        │
+│  │   ├── wifi-densepose-errors-*                                        │
+│  │   ├── wifi-densepose-warnings-*                                      │
+│  │   ├── wifi-densepose-info-*                                          │
+│  │   ├── kubernetes-*                                                   │
+│  │   └── systemd-*                                                      │
+│  └── S3 长期存储 (备份所有日志)                                          │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
-**相关配置**：
-- `log_file`: 可选的日志文件路径（如设置则启用文件日志）
-- `log_max_size`: 单个日志文件最大大小（默认 10MB）
-- `log_backup_count`: 日志文件备份数量（默认 5 个）
-- `log_level`: 日志级别（默认 INFO）
+### 2.2 核心功能点
 
-### 2.2 日志备份保留配置
-
-**目的**：控制日志备份的保留策略
-
-**配置项**（`v1/src/tasks/backup.py` 第382行）：
-```python
-# 在 LogsBackup 类中引用
-self.retention_days = settings.logs_backup_retention_days
-```
-
-**注意**：`logs_backup_retention_days` 在 settings.py 中**未明确定义**，实际使用 `settings` 对象的动态属性访问。
-
-### 2.3 Fluentd 日志收集
-
-**目的**：在 Kubernetes 环境下实现集群级日志聚合
-
-**功能**：
-- 收集容器标准输出/错误日志
-- 解析 WiFi-DensePose 应用日志格式
-- 按级别分类（error/warning/info）路由到不同 Elasticsearch 索引
-- 长期备份到 S3
+| 功能点 | 目的 | 实现文件 |
+|-------|------|---------|
+| **多源日志收集** | 统一收集容器和系统日志 | `fluentd-config.yml:20-222` |
+| **结构化解析** | 支持 JSON 和正则两种解析模式 | `fluentd-config.yml:29-72` |
+| **K8s 元数据增强** | 自动附加 pod、namespace、labels 信息 | `fluentd-config.yml:44-54` |
+| **应用特定处理** | 针对 WiFi-DensePose 应用的专门解析 | `fluentd-config.yml:87-175` |
+| **级别路由** | 将 error/warning/info 日志分离到不同索引 | `fluentd-config.yml:154-175` |
+| **指标提取** | 从日志生成 Prometheus 计数器 | `fluentd-config.yml:127-151` |
+| **多级输出** | 同时输出到 ES 和 S3 | `fluentd-config.yml:261-449` |
+| **缓冲机制** | 文件缓冲防止数据丢失 | `fluentd-config.yml:280-292` |
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 日志目录创建流程
+### 3.1 关键配置结构
 
-**代码路径**：`v1/src/config/settings.py` 第369-380行
-
-```python
-def create_directories(self):
-    """Create necessary directories."""
-    directories = [
-        self.data_storage_path,
-        self.model_storage_path,
-        self.temp_storage_path,
-        self.log_directory,      # <-- 日志目录
-        self.backup_directory,
-    ]
-    
-    for directory in directories:
-        os.makedirs(directory, exist_ok=True)
-```
-
-**调用时机**：
-1. `get_settings()` 被调用时（`@lru_cache` 装饰的工厂函数，第383-388行）
-2. `start_command` 启动验证时（`v1/src/commands/start.py` 第118-126行）
-
-### 3.2 PID 文件管理
-
-**代码路径**：`v1/src/commands/start.py` 第226-257行
-
-```python
-def _create_pid_file(settings: Settings) -> Path:
-    """Create PID file for daemon mode."""
-    pid_file = Path(settings.log_directory) / "wifi-densepose-api.pid"
-    
-    # 检查是否已有进程在运行
-    if pid_file.exists():
-        try:
-            with open(pid_file, 'r') as f:
-                old_pid = int(f.read().strip())
-            
-            # 检查进程是否仍在运行
-            try:
-                os.kill(old_pid, 0)  # Signal 0 仅检查进程是否存在
-                logger.error(f"Server already running with PID {old_pid}")
-                sys.exit(1)
-            except OSError:
-                # 进程不存在，删除陈旧的 PID 文件
-                pid_file.unlink()
-                logger.info("Removed stale PID file")
-        except (ValueError, IOError):
-            pid_file.unlink()
-            logger.info("Removed invalid PID file")
-    
-    # 写入当前 PID
-    with open(pid_file, 'w') as f:
-        f.write(str(os.getpid()))
-    
-    return pid_file
-```
-
-**停止时清理**（`v1/src/commands/stop.py` 第119-129行）：
-```python
-def _cleanup_pid_file(settings: Settings) -> None:
-    """Clean up PID file."""
-    pid_file = Path(settings.log_directory) / "wifi-densepose-api.pid"
-    
-    if pid_file.exists():
-        try:
-            pid_file.unlink()
-            logger.info("Cleaned up PID file")
-        except Exception as e:
-            logger.warning(f"Failed to remove PID file: {e}")
-```
-
-### 3.3 日志备份实现
-
-**代码路径**：`v1/src/tasks/backup.py` 第377-431行
-
-```python
-class LogsBackup(BackupTask):
-    """Backup application logs."""
-    
-    def __init__(self, settings: Settings):
-        super().__init__("logs_backup", settings)
-        self.retention_days = settings.logs_backup_retention_days
-        self.logs_directory = Path(settings.log_directory)
-    
-    async def execute_backup(self, session: AsyncSession) -> Dict[str, Any]:
-        """Execute logs backup."""
-        if not self.logs_directory.exists():
-            return {
-                "backup_file": None,
-                "backup_path": None,
-                "backup_size_mb": 0,
-                "message": "Logs directory does not exist",
-            }
-        
-        backup_filename = self._get_backup_filename("logs", ".tar.gz")
-        backup_path = self.backup_dir / backup_filename
-        
-        # 使用 tar 命令创建压缩归档
-        tar_cmd = [
-            "tar", "-czf", str(backup_path),
-            "-C", str(self.logs_directory.parent),
-            self.logs_directory.name
-        ]
-        
-        process = await asyncio.create_subprocess_exec(
-            *tar_cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
-        )
-        
-        stdout, stderr = await process.communicate()
-        
-        if process.returncode != 0:
-            error_msg = stderr.decode() if stderr else "Unknown tar error"
-            raise Exception(f"tar failed: {error_msg}")
-        
-        # 统计日志文件数量
-        log_files = list(self.logs_directory.glob("*.log*"))
-        
-        # 清理旧备份
-        self._cleanup_old_backups("logs_*.tar.gz", self.retention_days)
-        
-        return {
-            "backup_file": backup_filename,
-            "backup_path": str(backup_path),
-            "backup_size_mb": backup_size_mb,
-            "log_files_count": len(log_files),
-            "retention_days": self.retention_days,
-        }
-```
-
-### 3.4 日志健康检查
-
-**代码路径**：`v1/src/commands/status.py` 第329-336行
-
-```python
-# Check log directory
-log_dir = Path(settings.log_directory)
-if log_dir.exists() and log_dir.is_dir():
-    health["checks"]["log_directory"] = "healthy"
-else:
-    health["checks"]["log_directory"] = "unhealthy"
-    health["issues"].append(f"Log directory not accessible: {log_dir}")
-    health["status"] = "unhealthy"
-```
-
-### 3.5 Fluentd 配置结构
-
-**代码路径**：`logging/fluentd-config.yml`
-
-**核心组件**：
-
-1. **输入源**（Sources）：
-   - `kubernetes.conf`: 收集容器日志（`/var/log/containers/*.log`）
-   - `systemd.conf`: 收集系统服务日志（kubelet, docker, containerd）
-   - `prometheus.conf`: 暴露 Prometheus 指标（端口 24231）
-
-2. **过滤器**（Filters）：
-   - `kubernetes_metadata`: 添加 K8s 元数据（pod, namespace, labels）
-   - `parser`: 解析 JSON 日志
-   - `record_transformer`: 添加应用标签（`wifi-densepose`）
-   - `prometheus`: 提取指标（错误计数等）
-
-3. **输出目标**（Outputs）：
-   - `wifi-densepose-errors`: Elasticsearch 索引（错误日志）
-   - `wifi-densepose-warnings`: Elasticsearch 索引（警告日志）
-   - `wifi-densepose-info`: Elasticsearch 索引（信息日志）
-   - `s3`: S3 长期存储备份
-
-**缓冲配置**（以错误日志为例）：
 ```yaml
-<buffer>
-  @type file
-  path /var/log/fluentd-buffers/wifi-densepose-errors.buffer
-  flush_mode interval
-  retry_type exponential_backoff
-  flush_thread_count 2
-  flush_interval 5s
-  retry_forever
-  retry_max_interval 30
-  chunk_limit_size 2M
-  queue_limit_length 8
-  overflow_action block
-</buffer>
+# 文件: logging/fluentd-config.yml
+# 这是一个 Kubernetes ConfigMap + DaemonSet 组合配置
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fluentd-config
+  namespace: kube-system
+data:
+  # 主配置入口，包含子配置文件
+  fluent.conf: |
+    @include kubernetes.conf      # K8s 容器日志收集
+    @include prometheus.conf      # Prometheus 指标暴露
+    @include systemd.conf         # 系统服务日志
+    @include wifi-densepose.conf  # 应用特定处理
 ```
+
+### 3.2 日志收集流程
+
+#### 3.2.1 容器日志收集 (Tail 输入)
+
+```yaml
+# 代码位置: logging/fluentd-config.yml:22-41
+<source>
+  @type tail
+  @id in_tail_container_logs
+  path /var/log/containers/*.log    # 收集所有容器日志
+  pos_file /var/log/fluentd-containers.log.pos  # 位置文件，防止重复
+  tag kubernetes.*
+  read_from_head true
+  <parse>
+    @type multi_format              # 多格式解析器
+    <pattern>
+      format json                   # 尝试 JSON 格式
+      time_key time
+      time_format %Y-%m-%dT%H:%M:%S.%NZ
+    </pattern>
+    <pattern>
+      # 回退到 CRI 日志格式
+      format /^(?<time>.+) (?<stream>stdout|stderr) [^ ]* (?<log>.*)$/
+      time_format %Y-%m-%dT%H:%M:%S.%N%:z
+    </pattern>
+  </parse>
+</source>
+```
+
+**关键技术点**：
+- `pos_file`：持久化读取位置，确保 Fluentd 重启后从断点续读
+- `multi_format`：先尝试 JSON，失败则回退到 CRI 格式
+- `tag kubernetes.*`：为后续路由提供标签前缀
+
+#### 3.2.2 Kubernetes 元数据丰富
+
+```yaml
+# 代码位置: logging/fluentd-config.yml:44-54
+<filter kubernetes.**>
+  @type kubernetes_metadata
+  @id filter_kube_metadata
+  kubernetes_url "#{ENV['FLUENT_FILTER_KUBERNETES_URL'] || ...}"
+  verify_ssl "#{ENV['KUBERNETES_VERIFY_SSL'] || true}"
+  # 控制元数据收集粒度
+  skip_labels "false"
+  skip_container_metadata "false"
+  skip_master_url "false"
+  skip_namespace_metadata "false"
+</filter>
+```
+
+**输出字段示例**：
+```json
+{
+  "kubernetes": {
+    "pod_name": "wifi-densepose-abc123",
+    "namespace_name": "production",
+    "container_name": "api",
+    "labels": {
+      "app": "wifi-densepose",
+      "tier": "backend"
+    }
+  }
+}
+```
+
+#### 3.2.3 WiFi-DensePose 应用特定处理
+
+```yaml
+# 代码位置: logging/fluentd-config.yml:87-124
+# 1. 添加应用标签
+<filter kubernetes.**wifi-densepose**>
+  @type record_transformer
+  <record>
+    application "wifi-densepose"
+    environment "#{ENV['ENVIRONMENT'] || 'production'}"
+    cluster "#{ENV['CLUSTER_NAME'] || 'wifi-densepose'}"
+    region "#{ENV['AWS_REGION'] || 'us-west-2'}"
+  </record>
+</filter>
+
+# 2. 解析应用日志格式
+<filter kubernetes.**wifi-densepose**>
+  @type parser
+  key_name log
+  <parse>
+    @type multi_format
+    <pattern>
+      format json
+      time_key timestamp
+      time_format %Y-%m-%dT%H:%M:%S.%L%z
+    </pattern>
+    <pattern>
+      # 自定义格式: 2024-01-15T10:30:00.000Z [INFO] module: message
+      format regexp
+      expression /^(?<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) \[(?<level>\w+)\] (?<logger>\S+): (?<message>.*)$/
+    </pattern>
+  </parse>
+</filter>
+```
+
+**支持的日志格式**：
+1. **JSON 格式**：`{"timestamp": "2024-01-15T10:30:00.000Z", "level": "INFO", "message": "..."}`
+2. **结构化文本**：`2024-01-15T10:30:00.000Z [INFO] module: message`
+3. **原始文本**：作为 fallback 保留原样
+
+### 3.3 日志路由与输出
+
+#### 3.3.1 级别路由逻辑
+
+```yaml
+# 代码位置: logging/fluentd-config.yml:154-175
+<match kubernetes.**wifi-densepose**>
+  @type copy
+  <store>
+    @type rewrite_tag_filter
+    <rule>
+      key level
+      pattern ^(error|fatal|panic)$
+      tag wifi_densepose.errors      # 错误日志 → 单独标签
+    </rule>
+    <rule>
+      key level
+      pattern ^(warn|warning)$
+      tag wifi_densepose.warnings    # 警告日志 → 单独标签
+    </rule>
+    <rule>
+      key level
+      pattern .*
+      tag wifi_densepose.info        # 其他日志 → info 标签
+    </rule>
+  </store>
+</match>
+```
+
+#### 3.3.2 Elasticsearch 输出配置
+
+```yaml
+# 代码位置: logging/fluentd-config.yml:265-293
+<match wifi_densepose.errors>
+  @type elasticsearch
+  @id out_es_wifi_densepose_errors
+  host "#{ENV['FLUENT_ELASTICSEARCH_HOST'] || 'elasticsearch.logging.svc.cluster.local'}"
+  port "#{ENV['FLUENT_ELASTICSEARCH_PORT'] || '9200'}"
+  scheme "#{ENV['FLUENT_ELASTICSEARCH_SCHEME'] || 'http'}"
+  ssl_verify "#{ENV['FLUENT_ELASTICSEARCH_SSL_VERIFY'] || 'true'}"
+  user "#{ENV['FLUENT_ELASTICSEARCH_USER'] || use_default}"
+  password "#{ENV['FLUENT_ELASTICSEARCH_PASSWORD'] || use_default}"
+  index_name wifi-densepose-errors
+  logstash_format true
+  logstash_prefix wifi-densepose-errors
+  logstash_dateformat %Y.%m.%d
+  
+  # 缓冲配置
+  <buffer>
+    @type file
+    path /var/log/fluentd-buffers/wifi-densepose-errors.buffer
+    flush_mode interval
+    retry_type exponential_backoff
+    flush_thread_count 2
+    flush_interval 5s        # 错误日志更频繁刷新
+    retry_forever
+    retry_max_interval 30
+    chunk_limit_size 2M
+    queue_limit_length 8
+    overflow_action block    # 队列满时阻塞而非丢弃
+  </buffer>
+</match>
+```
+
+**不同级别的刷新策略**：
+
+| 日志级别 | 刷新间隔 | 用途 |
+|---------|---------|------|
+| errors | 5s | 快速发现故障 |
+| warnings | 10s | 平衡实时性与性能 |
+| info | 30s | 批量处理减少开销 |
+| kubernetes | 60s | 系统日志低频刷新 |
+
+#### 3.3.3 S3 备份配置
+
+```yaml
+# 代码位置: logging/fluentd-config.yml:420-449
+<match **>
+  @type copy
+  <store>
+    @type s3
+    @id out_s3_backup
+    aws_key_id "#{ENV['AWS_ACCESS_KEY_ID']}"
+    aws_sec_key "#{ENV['AWS_SECRET_ACCESS_KEY']}"
+    s3_bucket "#{ENV['S3_BUCKET_NAME'] || 'wifi-densepose-logs'}"
+    s3_region "#{ENV['AWS_REGION'] || 'us-west-2'}"
+    path logs/
+    s3_object_key_format %{path}%{time_slice}_%{index}.%{file_extension}
+    time_slice_format %Y/%m/%d/%H    # 按小时分片
+    time_slice_wait 10m              # 等待 10 分钟确保数据完整
+    utc
+    <buffer time>
+      @type file
+      path /var/log/fluentd-buffers/s3
+      timekey 3600                   # 1 小时时间窗口
+      timekey_wait 10m
+      chunk_limit_size 256m          # 大 chunk 减少 S3 请求
+    </buffer>
+    <format>
+      @type json
+    </format>
+  </store>
+</match>
+```
+
+### 3.4 DaemonSet 部署配置
+
+```yaml
+# 代码位置: logging/fluentd-config.yml:452-551
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: fluentd
+  namespace: kube-system
+spec:
+  template:
+    spec:
+      serviceAccountName: fluentd
+      tolerations:
+        - key: node-role.kubernetes.io/master      # 容忍 master 污点
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/control-plane
+          effect: NoSchedule
+      containers:
+        - name: fluentd
+          image: fluent/fluentd-kubernetes-daemonset:v1.16-debian-elasticsearch7-1
+          resources:
+            limits:
+              memory: 512Mi
+              cpu: 200m
+            requests:
+              memory: 256Mi
+              cpu: 100m
+          volumeMounts:
+            - name: varlog
+              mountPath: /var/log
+            - name: varlibdockercontainers
+              mountPath: /var/lib/docker/containers
+              readOnly: true
+            - name: fluentd-config
+              mountPath: /fluentd/etc
+            - name: fluentd-buffer
+              mountPath: /var/log/fluentd-buffers
+          ports:
+            - containerPort: 24231    # Prometheus 指标端口
+              name: prometheus
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: 24231
+            initialDelaySeconds: 30
+            periodSeconds: 30
+```
+
+**关键部署特性**：
+- **DaemonSet**：每个节点运行一个 Pod，确保全集群日志收集
+- **Tolerations**：允许在 master/control-plane 节点运行
+- **资源限制**：512Mi 内存、200m CPU 上限
+- **健康检查**：通过 `/metrics` 端点检查存活状态
+
+### 3.5 RBAC 配置
+
+```yaml
+# 代码位置: logging/fluentd-config.yml:563-594
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fluentd
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+      - namespaces
+    verbs:
+      - get
+      - list
+      - watch
+```
+
+**权限说明**：Fluentd 需要读取 Pod 和 Namespace 信息以丰富日志元数据。
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 日志目录配置链
+### 4.1 核心文件结构
 
 ```
-v1/src/config/settings.py:111
-    ↓ log_directory: str = Field(default="./logs", ...)
-    
-v1/src/config/settings.py:369-380
-    ↓ create_directories() 创建目录
-    
-v1/src/config/settings.py:383-388
-    ↓ get_settings() 调用 create_directories()
+logging/
+└── fluentd-config.yml          # 完整的 K8s 资源配置（ConfigMap + DaemonSet + RBAC）
 ```
 
-### 4.2 日志目录使用点
+### 4.2 代码行号索引
 
-| 文件 | 行号 | 用途 |
-|------|------|------|
-| `v1/src/commands/start.py` | 119 | 启动验证时检查日志目录 |
-| `v1/src/commands/start.py` | 229 | 创建 PID 文件路径 |
-| `v1/src/commands/stop.py` | 122, 135 | 读取/清理 PID 文件 |
-| `v1/src/commands/status.py` | 330 | 健康检查日志目录 |
-| `v1/src/tasks/backup.py` | 383 | LogsBackup 备份源目录 |
-| `v1/src/tasks/backup.py` | 201 | 临时文件清理路径 |
+| 功能模块 | 起始行 | 结束行 | 描述 |
+|---------|-------|-------|------|
+| ConfigMap 定义 | 1 | 12 | 元数据和标签 |
+| fluent.conf | 13 | 18 | 主配置入口 |
+| kubernetes.conf | 20 | 86 | K8s 日志收集 |
+| wifi-densepose.conf | 87 | 176 | 应用特定处理 |
+| systemd.conf | 177 | 223 | 系统服务日志 |
+| prometheus.conf | 224 | 260 | 指标暴露 |
+| output.conf | 261 | 450 | 输出配置 |
+| DaemonSet 定义 | 451 | 552 | 部署配置 |
+| ServiceAccount | 553 | 561 | 服务账户 |
+| ClusterRole | 562 | 579 | 集群角色 |
+| ClusterRoleBinding | 580 | 594 | 角色绑定 |
+| Service | 595 | 617 | 服务暴露 |
 
-### 4.3 日志配置链
+### 4.3 与项目其他组件的集成点
 
-```
-v1/src/logger.py:94-119
-    ↓ setup_logging(settings)
-    
-v1/src/logger.py:122-217
-    ↓ build_logging_config(settings)
-        - 控制台处理器（始终启用）
-        - 文件处理器（log_file 设置时启用）
-        - 结构化 JSON 处理器（log_file 设置时启用）
-```
-
-### 4.4 Fluentd 部署配置
-
-```
-logging/fluentd-config.yml:452-551
-    ↓ DaemonSet 定义
-        - 镜像: fluent/fluentd-kubernetes-daemonset:v1.16-debian-elasticsearch7-1
-        - 资源限制: 512Mi 内存, 200m CPU
-        - 挂载: /var/log, /var/lib/docker/containers
-        - 健康检查: /metrics 端口 24231
-```
+| 集成组件 | 集成方式 | 代码位置 |
+|---------|---------|---------|
+| **deploy.sh** | 部署时应用配置 | `deploy.sh:157` |
+| **validate-deployment.sh** | 验证 Fluentd 状态 | `v1/scripts/validate-deployment.sh:309-322` |
+| **应用日志** | 通过 `wifi-densepose` 标签匹配 | `logging/fluentd-config.yml:89` |
+| **Prometheus** | 抓取 24231 端口指标 | `logging/fluentd-config.yml:470-472` |
+| **Elasticsearch** | 日志索引存储 | `logging/fluentd-config.yml:266-417` |
+| **S3** | 长期备份存储 | `logging/fluentd-config.yml:423-449` |
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 内部依赖
+### 5.1 外部依赖
 
+| 依赖服务 | 用途 | 配置方式 | 默认值 |
+|---------|------|---------|-------|
+| **Elasticsearch** | 日志索引存储 | 环境变量 | `elasticsearch.logging.svc.cluster.local:9200` |
+| **S3** | 长期备份 | 环境变量 | `wifi-densepose-logs` bucket |
+| **Kubernetes API** | 元数据查询 | ServiceAccount | 集群内自动配置 |
+| **Prometheus** | 指标收集 | 注解/端口 | `24231/metrics` |
+
+### 5.2 环境变量配置
+
+```bash
+# Elasticsearch 配置
+FLUENT_ELASTICSEARCH_HOST=elasticsearch.logging.svc.cluster.local
+FLUENT_ELASTICSEARCH_PORT=9200
+FLUENT_ELASTICSEARCH_SCHEME=http
+FLUENT_ELASTICSEARCH_SSL_VERIFY=true
+FLUENT_ELASTICSEARCH_USER=use_default
+FLUENT_ELASTICSEARCH_PASSWORD=use_default
+
+# Kubernetes 配置
+FLUENT_FILTER_KUBERNETES_URL=https://kubernetes.default.svc/api
+KUBERNETES_VERIFY_SSL=true
+KUBERNETES_CA_FILE=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+
+# 应用标签配置
+ENVIRONMENT=production
+CLUSTER_NAME=wifi-densepose
+AWS_REGION=us-west-2
+
+# S3 备份配置
+AWS_ACCESS_KEY_ID=<aws-key>
+AWS_SECRET_ACCESS_KEY=<aws-secret>
+S3_BUCKET_NAME=wifi-densepose-logs
 ```
-logger.py
-    ↓ 依赖: src.config.settings.Settings
-    
-commands/start.py, stop.py, status.py
-    ↓ 依赖: src.logger.get_logger
-    ↓ 依赖: src.config.settings.Settings
-    
-tasks/backup.py
-    ↓ 依赖: src.config.settings.Settings
-    ↓ 依赖: src.logger.get_logger
-    ↓ 依赖: src.database.connection.get_database_manager
+
+### 5.3 与 Python 应用日志的关联
+
+```python
+# v1/src/logger.py - 应用端日志配置
+class StructuredFormatter(logging.Formatter):
+    """结构化 JSON 格式，与 Fluentd 解析兼容"""
+    def format(self, record):
+        log_entry = {
+            'timestamp': datetime.utcnow().isoformat(),
+            'level': record.levelname,
+            'logger': record.name,
+            'message': record.getMessage(),
+            'module': record.module,
+            'function': record.funcName,
+            'line': record.lineno,
+        }
+        return json.dumps(log_entry)
 ```
 
-### 5.2 外部依赖
-
-| 组件 | 外部依赖 | 用途 |
-|------|----------|------|
-| Fluentd | Elasticsearch | 日志存储和索引 |
-| Fluentd | S3 (AWS) | 长期日志归档 |
-| Fluentd | Prometheus | 指标暴露和监控 |
-| LogsBackup | tar 命令 | 创建日志归档 |
-| LogsBackup | PostgreSQL | 备份任务元数据存储 |
-
-### 5.3 环境变量
-
-**Fluentd 配置**（`logging/fluentd-config.yml` 第483-503行）：
-```yaml
-env:
-  - name: FLUENT_ELASTICSEARCH_HOST
-    value: "elasticsearch.logging.svc.cluster.local"
-  - name: FLUENT_ELASTICSEARCH_PORT
-    value: "9200"
-  - name: ENVIRONMENT
-    valueFrom:
-      fieldRef:
-        fieldPath: metadata.namespace
-  - name: CLUSTER_NAME
-    value: "wifi-densepose"
-  - name: AWS_REGION
-    value: "us-west-2"
-  - name: S3_BUCKET_NAME
-    value: "wifi-densepose-logs"
-```
+**格式匹配**：Python 应用输出的 JSON 日志与 Fluentd 的 `wifi-densepose.conf` 中的 JSON 解析器完全兼容。
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 已识别风险
+### 6.1 已知风险
 
-#### 风险 1：缺失的备份保留配置
-**问题**：`logs_backup_retention_days` 在 `settings.py` 中未定义
+| 风险类别 | 具体风险 | 影响程度 | 缓解措施 |
+|---------|---------|---------|---------|
+| **单点故障** | Elasticsearch 不可用导致日志堆积 | 高 | 文件缓冲 + S3 备份 |
+| **资源耗尽** | 高日志量导致 Fluentd OOM | 中 | 512Mi 内存限制 + 缓冲限制 |
+| **数据丢失** | 缓冲目录满导致新日志丢弃 | 中 | `overflow_action block` |
+| **权限过大** | ClusterRole 可读取所有 Pod | 低 | 仅需要 get/list/watch |
+| **敏感信息** | 日志可能包含密码/密钥 | 高 | 应用层脱敏处理 |
 
-**代码位置**：`v1/src/tasks/backup.py:382`
-```python
-self.retention_days = settings.logs_backup_retention_days  # 可能 AttributeError
-```
+### 6.2 边界条件
 
-**建议修复**：
-```python
-# 在 settings.py 中添加
-logs_backup_retention_days: int = Field(default=30, description="Logs backup retention in days")
-```
-
-#### 风险 2：PID 文件与日志目录耦合
-**问题**：PID 文件存放在日志目录，如果日志目录被清空或删除，PID 管理失效
-
-**代码位置**：`v1/src/commands/start.py:229`
-```python
-pid_file = Path(settings.log_directory) / "wifi-densepose-api.pid"
-```
-
-**建议**：使用独立的 PID 目录（如 `/var/run/` 或 `./run/`）
-
-#### 风险 3：日志目录权限问题
-**问题**：`create_directories()` 使用默认权限，可能在多用户环境出现权限冲突
-
-**代码位置**：`v1/src/config/settings.py:380`
-```python
-os.makedirs(directory, exist_ok=True)  # 未指定权限模式
-```
-
-#### 风险 4：Fluentd 配置硬编码
-**问题**：Elasticsearch 和 S3 配置硬编码在 YAML 中，缺乏环境适配性
-
-**代码位置**：`logging/fluentd-config.yml:268-275`
-
-### 6.2 边界情况
-
-| 场景 | 当前行为 | 潜在问题 |
-|------|----------|----------|
-| 日志目录不可写 | 启动时 `os.makedirs` 可能抛出 PermissionError | 应用启动失败 |
-| 磁盘空间不足 | 日志写入失败，RotatingFileHandler 尝试轮转 | 可能丢失日志 |
-| PID 文件残留 | 启动时检测并清理 | 竞态条件可能导致误判 |
-| 日志备份时目录被修改 | tar 命令可能包含不一致状态 | 备份可能损坏 |
+| 边界条件 | 限制值 | 说明 |
+|---------|-------|------|
+| 缓冲 Chunk 大小 | 2M (ES), 256M (S3) | 超过则刷新 |
+| 缓冲队列长度 | 8 | 超过则阻塞 |
+| 重试间隔 | 最大 30s | 指数退避 |
+| 日志保留 | 依赖 ES/S3 策略 | 配置中未定义 |
+| 字段长度限制 | ES 默认 32766 bytes | 超长字段可能截断 |
 
 ### 6.3 改进建议
 
-#### 建议 1：配置完整性修复
-```python
-# v1/src/config/settings.py
+#### 6.3.1 高可用性改进
 
-# 添加缺失的备份保留配置
-logs_backup_retention_days: int = Field(default=30, description="Logs backup retention in days")
-database_backup_retention_days: int = Field(default=30, description="Database backup retention in days")
-config_backup_retention_days: int = Field(default=90, description="Config backup retention in days")
-data_export_retention_days: int = Field(default=30, description="Data export retention in days")
+```yaml
+# 建议：添加多个 ES 主机配置
+host "#{ENV['FLUENT_ELASTICSEARCH_HOSTS'] || 'es1:9200,es2:9200'}"
+# 当前仅支持单节点，建议改为集群配置
 ```
 
-#### 建议 2：日志目录权限控制
-```python
-def create_directories(self):
-    """Create necessary directories with proper permissions."""
-    directories = [
-        (self.data_storage_path, 0o755),
-        (self.model_storage_path, 0o755),
-        (self.temp_storage_path, 0o755),
-        (self.log_directory, 0o755),
-        (self.backup_directory, 0o700),  # 备份目录更严格
-    ]
-    
-    for directory, mode in directories:
-        path = Path(directory)
-        path.mkdir(parents=True, exist_ok=True, mode=mode)
+#### 6.3.2 日志采样与过滤
+
+```yaml
+# 建议：对高频低价值日志进行采样
+<filter kubernetes.**wifi-densepose**>
+  @type sampling
+  interval 10    # 每 10 条采样 1 条
+  key level
+  pattern ^debug$
+</filter>
 ```
 
-#### 建议 3：PID 文件分离
-```python
-# 添加新的配置项
-pid_directory: str = Field(default="./run", description="PID file directory")
+#### 6.3.3 敏感信息脱敏
 
-# 修改 PID 文件路径
-pid_file = Path(settings.pid_directory) / "wifi-densepose-api.pid"
+```yaml
+# 建议：添加敏感信息过滤
+<filter kubernetes.**>
+  @type record_transformer
+  enable_ruby true
+  <record>
+    log ${record["log"].to_s.gsub(/password[=:]\s*\S+/, 'password=[REDACTED]')}
+  </record>
+</filter>
 ```
 
-#### 建议 4：Fluentd 配置模板化
-- 使用 ConfigMap 模板或 Helm Charts
-- 支持通过环境变量覆盖所有配置
-- 添加配置验证脚本
+#### 6.3.4 监控告警增强
 
-#### 建议 5：日志目录监控
-```python
-# 在 monitoring.py 中添加磁盘监控
-class LogDirectoryMonitoring(MonitoringTask):
-    """Monitor log directory health."""
-    
-    async def collect_metrics(self, session: AsyncSession) -> List[Dict[str, Any]]:
-        log_dir = Path(self.settings.log_directory)
-        
-        # 检查目录可写性
-        try:
-            test_file = log_dir / ".write_test"
-            test_file.touch()
-            test_file.unlink()
-            writable = True
-        except (PermissionError, OSError):
-            writable = False
-        
-        # 获取目录大小
-        total_size = sum(f.stat().st_size for f in log_dir.rglob('*') if f.is_file())
-        
-        return [{
-            "name": "log_directory_writable",
-            "type": "gauge",
-            "value": 1 if writable else 0,
-            ...
-        }, {
-            "name": "log_directory_size_bytes",
-            "type": "gauge",
-            "value": total_size,
-            ...
-        }]
+```yaml
+# 建议：添加 Fluentd 自身健康检查告警
+- alert: FluentdBufferHigh
+  expr: fluentd_output_status_buffer_queue_length > 5
+  for: 5m
+  labels:
+    severity: warning
+  annotations:
+    summary: "Fluentd buffer queue is high"
 ```
 
-#### 建议 6：日志轮转策略优化
-当前使用 `RotatingFileHandler` 基于文件大小轮转，建议增加：
-- 基于时间的轮转（`TimedRotatingFileHandler`）
-- 日志压缩归档
-- 异步日志写入（避免 I/O 阻塞）
+#### 6.3.5 配置优化建议
 
----
+| 优先级 | 建议 | 预期收益 |
+|-------|------|---------|
+| P0 | 添加日志保留策略配置 | 防止存储无限增长 |
+| P1 | 支持多行日志合并 | 正确处理异常堆栈 |
+| P1 | 添加日志压缩传输 | 减少网络带宽 |
+| P2 | 支持日志路由到 Kafka | 增加架构灵活性 |
+| P2 | 添加日志处理延迟指标 | 可观测性增强 |
 
-## 7. 附录：关键数据结构
+### 6.4 测试建议
 
-### 7.1 日志配置字典结构
+```bash
+# 1. 验证 Fluentd 配置语法
+fluentd --dry-run -c /fluentd/etc/fluent.conf
 
-```python
-# build_logging_config 返回的结构
-{
-    'version': 1,
-    'disable_existing_loggers': False,
-    'formatters': {
-        'console': {...},
-        'file': {...},
-        'structured': {...}
-    },
-    'handlers': {
-        'console': {...},
-        'file': {...},        # 可选
-        'structured': {...}   # 可选
-    },
-    'loggers': {
-        '': {...},            # Root logger
-        'src': {...},         # Application logger
-        'uvicorn': {...},
-        'fastapi': {...},
-        'sqlalchemy': {...}
-    }
-}
-```
+# 2. 检查 DaemonSet 状态
+kubectl get daemonset fluentd -n kube-system
 
-### 7.2 备份任务统计结构
+# 3. 查看日志收集状态
+kubectl logs -n kube-system -l app=fluentd --tail=100
 
-```python
-# LogsBackup.get_stats() 返回
-{
-    "name": "logs_backup",
-    "enabled": True,
-    "last_run": "2026-04-05T04:00:00",
-    "run_count": 10,
-    "error_count": 0,
-    "backup_directory": "./backups"
-}
-```
+# 4. 验证 Elasticsearch 索引
+curl -X GET "elasticsearch:9200/_cat/indices/wifi-densepose-*"
 
-### 7.3 健康检查日志目录状态
-
-```python
-# status.py 健康检查
-{
-    "checks": {
-        "log_directory": "healthy" | "unhealthy",
-        "backup_directory": "healthy" | "unhealthy"
-    },
-    "issues": [
-        "Log directory not accessible: /path/to/logs"
-    ],
-    "status": "healthy" | "warning" | "critical" | "unhealthy"
-}
+# 5. 测试日志路由
+echo '{"level":"error","message":"test"}' >> /var/log/containers/test.log
 ```
 
 ---
 
-*文档结束*
+## 7. 总结
+
+`logging/fluentd-config.yml` 是 WiFi-DensePose 项目的核心日志基础设施配置，提供了：
+
+1. **完整的日志流水线**：收集 → 解析 → 丰富 → 路由 → 存储
+2. **多级输出策略**：Elasticsearch 用于实时查询，S3 用于长期归档
+3. **应用感知处理**：针对 WiFi-DensePose 的专门解析和路由
+4. **生产级部署**：DaemonSet + RBAC + 资源限制 + 健康检查
+
+该配置与项目的 Python 日志模块 (`v1/src/logger.py`) 和部署脚本 (`deploy.sh`, `validate-deployment.sh`) 紧密集成，构成了完整的可观测性体系。

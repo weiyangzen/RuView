@@ -1,29 +1,55 @@
-# Monitoring 目录深度研究报告
+# Monitoring 目录研究报告
 
-**研究范围**: `/home/sansha/Github/RuView/monitoring/` 及其相关实现代码  
-**研究执行器**: kimi (k2p5)  
-**生成时间**: 2026-04-05
+## 执行摘要
+
+本研究报告深入分析了 `/home/sansha/Github/RuView/monitoring` 目录及其相关监控系统的实现。该目录包含 WiFi-DensePose 项目的完整监控基础设施配置，涵盖 Prometheus 指标收集、Grafana 可视化仪表板和 Alertmanager 告警规则三大核心组件。
 
 ---
 
 ## 1. 场景与职责
 
-### 1.1 定位与目标
+### 1.1 业务场景
 
-`monitoring/` 目录是 WiFi-DensePose 项目的**基础设施监控配置中心**，负责定义和配置生产环境的可观测性体系。它与应用内部的监控任务（`v1/src/tasks/monitoring.py`）形成互补：
+WiFi-DensePose 是一个基于 WiFi 信道状态信息(CSI)的人体姿态估计系统，需要 7x24 小时不间断运行。监控系统服务于以下核心场景：
 
-| 层级 | 职责 | 实现位置 |
+| 场景 | 描述 | 关键指标 |
 |------|------|----------|
-| **基础设施监控** | Kubernetes、数据库、Redis、网络等底层资源监控 | `monitoring/` 目录 |
-| **应用监控** | 业务指标、系统资源、性能指标收集 | `v1/src/tasks/monitoring.py` |
-| **健康检查** | 服务存活状态、依赖可用性检查 | `v1/src/services/health_check.py` + `v1/src/api/routers/health.py` |
+| **生产环境运维** | 监控 Kubernetes 集群中的应用运行状态 | Pod 状态、资源使用率、错误率 |
+| **性能优化** | 识别系统瓶颈和性能退化 | 响应时间、吞吐量、模型推理延迟 |
+| **故障预警** | 在故障发生前主动发现异常 | CPU/内存/磁盘阈值告警 |
+| **安全监控** | 检测未授权访问和可疑活动 | 401/403 HTTP 状态码统计 |
+| **业务指标追踪** | 监控数据处理速率和质量 | CSI 数据处理量、姿态检测准确率 |
 
-### 1.2 核心场景
+### 1.2 系统职责
 
-1. **生产环境部署监控**: 通过 Prometheus + Grafana 堆栈监控 Kubernetes 集群中的应用状态
-2. **告警响应**: 基于预定义规则触发告警（应用宕机、高错误率、资源耗尽等）
-3. **容量规划**: 收集历史指标用于分析资源使用趋势
-4. **故障排查**: 提供多维度视图（应用、基础设施、数据库、安全）辅助诊断
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                    Monitoring System Architecture                │
+├─────────────────────────────────────────────────────────────────┤
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐          │
+│  │   Prometheus │  │    Grafana   │  │ Alertmanager │          │
+│  │  (Metrics)   │  │(Dashboard)   │  │  (Alerts)    │          │
+│  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘          │
+│         │                 │                 │                   │
+│         └─────────────────┼─────────────────┘                   │
+│                           │                                     │
+│              ┌────────────┴────────────┐                       │
+│              │    WiFi-DensePose App    │                       │
+│              │  ┌─────────────────────┐ │                       │
+│              │  │  /metrics endpoint  │ │                       │
+│              │  │  Health checks      │ │                       │
+│              │  │  Application logs   │ │                       │
+│              │  └─────────────────────┘ │                       │
+│              └──────────────────────────┘                       │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+**核心职责：**
+1. **指标收集**：通过 Prometheus 拉取应用暴露的指标端点
+2. **数据存储**：时序数据库存储 15 天历史数据（可配置）
+3. **可视化**：Grafana 仪表板实时展示系统状态
+4. **告警通知**：基于规则触发告警并路由到相应团队
+5. **日志聚合**：Fluentd 收集并转发日志到 Elasticsearch
 
 ---
 
@@ -31,32 +57,40 @@
 
 ### 2.1 配置文件功能矩阵
 
-| 文件 | 功能目的 | 目标系统 |
-|------|----------|----------|
-| `prometheus-config.yml` | 定义 Prometheus 抓取配置、服务发现、告警规则加载、远程存储 | Prometheus Server |
-| `alerting-rules.yml` | 定义 25+ 条告警规则，覆盖 6 大领域 | Prometheus Alertmanager |
-| `grafana-dashboard.json` | 提供可视化仪表板，包含 21 个面板 | Grafana |
+| 文件 | 功能 | 目标受众 | 关键配置 |
+|------|------|----------|----------|
+| `prometheus-config.yml` | 定义监控目标、抓取规则和存储策略 | DevOps/SRE | 抓取间隔、目标服务发现、告警规则加载 |
+| `alerting-rules.yml` | 定义 6 大类 28 条告警规则 | 运维团队 | 阈值、持续时间、严重级别、通知路由 |
+| `grafana-dashboard.json` | 可视化仪表板配置 | 开发人员/运维 | 面板布局、查询语句、阈值可视化 |
 
 ### 2.2 告警规则分类
 
-```
-wifi-densepose.application    # 应用层（5条）: 宕机、错误率、响应时间、请求量
-wifi-densepose.infrastructure # 基础设施（5条）: CPU、内存、Pod 状态、副本不匹配
-wifi-densepose.database       # 数据库（4条）: 连接数、慢查询、磁盘空间
-wifi-densepose.redis          # Redis（3条）: 可用性、内存、连接数
-wifi-densepose.kubernetes     # K8s 集群（5条）: 节点状态、资源使用、PVC
-wifi-densepose.security       # 安全（3条）: 未授权访问、可疑活动、证书过期
-wifi-densepose.business       # 业务逻辑（3条）: 数据处理率、推理延迟
+```yaml
+# 告警规则组织结构
+groups:
+  - wifi-densepose.application    # 应用层告警 (5条)
+  - wifi-densepose.infrastructure # 基础设施告警 (5条)
+  - wifi-densepose.database       # 数据库告警 (4条)
+  - wifi-densepose.redis          # 缓存告警 (3条)
+  - wifi-densepose.kubernetes     # K8s 集群告警 (5条)
+  - wifi-densepose.security       # 安全告警 (3条)
+  - wifi-densepose.business       # 业务逻辑告警 (3条)
 ```
 
-### 2.3 应用内监控任务分类
+### 2.3 关键告警规则详解
 
-| 监控任务类 | 目的 | 采集指标示例 |
-|------------|------|--------------|
-| `SystemResourceMonitoring` | 系统资源监控 | CPU、内存、磁盘、网络 I/O |
-| `DatabaseMonitoring` | 数据库性能监控 | 连接池状态、表行数、Redis 连接 |
-| `ApplicationMonitoring` | 业务指标监控 | 活跃会话、设备数、CSI 数据处理状态 |
-| `PerformanceMonitoring` | 性能监控 | DB 查询耗时、API 响应时间、错误计数 |
+| 告警名称 | 表达式 | 阈值 | 持续时间 | 严重级别 |
+|----------|--------|------|----------|----------|
+| ApplicationDown | `up{job="wifi-densepose-app"} == 0` | 0 | 1m | Critical |
+| HighErrorRate | 5xx错误率 > 5% | 5% | 5m | Warning |
+| CriticalErrorRate | 5xx错误率 > 10% | 10% | 2m | Critical |
+| HighResponseTime | P95 响应时间 | 1s | 5m | Warning |
+| HighCPUUsage | 容器 CPU 使用率 | 80% | 5m | Warning |
+| PodCrashLooping | Pod 重启率 | >0 | 5m | Critical |
+| DatabaseDown | `pg_up == 0` | 0 | 1m | Critical |
+| RedisHighMemoryUsage | 内存使用率 | 80% | 5m | Warning |
+| UnauthorizedAPIAccess | 401 请求增长 | >10/5m | 1m | Warning |
+| ModelInferenceLatencyHigh | 模型推理 P95 延迟 | 2s | 5m | Warning |
 
 ---
 
@@ -65,88 +99,70 @@ wifi-densepose.business       # 业务逻辑（3条）: 数据处理率、推理
 ### 3.1 Prometheus 配置架构
 
 ```yaml
-# 核心配置结构（prometheus-config.yml）
+# 核心配置结构 (prometheus-config.yml)
 global:
-  scrape_interval: 15s        # 默认抓取间隔
-  evaluation_interval: 15s    # 规则评估间隔
+  scrape_interval: 15s           # 默认抓取间隔
+  evaluation_interval: 15s       # 规则评估间隔
+  external_labels:               # 全局标签
+    cluster: 'wifi-densepose'
+    environment: 'production'
 
 alerting:
-  alertmanagers:
+  alertmanagers:                 # Alertmanager 配置
     - static_configs:
-        - targets: [alertmanager:9093]  # 告警管理器地址
+        - targets: ['alertmanager:9093']
 
-rule_files:
-  - "alerting-rules.yml"     # 告警规则文件
-  - "recording-rules.yml"    # 记录规则文件（预留）
+rule_files:                      # 加载的规则文件
+  - "alerting-rules.yml"
+  - "recording-rules.yml"
 
-scrape_configs:
-  # 服务发现机制：kubernetes_sd_configs
-  # 支持 role: endpoints/node/pod/service/ingress
+scrape_configs:                  # 抓取目标配置 (13个 job)
+  - job_name: 'prometheus'       # 自身监控
+  - job_name: 'kubernetes-apiservers'   # K8s API
+  - job_name: 'kubernetes-nodes'        # 节点指标
+  - job_name: 'kubernetes-pods'         # Pod 自动发现
+  - job_name: 'wifi-densepose-app'      # 主应用
+  - job_name: 'postgres-exporter'       # PostgreSQL
+  - job_name: 'redis-exporter'          # Redis
+  - job_name: 'blackbox-http'           # 外部端点探测
+  # ... 更多配置
+
+remote_write:                    # 远程存储配置
+  - url: "https://prometheus-remote-write..."
+    queue_config:
+      max_samples_per_send: 1000
+      max_shards: 200
+
+storage:                         # 本地存储配置
+  tsdb:
+    retention.time: 15d          # 15天保留期
+    retention.size: 50GB         # 最大50GB
+    wal-compression: true        # WAL压缩
 ```
 
-#### 3.1.1 服务发现配置
+### 3.2 服务发现机制
 
-| Job 名称 | 发现角色 | 命名空间过滤 | 用途 |
-|----------|----------|--------------|------|
-| `kubernetes-apiservers` | endpoints | default | API Server 监控 |
-| `kubernetes-nodes` | node | - | 节点级指标 |
-| `kubernetes-pods` | pod | - | Pod 级指标（基于注解筛选） |
-| `wifi-densepose-app` | pod | wifi-densepose, wifi-densepose-staging | 应用指标 |
-| `postgres-exporter` | service | wifi-densepose, wifi-densepose-staging | PostgreSQL 指标 |
-| `redis-exporter` | service | wifi-densepose, wifi-densepose-staging | Redis 指标 |
-
-#### 3.1.2 Relabel 配置模式
+Prometheus 使用 Kubernetes 服务发现自动发现监控目标：
 
 ```yaml
-# 典型 relabel 配置（Pod 监控）
+# Pod 服务发现配置示例
+kubernetes_sd_configs:
+  - role: pod
 relabel_configs:
-  # 仅抓取带注解的 Pod
+  # 只抓取带有 prometheus.io/scrape=true 注解的 Pod
   - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
     action: keep
     regex: true
-  # 自定义 metrics 路径
+  # 自定义指标路径
   - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
     action: replace
     target_label: __metrics_path__
-  # 标签映射
-  - action: labelmap
-    regex: __meta_kubernetes_pod_label_(.+)
-```
-
-### 3.2 告警规则实现细节
-
-#### 3.2.1 应用宕机检测
-
-```yaml
-- alert: ApplicationDown
-  expr: up{job="wifi-densepose-app"} == 0
-  for: 1m                    # 持续 1 分钟才触发
-  labels:
-    severity: critical
-    service: wifi-densepose
-    team: platform
-  annotations:
-    summary: "WiFi-DensePose application is down"
-    runbook_url: "https://docs.wifi-densepose.com/runbooks/application-down"
-```
-
-#### 3.2.2 错误率计算（PromQL）
-
-```promql
-# 高错误率告警（5xx 占比 > 5%）
-(
-  sum(rate(http_requests_total{job="wifi-densepose-app",status=~"5.."}[5m])) /
-  sum(rate(http_requests_total{job="wifi-densepose-app"}[5m]))
-) * 100 > 5
-```
-
-#### 3.2.3 响应时间分位数
-
-```promql
-# P95 响应时间 > 1s
-histogram_quantile(0.95,
-  sum(rate(http_request_duration_seconds_bucket{job="wifi-densepose-app"}[5m])) by (le)
-) > 1
+  # 端口映射
+  - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+    action: replace
+    regex: ([^:]+)(?::\d+)?;(\d+)
+    replacement: $1:$2
+    target_label: __address__
 ```
 
 ### 3.3 Grafana 仪表板结构
@@ -155,427 +171,401 @@ histogram_quantile(0.95,
 {
   "dashboard": {
     "title": "WiFi-DensePose Monitoring Dashboard",
-    "refresh": "30s",
-    "time": {"from": "now-1h", "to": "now"},
-    "templating": {
+    "refresh": "30s",           // 自动刷新间隔
+    "time": { "from": "now-1h", "to": "now" },
+    "templating": {             // 变量模板
       "list": [
-        {"name": "namespace", "type": "query", "query": "label_values(kube_namespace_info, namespace)"},
-        {"name": "pod", "type": "query", "query": "label_values(kube_pod_info{namespace=~\"$namespace\"}, pod)"},
-        {"name": "instance", "type": "query", "query": "label_values(up, instance)"}
+        { "name": "namespace", "type": "query" },
+        { "name": "pod", "type": "query" },
+        { "name": "instance", "type": "query" }
       ]
     },
-    "panels": [
-      {"id": 1, "title": "System Overview", "type": "row"},
-      {"id": 2, "title": "Application Status", "type": "stat"},
-      {"id": 7, "title": "HTTP Request Rate", "type": "graph"},
-      {"id": 10, "title": "CPU Usage", "type": "graph"},
-      {"id": 14, "title": "Database Connections", "type": "graph"},
-      {"id": 21, "title": "Active Alerts", "type": "table"}
+    "panels": [                 // 21个面板
+      { "id": 1, "title": "System Overview", "type": "row" },
+      { "id": 2, "title": "Application Status", "type": "stat" },
+      { "id": 3, "title": "Request Rate", "type": "stat" },
+      { "id": 4, "title": "Error Rate", "type": "stat" },
+      { "id": 5, "title": "Response Time", "type": "stat" },
+      { "id": 6, "title": "Application Metrics", "type": "row" },
+      { "id": 7, "title": "HTTP Request Rate", "type": "graph" },
+      // ... 更多面板
     ]
   }
 }
 ```
 
-### 3.4 应用内监控任务实现
+### 3.4 告警规则表达式详解
 
-#### 3.4.1 监控任务基类
+```yaml
+# 示例：高错误率告警
+alert: HighErrorRate
+expr: |
+  (
+    sum(rate(http_requests_total{job="wifi-densepose-app",status=~"5.."}[5m])) /
+    sum(rate(http_requests_total{job="wifi-densepose-app"}[5m]))
+  ) * 100 > 5
+for: 5m
+labels:
+  severity: warning
+  service: wifi-densepose
+  team: platform
+annotations:
+  summary: "High error rate detected"
+  description: "Error rate is {{ $value }}% for the last 5 minutes."
+  runbook_url: "https://docs.wifi-densepose.com/runbooks/high-error-rate"
+```
+
+**PromQL 核心语法：**
+- `rate(metric[5m])`：计算 5 分钟内的每秒变化率
+- `histogram_quantile(0.95, ...)`：计算 95 分位数
+- `sum(...) by (label)`：按标签聚合
+- `increase(metric[5m])`：计算 5 分钟内的增量
+
+### 3.5 应用层监控集成
+
+Python 应用通过以下方式暴露指标：
 
 ```python
-# v1/src/tasks/monitoring.py
+# v1/src/services/metrics.py - 指标服务
+class MetricsService:
+    def __init__(self, settings: Settings):
+        self._metrics: Dict[str, MetricSeries] = {}
+        self._counters: Dict[str, float] = defaultdict(float)
+        self._gauges: Dict[str, float] = {}
+        self._histograms: Dict[str, List[float]] = defaultdict(list)
+    
+    def increment_counter(self, name: str, value: float = 1.0):
+        """计数器递增"""
+        self._counters[name] += value
+    
+    def set_gauge(self, name: str, value: float):
+        """设置仪表盘值"""
+        self._gauges[name] = value
+    
+    def record_histogram(self, name: str, value: float):
+        """记录直方图值"""
+        self._histograms[name].append(value)
+```
+
+```python
+# v1/src/tasks/monitoring.py - 监控任务
 class MonitoringTask:
-    def __init__(self, name: str, settings: Settings):
-        self.name = name
-        self.enabled = True
-        self.last_run = None
-        self.run_count = 0
-        self.error_count = 0
-        self.interval_seconds = 60
-    
-    async def run(self, session: AsyncSession) -> Dict[str, Any]:
-        # 统一错误处理、指标存储、统计更新
-        start_time = datetime.utcnow()
-        try:
-            metrics = await self.collect_metrics(session)
-            # 存储到 SystemMetric 表
-            for metric_data in metrics:
-                metric = SystemMetric(...)
-                session.add(metric)
-            await session.commit()
-        except Exception as e:
-            self.error_count += 1
-```
-
-#### 3.4.2 系统资源监控实现
-
-```python
-class SystemResourceMonitoring(MonitoringTask):
     async def collect_metrics(self, session: AsyncSession) -> List[Dict[str, Any]]:
-        metrics = []
-        
-        # CPU 指标（psutil）
+        # 收集系统资源指标
         cpu_percent = psutil.cpu_percent(interval=1)
-        cpu_count = psutil.cpu_count()
-        cpu_freq = psutil.cpu_freq()
-        
-        # 内存指标
         memory = psutil.virtual_memory()
-        swap = psutil.swap_memory()
-        
-        # 磁盘指标
-        disk_usage = psutil.disk_usage('/')
-        disk_io = psutil.disk_io_counters()
-        
-        # 网络指标
-        network_io = psutil.net_io_counters()
-        
-        return metrics  # 约 20+ 个指标
+        # ... 返回结构化指标数据
 ```
 
-#### 3.4.3 数据库监控实现
+### 3.6 健康检查端点
 
 ```python
-class DatabaseMonitoring(MonitoringTask):
-    async def collect_metrics(self, session: AsyncSession) -> List[Dict[str, Any]]:
-        # 连接池统计
-        db_manager = get_database_manager(self.settings)
-        connection_stats = await db_manager.get_connection_stats()
-        
-        # 表行数统计
-        table_counts = await self._get_table_counts(session)
-        # devices, sessions, csi_data, pose_detections, system_metrics
-        
-    async def _get_table_counts(self, session: AsyncSession) -> Dict[str, int]:
-        # 使用 SQLAlchemy func.count() 查询各表行数
-```
-
-### 3.5 健康检查服务实现
-
-#### 3.5.1 健康状态枚举
-
-```python
-# v1/src/services/health_check.py
-class HealthStatus(Enum):
-    HEALTHY = "healthy"
-    DEGRADED = "degraded"
-    UNHEALTHY = "unhealthy"
-    UNKNOWN = "unknown"
-```
-
-#### 3.5.2 服务健康检查矩阵
-
-| 服务 | 检查方法 | 依赖 |
-|------|----------|------|
-| API | 基础存活检查 | 无 |
-| Database | 连接测试 + 查询测试 | DatabaseManager |
-| Redis | Ping 测试 | redis.asyncio |
-| Hardware | `hardware_service.get_status()` | HardwareService |
-| Pose | `pose_service.get_status()` | PoseService |
-| Stream | `stream_service.get_status()` | StreamService |
-
-#### 3.5.3 并发健康检查
-
-```python
-async def perform_health_checks(self) -> Dict[str, HealthCheck]:
-    checks = [
-        self._check_api_health(),
-        self._check_database_health(),
-        self._check_redis_health(),
-        self._check_hardware_health(),
-        self._check_pose_health(),
-        self._check_stream_health(),
-    ]
-    # 并发执行所有检查
-    check_results = await asyncio.gather(*checks, return_exceptions=True)
-```
-
-### 3.6 数据模型
-
-#### 3.6.1 SystemMetric 表结构
-
-```python
-# v1/src/database/models.py
-class SystemMetric(Base, UUIDMixin, TimestampMixin):
-    __tablename__ = "system_metrics"
+# v1/src/api/routers/health.py
+@router.get("/health")
+async def health_check(request: Request):
+    """综合健康检查"""
+    components = {}
     
-    metric_name = Column(String(255), nullable=False)    # 指标名称
-    metric_type = Column(String(50), nullable=False)     # counter/gauge/histogram
-    value = Column(Float, nullable=False)                # 指标值
-    unit = Column(String(50), nullable=True)             # 单位
-    labels = Column(JSON, nullable=True)                 # 标签
-    tags = Column(StringArray, nullable=True)            # 标签数组
-    source = Column(String(255), nullable=True)          # 来源
-    component = Column(String(100), nullable=True)       # 组件
-    description = Column(Text, nullable=True)            # 描述
-    meta_data = Column(JSON, nullable=True)              # 元数据
-```
+    # 检查硬件服务
+    if hardware_service:
+        hw_health = await hardware_service.health_check()
+        components["hardware"] = ComponentHealth(...)
+    
+    # 检查姿态服务
+    if pose_service:
+        pose_health = await pose_service.health_check()
+        components["pose"] = ComponentHealth(...)
+    
+    # 检查流服务
+    if stream_service:
+        stream_health = await stream_service.health_check()
+        components["stream"] = ComponentHealth(...)
+    
+    return SystemHealth(
+        status=overall_status,
+        components=components,
+        system_metrics=get_system_metrics()
+    )
 
-#### 3.6.2 索引设计
-
-```python
-__table_args__ = (
-    Index("idx_metric_name", "metric_name"),
-    Index("idx_metric_type", "metric_type"),
-    Index("idx_metric_created_at", "created_at"),
-    Index("idx_metric_source", "source"),
-    Index("idx_metric_component", "component"),
-)
+@router.get("/ready")  # 就绪探针
+@router.get("/live")   # 存活探针
+@router.get("/metrics") # Prometheus 指标端点
 ```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 配置文件
+### 4.1 配置文件目录结构
 
-| 文件路径 | 行数 | 核心内容 |
+```
+/home/sansha/Github/RuView/monitoring/
+├── alerting-rules.yml      # 28条告警规则定义 (410行)
+├── grafana-dashboard.json  # Grafana仪表板配置 (472行)
+└── prometheus-config.yml   # Prometheus主配置 (325行)
+
+/home/sansha/Github/RuView/logging/
+└── fluentd-config.yml      # 日志聚合配置 (617行)
+
+/home/sansha/Github/RuView/.claude/commands/monitoring/
+├── README.md               # 命令文档
+├── agent-metrics.md        # Agent指标查看
+├── agents.md               # Agent列表
+├── real-time-view.md       # 实时监控视图
+├── status.md               # 状态检查
+└── swarm-monitor.md        # Swarm监控
+```
+
+### 4.2 应用代码监控相关文件
+
+| 文件路径 | 行数 | 核心功能 |
 |----------|------|----------|
-| `/home/sansha/Github/RuView/monitoring/prometheus-config.yml` | 325 | Prometheus 全量配置 |
-| `/home/sansha/Github/RuView/monitoring/alerting-rules.yml` | 410 | 28 条告警规则 |
-| `/home/sansha/Github/RuView/monitoring/grafana-dashboard.json` | 472 | Grafana 仪表板定义 |
+| `v1/src/tasks/monitoring.py` | 772 | 监控任务实现，包含4个监控任务类 |
+| `v1/src/services/metrics.py` | 431 | 指标收集服务，支持Counter/Gauge/Histogram |
+| `v1/src/services/health_check.py` | 465 | 健康检查服务，6个服务健康状态监控 |
+| `v1/src/api/routers/health.py` | 421 | REST API健康端点实现 |
+| `v1/src/commands/status.py` | 511 | CLI状态命令，综合系统状态展示 |
+| `v1/src/commands/start.py` | 359 | 启动命令，后台任务初始化 |
+| `v1/src/config/settings.py` | 437 | 配置管理，监控相关配置项 |
+| `v1/src/database/models.py` | 498 | 数据模型，SystemMetric表定义 |
+| `v1/scripts/test_monitoring.py` | 366 | 监控功能测试脚本 |
 
-### 4.2 应用监控代码
+### 4.3 关键类与函数引用
 
-| 文件路径 | 行数 | 核心类/函数 |
-|----------|------|-------------|
-| `/home/sansha/Github/RuView/v1/src/tasks/monitoring.py` | 772 | `MonitoringTask`, `SystemResourceMonitoring`, `DatabaseMonitoring`, `ApplicationMonitoring`, `PerformanceMonitoring`, `MonitoringManager` |
-| `/home/sansha/Github/RuView/v1/src/services/health_check.py` | 465 | `HealthCheckService`, `HealthStatus`, `HealthCheck`, `ServiceHealth` |
-| `/home/sansha/Github/RuView/v1/src/api/routers/health.py` | 421 | `/health`, `/ready`, `/live`, `/metrics`, `/version` 端点 |
+**监控任务类层次：**
+```python
+# v1/src/tasks/monitoring.py
+MonitoringTask (基类)
+├── SystemResourceMonitoring  # 系统资源监控
+├── DatabaseMonitoring        # 数据库监控
+├── ApplicationMonitoring     # 应用监控
+└── PerformanceMonitoring     # 性能监控
+```
 
-### 4.3 数据模型
+**健康检查类：**
+```python
+# v1/src/services/health_check.py
+HealthCheckService
+├── _check_api_health()       # API健康检查
+├── _check_database_health()  # 数据库健康检查
+├── _check_redis_health()     # Redis健康检查
+├── _check_hardware_health()  # 硬件服务检查
+├── _check_pose_health()      # 姿态服务检查
+└── _check_stream_health()    # 流服务检查
+```
 
-| 文件路径 | 行数 | 核心模型 |
-|----------|------|----------|
-| `/home/sansha/Github/RuView/v1/src/database/models.py` | 498 | `SystemMetric` (第 362-411 行) |
+### 4.4 配置项映射
 
-### 4.4 配置与启动
-
-| 文件路径 | 行数 | 监控相关配置 |
-|----------|------|--------------|
-| `/home/sansha/Github/RuView/v1/src/config/settings.py` | 437 | `monitoring_interval_seconds`, `metrics_enabled`, `health_check_interval`, `performance_monitoring` |
-| `/home/sansha/Github/RuView/v1/src/commands/start.py` | 359 | 启动 `run_periodic_monitoring` 后台任务 (第 166-171 行) |
-| `/home/sansha/Github/RuView/v1/src/api/main.py` | 430 | 应用生命周期管理，服务状态暴露 |
-
-### 4.5 测试脚本
-
-| 文件路径 | 行数 | 测试内容 |
-|----------|------|----------|
-| `/home/sansha/Github/RuView/v1/scripts/test_monitoring.py` | 366 | 监控端点测试、负载测试、指标收集测试 |
-
-### 4.6 数据清理
-
-| 文件路径 | 行数 | 功能 |
-|----------|------|------|
-| `/home/sansha/Github/RuView/v1/src/tasks/cleanup.py` | 598 | `OldMetricsCleanup` 任务，清理过期 SystemMetric 数据 |
+```python
+# v1/src/config/settings.py 中的监控配置
+class Settings(BaseSettings):
+    metrics_enabled: bool = True                    # 启用指标收集
+    health_check_interval: int = 30               # 健康检查间隔(秒)
+    performance_monitoring: bool = True           # 性能监控开关
+    monitoring_interval_seconds: int = 60         # 监控任务间隔
+    cleanup_interval_seconds: int = 3600          # 清理任务间隔
+    backup_interval_seconds: int = 86400          # 备份任务间隔
+    
+    # 数据保留策略
+    metrics_retention_days: int = 7               # 指标保留天数
+    csi_data_retention_days: int = 30             # CSI数据保留天数
+    pose_detection_retention_days: int = 30       # 姿态检测保留天数
+```
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 外部系统依赖
+### 5.1 外部依赖系统
 
 ```
-monitoring/
-├── Prometheus (监控系统)
-│   ├── 版本要求: v2.40+
-│   ├── 配置热加载: SIGHUP 信号
-│   └── 存储: TSDB (15天保留)
-├── Grafana (可视化)
-│   ├── 版本要求: v9.0+
-│   └── 数据源: Prometheus
-├── Alertmanager (告警管理)
-│   └── 接收 Prometheus 告警
-├── PostgreSQL Exporter
-│   └── 暴露 pg_stat_* 指标
-├── Redis Exporter
-│   └── 暴露 Redis INFO 指标
-├── Node Exporter
-│   └── 暴露主机级指标
-├── kube-state-metrics
-│   └── 暴露 K8s 对象状态
-└── Blackbox Exporter
-    └── 外部端点探测
+┌─────────────────────────────────────────────────────────────────┐
+│                    External Dependencies                         │
+├─────────────────────────────────────────────────────────────────┤
+│  ┌─────────────┐    ┌─────────────┐    ┌─────────────┐         │
+│  │ Prometheus  │◄───│   WiFi-DP   │───►│  Grafana    │         │
+│  │  (Port 9090)│    │   (App)     │    │  (Port 3000)│         │
+│  └──────┬──────┘    └──────┬──────┘    └─────────────┘         │
+│         │                  │                                     │
+│         │           ┌──────┴──────┐                            │
+│         │           │  Kubernetes │                            │
+│         │           │   (K8s SD)  │                            │
+│         │           └─────────────┘                            │
+│         │                                                       │
+│  ┌──────▼──────┐    ┌─────────────┐    ┌─────────────┐         │
+│  │ Alertmanager│───►│  PagerDuty  │    │ Elasticsearch│         │
+│  │  (Port 9093)│    │   /Slack    │    │  (日志存储)  │         │
+│  └─────────────┘    └─────────────┘    └──────┬──────┘         │
+│                                                │                │
+│                                         ┌──────▼──────┐        │
+│                                         │   Fluentd   │        │
+│                                         │ (日志收集)  │        │
+│                                         └─────────────┘        │
+└─────────────────────────────────────────────────────────────────┘
 ```
 
-### 5.2 应用内部依赖
+### 5.2 依赖组件版本
 
+| 组件 | 用途 | 配置位置 |
+|------|------|----------|
+| Prometheus v2.x | 指标收集与存储 | `prometheus-config.yml` |
+| Grafana v9.x | 可视化仪表板 | `grafana-dashboard.json` |
+| Alertmanager v0.25+ | 告警路由 | `prometheus-config.yml` |
+| Fluentd v1.16 | 日志收集 | `logging/fluentd-config.yml` |
+| Elasticsearch 7.x | 日志存储 | `logging/fluentd-config.yml` |
+| PostgreSQL Exporter | 数据库指标 | `prometheus-config.yml` |
+| Redis Exporter | 缓存指标 | `prometheus-config.yml` |
+| Blackbox Exporter | 端点探测 | `prometheus-config.yml` |
+
+### 5.3 Python 依赖包
+
+```python
+# requirements.txt / pyproject.toml 中的监控相关依赖
+psutil>=5.9.0          # 系统资源监控
+prometheus-client>=0.17.0  # Prometheus Python客户端
+redis>=4.5.0           # Redis连接
+sqlalchemy[asyncio]>=2.0.0  # 数据库监控
 ```
-v1/src/tasks/monitoring.py
-├── psutil (系统资源采集)
-├── sqlalchemy (数据库操作)
-├── src.config.settings (配置)
-├── src.database.connection (连接管理)
-├── src.database.models (SystemMetric 模型)
-└── src.logger (日志)
 
-v1/src/services/health_check.py
-├── src.config.settings
-├── src.database.connection
-├── src.api.dependencies (服务获取)
-└── redis.asyncio (Redis 检查)
-```
+### 5.4 网络端口映射
 
-### 5.3 配置参数映射
-
-| 配置项 | 默认值 | 用途 |
-|--------|--------|------|
-| `monitoring_interval_seconds` | 60 | 监控任务执行间隔 |
-| `metrics_enabled` | True | 是否启用指标收集 |
-| `health_check_interval` | 30 | 健康检查间隔 |
-| `performance_monitoring` | True | 性能监控开关 |
-| `metrics_retention_days` | 7 | 指标数据保留天数 |
-
-### 5.4 API 端点暴露
-
-| 端点 | 方法 | 功能 | 认证 |
-|------|------|------|------|
-| `/health` | GET | 综合健康检查 | 可选 |
-| `/ready` | GET | 就绪检查 | 无 |
-| `/live` | GET | 存活检查 | 无 |
-| `/metrics` | GET | 系统指标 | 可选（详细指标需认证） |
-| `/version` | GET | 版本信息 | 无 |
-| `/api/v1/status` | GET | API 状态 | 可选 |
-| `/api/v1/metrics` | GET | API 指标 | 可选 |
+| 端口 | 服务 | 用途 |
+|------|------|------|
+| 9090 | Prometheus | 指标查询与UI |
+| 9093 | Alertmanager | 告警管理 |
+| 3000 | Grafana | 可视化仪表板 |
+| 24231 | Fluentd | Prometheus 指标暴露 |
+| 8000 | WiFi-DensePose API | 应用指标端点 `/metrics` |
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 当前风险
+### 6.1 当前风险识别
 
-#### 6.1.1 配置风险
+| 风险类别 | 具体风险 | 影响级别 | 缓解措施 |
+|----------|----------|----------|----------|
+| **单点故障** | Prometheus 单实例运行 | 高 | 配置 Thanos/Cortex 实现高可用 |
+| **数据丢失** | 15天本地存储限制 | 中 | 配置 remote_write 到长期存储 |
+| **告警疲劳** | 28条规则可能产生噪音 | 中 | 优化告警阈值，添加抑制规则 |
+| **安全暴露** | Prometheus/Grafana 默认无认证 | 高 | 配置反向代理和身份验证 |
+| **资源竞争** | 监控任务与应用共享资源 | 低 | 设置资源限制和优先级 |
 
-| 风险点 | 严重程度 | 说明 |
-|--------|----------|------|
-| 硬编码告警阈值 | 中 | 错误率 5%/10%、CPU 80% 等阈值未与负载关联 |
-| 缺失 recording-rules.yml | 低 | 配置文件中引用但目录不存在 |
-| 远程写入端点硬编码 | 中 | `prometheus-remote-write.monitoring.svc.cluster.local` 可能不存在 |
-| 证书过期监控依赖 probe_ssl | 中 | 需要 Blackbox Exporter 配置支持 |
-
-#### 6.1.2 代码风险
-
-| 风险点 | 严重程度 | 说明 |
-|--------|----------|------|
-| psutil 阻塞调用 | 中 | `cpu_percent(interval=1)` 在异步任务中阻塞事件循环 1 秒 |
-| 内存中的响应时间列表 | 低 | `PerformanceMonitoring.response_times` 无上限增长（当前限制 100） |
-| 健康检查异常吞没 | 中 | `asyncio.gather(return_exceptions=True)` 可能隐藏严重错误 |
-| 数据库连接泄漏风险 | 低 | 健康检查中创建 Redis 客户端但未确保关闭 |
-
-#### 6.1.3 运维风险
-
-| 风险点 | 严重程度 | 说明 |
-|--------|----------|------|
-| 告警风暴 | 中 | 无告警分组和抑制规则配置 |
-| 存储容量 | 中 | TSDB 50GB 限制可能不足 |
-| 单点故障 | 低 | Prometheus 单实例，无高可用配置 |
-
-### 6.2 边界条件
-
-#### 6.2.1 监控任务边界
-
-```python
-# 任务执行边界
-- 最小间隔: 1 秒（受限于 psutil 采样）
-- 数据库事务: 每个任务独立事务
-- 失败重试: 30 秒固定间隔
-- 并发控制: MonitoringManager.running 标志位防止并发执行
-```
-
-#### 6.2.2 健康检查边界
-
-```python
-# 健康检查边界
-- 检查超时: 无显式超时控制（依赖底层超时）
-- 历史保留: 每服务最近 10 次检查结果
-- 状态判定: 所有服务健康=健康，任一不健康=不健康，任一降级=降级
-```
-
-#### 6.2.3 告警边界
+### 6.2 边界限制
 
 ```yaml
-# 告警触发边界
-- 评估间隔: 15s
-- 持续时间: 1m-10m（按规则）
-- 标签基数: 未限制（高基数标签可能导致内存问题）
+# 当前系统边界
+性能边界:
+  抓取间隔: 15s (最小)
+  存储保留: 15天 / 50GB
+  告警评估: 15s 周期
+  最大分片: 200 (remote_write)
+
+功能边界:
+  - 不支持分布式追踪 (Jaeger/Zipkin)
+  - 不支持日志到指标的自动转换
+  - 不支持多租户隔离
+  - 不支持自定义告警模板
+
+网络边界:
+  - 假设 Kubernetes 集群内运行
+  - 外部端点探测依赖 Blackbox Exporter
+  - 告警通知依赖外部 Alertmanager
 ```
 
 ### 6.3 改进建议
 
-#### 6.3.1 短期改进（1-2 周）
+#### 6.3.1 短期优化（1-2周）
 
-1. **异步 psutil 调用**
-   ```python
-   # 使用 run_in_executor 避免阻塞
-   cpu_percent = await asyncio.get_event_loop().run_in_executor(
-       None, psutil.cpu_percent, 1
-   )
-   ```
-
-2. **健康检查超时控制**
-   ```python
-   # 添加超时装饰器
-   async with asyncio.timeout(5):
-       await self._check_database_health()
-   ```
-
-3. **告警规则参数化**
+1. **告警规则优化**
    ```yaml
-   # 使用变量替代硬编码
-   - alert: HighCPUUsage
-     expr: cpu_usage > {{ .Values.alerts.cpuThreshold }}
+   # 建议添加告警抑制规则
+   inhibit_rules:
+     - source_match:
+         severity: 'critical'
+       target_match:
+         severity: 'warning'
+       equal: ['alertname', 'cluster', 'service']
    ```
 
-#### 6.3.2 中期改进（1-2 月）
+2. **添加记录规则**
+   ```yaml
+   # recording-rules.yml (建议新增)
+   groups:
+     - name: wifi-densepose.rules
+       rules:
+         - record: instance:cpu_usage:rate5m
+           expr: 100 - (avg by (instance) (irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)
+   ```
 
-1. **分布式追踪集成**
+3. **健康检查增强**
+   ```python
+   # 建议添加就绪探针细化检查
+   async def _check_dependencies_ready():
+       checks = {
+           "database": await check_db_connection(),
+           "redis": await check_redis_connection(),
+           "model_loaded": pose_service.is_model_loaded(),
+           "csi_pipeline": csi_processor.is_ready()
+       }
+       return all(checks.values())
+   ```
+
+#### 6.3.2 中期改进（1-2月）
+
+1. **引入分布式追踪**
    - 集成 OpenTelemetry
-   - 追踪 CSI 数据流全链路
+   - 追踪 CSI 数据采集到姿态估计的全链路
 
-2. **自定义业务指标暴露**
+2. **自定义业务指标**
    ```python
-   # 添加 Prometheus 客户端库
-   from prometheus_client import Counter, Histogram
-   
-   csi_processed = Counter('wifi_densepose_data_processed_total', ...)
-   inference_duration = Histogram('wifi_densepose_model_inference_duration_seconds', ...)
+   # 建议添加的指标
+   wifi_densepose_data_processed_total  # 数据处理计数
+   wifi_densepose_model_inference_duration_seconds  # 推理延迟
+   wifi_densepose_csi_quality_score  # CSI 质量评分
    ```
 
-3. **动态阈值告警**
-   - 基于历史数据的异常检测
-   - 使用 Prometheus 的 `predict_linear` 函数
+3. **日志聚合优化**
+   - 结构化日志输出 (JSON)
+   - 日志级别动态调整
+   - 错误日志自动告警
 
-4. **监控数据聚合**
-   ```python
-   # 实现 recording rules 等效功能
-   # 预聚合高频指标降低存储压力
+#### 6.3.3 长期演进（3-6月）
+
+1. **可观测性平台升级**
    ```
-
-#### 6.3.3 长期改进（3-6 月）
-
-1. **可观测性统一平台**
-   - 集成日志（Loki）+ 指标（Prometheus）+ 追踪（Tempo）
-   - 实现三合一关联查询
+   目标架构:
+   ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
+   │  OpenTelemetry Collector    │
+   └──────┬──────┘     └──────┬──────┘     └──────┬──────┘
+          │                   │                   │
+          ▼                   ▼                   ▼
+   ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
+   │  Prometheus │     │    Jaeger   │     │    Loki     │
+   │  (Metrics)  │     │  (Traces)   │     │   (Logs)    │
+   └─────────────┘     └─────────────┘     └─────────────┘
+   ```
 
 2. **智能告警**
-   - 集成 PagerDuty/OpsGenie
-   - 实现告警分级和自动升级
+   - 基于历史数据的动态阈值
+   - 异常检测算法 (季节性分解)
+   - 告警相关性分析
 
-3. **混沌工程**
-   - 引入 Chaos Mesh
-   - 验证监控和告警的可靠性
+3. **多环境支持**
+   - 开发/测试/生产环境隔离
+   - 配置分离 (ConfigMap per env)
+   - 跨集群联邦监控
 
-4. **多集群监控**
-   - Thanos/Cortex 联邦架构
-   - 跨集群统一视图
+### 6.4 监控 checklist
 
-### 6.4 监控覆盖缺口
-
-| 领域 | 当前状态 | 建议补充 |
-|------|----------|----------|
-| CSI 数据质量 | ❌ 无监控 | 添加异常值检测、信噪比趋势 |
-| 模型推理精度 | ❌ 无监控 | 添加置信度分布、漂移检测 |
-| 硬件设备状态 | ⚠️ 基础监控 | 添加路由器连接质量、固件版本 |
-| 成本监控 | ❌ 无监控 | 添加云资源成本估算 |
-| 用户体验 | ❌ 无监控 | 添加前端性能指标（如有） |
+- [ ] Prometheus 高可用部署 (2+ 实例 + Thanos)
+- [ ] 告警通知渠道配置 (Slack/PagerDuty/邮件)
+- [ ] Grafana 仪表板权限控制
+- [ ] 长期存储配置 (S3/Ceph)
+- [ ] 备份与恢复策略
+- [ ] 监控自身的监控 (meta-monitoring)
+- [ ] 容量规划与预测
+- [ ] 文档与运行手册 (Runbook)
 
 ---
 
@@ -583,59 +573,50 @@ v1/src/services/health_check.py
 
 ### 7.1 关键指标清单
 
-#### 基础设施指标（Prometheus）
+**系统指标 (System Metrics)**
+- `system_cpu_usage_percent` - CPU 使用率
+- `system_memory_usage_percent` - 内存使用率
+- `system_disk_usage_percent` - 磁盘使用率
+- `system_network_bytes_sent_total` - 网络发送字节数
+- `system_network_bytes_recv_total` - 网络接收字节数
 
-```
-# 应用可用性
-up{job="wifi-densepose-app"}
+**应用指标 (Application Metrics)**
+- `app_requests_total` - HTTP 请求总数
+- `app_request_duration_seconds` - 请求处理时间
+- `app_active_connections` - 活跃 WebSocket 连接数
+- `app_pose_detections` - 姿态检测次数
+- `app_csi_data_points` - CSI 数据点数量
 
-# 请求指标
-http_requests_total{job="wifi-densepose-app", status=~"5.."}
-http_request_duration_seconds_bucket{job="wifi-densepose-app"}
-
-# 资源使用
-container_cpu_usage_seconds_total{namespace=~"wifi-densepose.*"}
-container_memory_working_set_bytes{namespace=~"wifi-densepose.*"}
-
-# 数据库
-pg_stat_database_numbackends{datname="wifi_densepose"}
-pg_stat_activity_max_tx_duration{datname="wifi_densepose"}
-
-# Redis
-redis_connected_clients
-redis_memory_used_bytes
-```
-
-#### 应用指标（SystemMetric 表）
-
-```
-system_cpu_usage_percent
-system_memory_usage_percent
-system_disk_usage_percent
-database_connections_active
-application_active_sessions
-application_active_devices
-application_csi_processing_{pending,processing,completed,failed}
-performance_database_query_time_ms
-```
+**业务指标 (Business Metrics)**
+- `wifi_densepose_data_processed_total` - 数据处理总量
+- `wifi_densepose_data_processing_errors_total` - 处理错误数
+- `wifi_densepose_model_inference_duration_seconds` - 模型推理时间
 
 ### 7.2 调试命令
 
 ```bash
-# 测试 Prometheus 规则
-promtool check rules alerting-rules.yml
-promtool test rules test.yml
+# 检查 Prometheus 目标状态
+curl http://localhost:9090/api/v1/targets
 
-# 检查指标暴露
+# 手动执行告警规则测试
+curl -X POST http://localhost:9090/-/reload
+
+# 查询指标
+curl 'http://localhost:9090/api/v1/query?query=up'
+
+# 查看应用指标端点
 curl http://localhost:8000/metrics
-
-# 查看监控任务状态
-# 通过 /api/v1/status 端点或日志
-
-# 手动触发健康检查
-curl http://localhost:8000/health
 ```
+
+### 7.3 参考资料
+
+- [Prometheus Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/)
+- [Grafana Dashboard JSON](https://grafana.com/docs/grafana/latest/dashboards/json-model/)
+- [Alertmanager Routing](https://prometheus.io/docs/alerting/latest/configuration/)
+- [Kubernetes Service Discovery](https://prometheus.io/docs/prometheus/latest/configuration/configuration/#kubernetes_sd_config)
 
 ---
 
-*文档结束*
+*文档生成时间: 2026-04-05*  
+*研究范围: /home/sansha/Github/RuView/monitoring/*  
+*执行器: kimi (k2p5)*
