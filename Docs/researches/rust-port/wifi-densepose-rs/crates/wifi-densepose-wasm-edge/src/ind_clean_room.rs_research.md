@@ -2,36 +2,40 @@
 
 ## 场景与职责
 
-本模块实现**洁净室监控系统**，属于 ADR-041 Category 5 Industrial（工业与专业应用）模块。主要应用于半导体制造、制药、生物技术等对空气洁净度有严格要求的受控环境。
+本模块实现**洁净室监控**功能，属于 ADR-041 Category 5 Industrial 模块（Event IDs 520-523）。主要应用于半导体制造、制药、生物实验室等需要严格控制污染的环境。
 
-### 核心应用场景
-- **半导体晶圆厂**：监控人员数量防止超量进入，避免扰乱层流气流
-- **制药洁净室**：确保符合 ISO 14644 标准的污染控制
-- **生物安全实验室**：监控人员流动，维持负压环境稳定性
+### 核心监控目标
+1. **人员数量追踪**：实时统计洁净室内人员数量
+2. **最大容量管控**：可配置的最大容纳人数（默认4人），防止过度拥挤
+3. **湍流运动检测**：检测快速移动（扰乱层流气流），洁净室要求动作缓慢、谨慎
+4. **合规性报告**：定期生成合规率统计报告
 
-### 合规标准
-- 遵循 ISO 14644 洁净室标准
-- 满足 OSHA 工业监控要求
+### 性能预算
+- **预算等级**：L (< 2 ms per frame)
+- **帧率**：20 Hz（每帧50ms处理窗口）
 
 ---
 
 ## 功能点目的
 
-### 1. 实时 occupancy 计数跟踪
-- **目的**：精确统计洁净室内人员数量
-- **重要性**：防止超员导致的交叉污染和气流扰动
+### 1. 实时人数统计 (EVENT_OCCUPANCY_COUNT = 520)
+- 追踪当前洁净室内人员数量变化
+- 当人数发生变化时触发事件
 
-### 2. 可配置最大 occupancy 限制（默认 4 人）
-- **目的**：强制执行洁净室容量上限
-- **默认阈值**：4 人（可通过 `with_max_occupancy()` 自定义）
+### 2. 超员违规检测 (EVENT_OCCUPANCY_VIOLATION = 521)
+- 当人数超过 `max_occupancy` 阈值时触发
+- 使用防抖机制（10帧）避免误报
+- 触发后进入冷却期（200帧 ≈ 10秒）防止事件洪泛
 
-### 3. 湍流运动检测
-- **目的**：检测快速移动行为，这类行为会扰乱层流气流
-- **原理**：监控 motion energy 是否超过阈值（0.6）
+### 3. 湍流运动检测 (EVENT_TURBULENT_MOTION = 522)
+- 检测 `motion_energy > 0.6` 的快速移动
+- 洁净室标准要求动作缓慢以避免扰乱层流
+- 防抖3帧，冷却100帧
 
-### 4. 周期性合规报告
-- **目的**：生成合规率统计，用于审计和质量控制
-- **频率**：每 600 帧（约 30 秒 @ 20Hz）
+### 4. 合规性报告 (EVENT_COMPLIANCE_REPORT = 523)
+- 每600帧（约30秒）生成一次合规率报告
+- 计算公式：`compliant_frames / occupied_frames * 100%`
+- 用于ISO 14644标准合规审计
 
 ---
 
@@ -40,94 +44,77 @@
 ### 关键常量定义
 
 ```rust
-const DEFAULT_MAX_OCCUPANCY: u8 = 4;           // 默认最大 occupancy
-const TURBULENT_MOTION_THRESH: f32 = 0.6;      // 湍流运动阈值
+const DEFAULT_MAX_OCCUPANCY: u8 = 4;           // 默认最大容纳人数
+const TURBULENT_MOTION_THRESH: f32 = 0.6;      // 湍流运动能量阈值
 const VIOLATION_DEBOUNCE: u8 = 10;             // 违规检测防抖帧数
 const TURBULENT_DEBOUNCE: u8 = 3;              // 湍流检测防抖帧数
-const COMPLIANCE_REPORT_INTERVAL: u32 = 600;   // 合规报告间隔（~30秒）
-const VIOLATION_COOLDOWN: u16 = 200;           // 违规告警冷却（10秒）
-const TURBULENT_COOLDOWN: u16 = 100;           // 湍流告警冷却（5秒）
+const COMPLIANCE_REPORT_INTERVAL: u32 = 600;   // 合规报告间隔（30秒@20Hz）
+const VIOLATION_COOLDOWN: u16 = 200;           // 违规冷却帧数（10秒）
+const TURBULENT_COOLDOWN: u16 = 100;           // 湍流冷却帧数（5秒）
 ```
-
-### Event ID 分配（520-523 系列）
-
-| Event ID | 常量名 | 含义 |
-|----------|--------|------|
-| 520 | `EVENT_OCCUPANCY_COUNT` | occupancy 计数变化 |
-| 521 | `EVENT_OCCUPANCY_VIOLATION` | occupancy 超限违规 |
-| 522 | `EVENT_TURBULENT_MOTION` | 检测到湍流运动 |
-| 523 | `EVENT_COMPLIANCE_REPORT` | 周期性合规报告 |
 
 ### 核心数据结构
 
 ```rust
 pub struct CleanRoomMonitor {
-    max_occupancy: u8,           // 最大允许 occupancy
-    current_count: u8,           // 当前平滑后的人员计数
-    prev_count: u8,              // 上次报告计数（用于变化检测）
+    max_occupancy: u8,           // 最大允许人数
+    current_count: u8,           // 当前人数
+    prev_count: u8,              // 上一帧人数（用于变化检测）
     violation_debounce: u8,      // 违规防抖计数器
     turbulent_debounce: u8,      // 湍流防抖计数器
-    violation_cooldown: u16,     // 违规冷却计时
-    turbulent_cooldown: u16,     // 湍流冷却计时
+    violation_cooldown: u16,     // 违规冷却计数器
+    turbulent_cooldown: u16,     // 湍流冷却计数器
     frame_count: u32,            // 帧计数器
     compliant_frames: u32,       // 合规帧数统计
     occupied_frames: u32,        // 占用帧数统计
-    total_violations: u32,       // 总违规事件数
-    total_turbulent: u32,        // 总湍流事件数
+    total_violations: u32,       // 总违规次数
+    total_turbulent: u32,        // 总湍流事件次数
 }
 ```
 
 ### 关键处理流程
 
-#### `process_frame()` 主处理流程
+#### process_frame 主流程
 
 ```rust
 pub fn process_frame(
     &mut self,
-    n_persons: i32,        // 主机报告的人员数量
-    presence: i32,         // 主机报告的存在标志
-    motion_energy: f32,    // 主机报告的运动能量
-) -> &[(i32, f32)]
+    n_persons: i32,          // 主机报告的人数
+    presence: i32,           // 主机报告的存在标志
+    motion_energy: f32,      // 主机报告的运动能量
+) -> &[(i32, f32)]          // 返回事件数组
 ```
 
-**处理步骤：**
+**处理步骤**：
 
-1. **冷却计时递减**
+1. **帧计数与冷却更新**
+   - 递增 `frame_count`
    - 递减 `violation_cooldown` 和 `turbulent_cooldown`
 
-2. **人员计数限幅**
-   - 将 `n_persons` 限制在 [0, 255] 范围
-   - 防止异常值导致的状态错误
+2. **人数边界处理**
+   - 将 `n_persons` 限制在 0-255 范围
+   - 更新 `current_count` 和 `prev_count`
 
-3. **计数变化事件**
-   - 如果 `count != prev_count`，发送 `EVENT_OCCUPANCY_COUNT`
+3. **合规性统计**
+   - 如果 `count > 0`，递增 `occupied_frames`
+   - 如果 `count <= max_occupancy`，递增 `compliant_frames`
 
-4. **Occupancy 违规检测**
-   - 条件：`count > max_occupancy`
-   - 防抖：需持续 10 帧
-   - 冷却：200 帧内不重复告警
-   - 事件：`EVENT_OCCUPANCY_VIOLATION`
-
-5. **湍流运动检测**
-   - 条件：`motion_energy > 0.6 && presence > 0`
-   - 防抖：需持续 3 帧
-   - 冷却：100 帧内不重复告警
-   - 事件：`EVENT_TURBULENT_MOTION`
-
-6. **周期性合规报告**
-   - 每 600 帧计算合规率：`compliant_frames / occupied_frames * 100%`
-   - 事件：`EVENT_COMPLIANCE_REPORT`
+4. **事件生成**（最多4个事件）
+   - **人数变化事件**：当 `count != prev_count`
+   - **超员违规事件**：当 `count > max_occupancy` 且防抖/冷却条件满足
+   - **湍流运动事件**：当 `motion_energy > TURBULENT_MOTION_THRESH` 且防抖/冷却条件满足
+   - **合规报告事件**：每600帧触发一次
 
 ### 防抖与冷却机制
 
 ```rust
-// 防抖实现示例（违规检测）
+// 超员违规检测逻辑
 if count > self.max_occupancy {
     self.violation_debounce = self.violation_debounce.saturating_add(1);
     if self.violation_debounce >= VIOLATION_DEBOUNCE
         && self.violation_cooldown == 0
     {
-        // 触发告警
+        // 触发违规事件
         self.violation_cooldown = VIOLATION_COOLDOWN;
     }
 } else {
@@ -139,60 +126,78 @@ if count > self.max_occupancy {
 
 ## 关键代码路径与文件引用
 
-### 文件位置
-```
-rust-port/wifi-densepose-rs/crates/wifi-densepose-wasm-edge/src/ind_clean_room.rs
-```
+### 本文件内关键路径
 
-### 模块导出
-在 `lib.rs` 中导出：
+| 功能 | 行号范围 | 说明 |
+|------|----------|------|
+| 常量定义 | 14-40 | 所有阈值和事件ID |
+| 结构体定义 | 43-68 | CleanRoomMonitor 字段 |
+| new() | 70-86 | 默认构造函数 |
+| with_max_occupancy() | 88-104 | 自定义容量构造函数 |
+| process_frame() | 114-204 | 主处理逻辑 |
+| 辅助方法 | 206-233 | 状态查询方法 |
+| 单元测试 | 235-359 | 8个测试用例 |
+
+### 事件ID定义
+
 ```rust
-// Category 5: Industrial & Specialized (ADR-041, event IDs 500-599)
-pub mod ind_clean_room;
+pub const EVENT_OCCUPANCY_COUNT: i32 = 520;
+pub const EVENT_OCCUPANCY_VIOLATION: i32 = 521;
+pub const EVENT_TURBULENT_MOTION: i32 = 522;
+pub const EVENT_COMPLIANCE_REPORT: i32 = 523;
 ```
 
-### Event Type 注册
-在 `lib.rs` 的 `event_types` 模块中：
-```rust
-// ind_clean_room (520-523)
-pub const OCCUPANCY_COUNT: i32 = 520;
-pub const OCCUPANCY_VIOLATION: i32 = 521;
-pub const TURBULENT_MOTION: i32 = 522;
-pub const COMPLIANCE_REPORT: i32 = 523;
-```
+### 测试覆盖
 
-### 关键函数调用路径
-
-```
-Host (ESP32) → on_frame() → process_frame(n_persons, presence, motion_energy)
-    ↓
-返回事件数组 [(event_id, value), ...]
-    ↓
-Host 通过 csi_emit_event() 发送到云端/本地处理
-```
+| 测试用例 | 行号 | 验证功能 |
+|----------|------|----------|
+| test_init_state | 239-246 | 初始状态验证 |
+| test_custom_max_occupancy | 248-252 | 自定义容量 |
+| test_occupancy_count_change | 254-269 | 人数变化检测 |
+| test_occupancy_violation | 271-289 | 超员违规检测 |
+| test_no_violation_under_limit | 291-302 | 正常情况无违规 |
+| test_turbulent_motion | 304-321 | 湍流运动检测 |
+| test_compliance_report | 323-340 | 合规报告生成 |
+| test_compliance_degrades_with_violations | 342-358 | 合规率计算 |
 
 ---
 
 ## 依赖与外部交互
 
-### 外部依赖
-- **libm**: 无（本模块仅使用基本数值运算）
+### 输入依赖（Host API）
 
-### 主机 API 输入
-本模块依赖主机（ESP32 固件）提供的预处理数据：
+本模块依赖主机（ESP32固件）提供的以下数据：
 
 | 参数 | 类型 | 来源 | 说明 |
 |------|------|------|------|
-| `n_persons` | `i32` | 主机人员计数算法 | 检测到的人员数量 |
-| `presence` | `i32` | 主机存在检测 | 0/1 存在标志 |
-| `motion_energy` | `f32` | 主机运动分析 | 归一化运动能量 |
+| n_persons | i32 | csi_get_n_persons() | 检测到的人数 |
+| presence | i32 | csi_get_presence() | 存在标志（0/1） |
+| motion_energy | f32 | csi_get_motion_energy() | 运动能量值 |
 
 ### 输出事件
-通过 `process_frame()` 返回的事件数组，由主机通过 `csi_emit_event()` 发送。
 
-### 模块间依赖
-- **无直接依赖**：本模块为独立监控器，不依赖其他 WASM 模块
-- **与主机关系**：纯计算模块，所有输入来自主机预处理结果
+通过 `process_frame` 返回 `&[(i32, f32)]` 事件数组，由主机通过 `csi_emit_event` 发送。
+
+### 模块依赖
+
+- **无外部模块依赖**：纯自包含实现，仅使用 `core` 标准库
+- **no_std 兼容**：可在嵌入式环境运行
+
+### 与 lib.rs 的关系
+
+```rust
+// lib.rs 第77-79行
+pub mod ind_clean_room;
+```
+
+事件ID在 `lib.rs` 的 `event_types` 模块中重复定义：
+```rust
+// lib.rs 第329-333行
+pub const OCCUPANCY_COUNT: i32 = 520;
+pub const OCCUPANCY_VIOLATION: i32 = 521;
+pub const TURBULENT_MOTION: i32 = 522;
+pub const COMPLIANCE_REPORT: i32 = 523;
+```
 
 ---
 
@@ -200,83 +205,56 @@ Host 通过 csi_emit_event() 发送到云端/本地处理
 
 ### 潜在风险
 
-#### 1. 使用 `unsafe` 的静态事件数组
-```rust
-static mut EVENTS: [(i32, f32); 4] = [(0, 0.0); 4];
-```
-- **风险**：虽然在本单线程 WASM 环境中相对安全，但仍是未定义行为隐患
-- **影响**：如果未来支持多线程，可能导致数据竞争
+1. **unsafe 代码使用**
+   - 使用 `static mut EVENTS` 数组返回事件（第149行）
+   - 风险：虽然在本单线程WASM环境中相对安全，但存在潜在的并发问题
+   - 建议：考虑使用 `core::cell::Cell` 或重构为返回固定大小数组
 
-#### 2. 防抖与冷却的硬编码阈值
-- **风险**：不同洁净室环境可能需要不同的灵敏度
-- **影响**：过于严格的阈值可能导致漏报，过于宽松可能导致误报
+2. **整数溢出处理**
+   - 使用 `saturating_add` 处理防抖计数器，但 `frame_count` 可能溢出
+   - 建议：考虑添加 `frame_count` 溢出处理或文档说明
 
-#### 3. 人员计数依赖主机算法
-- **风险**：如果主机的人员计数算法不准确，本模块的决策也会出错
-- **影响**：occupancy 违规检测的可靠性取决于上游数据质量
+3. **输入验证**
+   - `n_persons` 仅做简单边界检查（<0 和 >255）
+   - 不验证输入数据的合理性（如突然从0跳到100）
 
 ### 边界条件
 
-| 场景 | 行为 |
-|------|------|
-| `n_persons < 0` | 截断为 0 |
-| `n_persons > 255` | 截断为 255 |
-| 空房间（count=0） | 不计入合规统计 |
-| 冷却期内违规 | 静默忽略，不重复告警 |
-| 帧率非 20Hz | 所有时间相关阈值需要按比例调整 |
-
-### 性能预算
-- **目标**：< 2ms 每帧（ADR-041 Category 5 要求）
-- **实际**：纯数值运算，无循环，预计 < 0.1ms
+| 边界条件 | 当前行为 | 建议 |
+|----------|----------|------|
+| n_persons < 0 | 视为0 | 合理 |
+| n_persons > 255 | 视为255 | 合理 |
+| motion_energy 为 NaN/Inf | 未处理 | 添加异常值检查 |
+| 长时间运行（frame_count溢出） | 未处理 | 添加重置逻辑 |
 
 ### 改进建议
 
-#### 1. 配置化阈值
-```rust
-pub struct CleanRoomConfig {
-    pub max_occupancy: u8,
-    pub turbulent_threshold: f32,
-    pub violation_debounce: u8,
-    pub cooldown_frames: u16,
-}
-```
+1. **配置持久化**
+   - 当前 `max_occupancy` 仅在构造时设置
+   - 建议：支持运行时通过 Host API 动态调整
 
-#### 2. 消除 `unsafe` 代码
-使用小型固定数组返回事件，避免静态可变变量：
-```rust
-pub fn process_frame(&mut self, ...) -> [(i32, f32); 4] {
-    let mut events = [(0, 0.0); 4];
-    let mut n_events = 0;
-    // ... 填充 events ...
-    events[n_events] = (event_id, value);
-    events  // 返回数组，由调用者处理有效长度
-}
-```
+2. **历史数据记录**
+   - 当前仅记录总计数，不保留时间序列
+   - 建议：添加环形缓冲区存储历史合规率趋势
 
-#### 3. 添加历史趋势分析
-- 记录 occupancy 变化趋势
-- 预测高峰期，提前预警
+3. **多区域支持**
+   - 当前仅支持单区域监控
+   - 建议：支持多洁净室区域独立监控
 
-#### 4. 自适应阈值
-- 基于历史数据自动调整 `TURBULENT_MOTION_THRESH`
-- 适应不同洁净室的正常活动基线
+4. **阈值自适应**
+   - 湍流阈值固定为0.6
+   - 建议：基于历史数据自适应调整阈值
 
-#### 5. 增强测试覆盖
-- 添加边界条件测试（如帧率变化场景）
-- 添加长时间运行稳定性测试
+5. **事件优先级**
+   - 当前事件按固定顺序生成，可能丢弃重要事件
+   - 建议：添加事件优先级队列，确保违规事件优先发送
 
-### 测试覆盖
-当前测试包含：
-- 初始化状态验证
-- 自定义最大 occupancy
-- Occupancy 计数变化检测
-- 违规检测（超限）
-- 正常情况（未超限）
-- 湍流运动检测
-- 合规报告生成
-- 合规率计算
+### 性能优化
 
-**建议补充**：
-- 冷却机制测试
-- 防抖边界测试
-- 数值截断边界测试
+- 当前实现已满足 <2ms 预算
+- 可进一步优化：使用位运算替代部分除法运算（合规率计算）
+
+### 标准合规
+
+- 当前实现参考 ISO 14644 标准
+- 建议：添加与具体ISO等级（如ISO 5、ISO 7）的映射配置
