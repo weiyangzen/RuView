@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:55:55 +0800
+Generated at: 2026-04-05 07:55:59 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1097,9 +1097,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm.js
 - [ ] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm_bg.wasm.d.ts
 - [x] [FILE] ui/pose-fusion/pkg/ruvector_cnn_wasm/package.json
-- [ ] [FILE] ui/pose-fusion/pkg/ruvector_cnn_wasm/ruvector_cnn_wasm.js
+- [x] [FILE] ui/pose-fusion/pkg/ruvector_cnn_wasm/ruvector_cnn_wasm.js
 - [x] [FILE] ui/services/api.service.js
-- [ ] [FILE] ui/services/data-processor.js
+- [x] [FILE] ui/services/data-processor.js
 - [ ] [FILE] ui/services/health.service.js
 - [ ] [FILE] ui/services/model.service.js
 - [ ] [FILE] ui/services/pose.service.js
