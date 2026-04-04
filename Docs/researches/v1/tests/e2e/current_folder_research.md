@@ -1,469 +1,469 @@
-# E2E Tests Research: v1/tests/e2e
+# v1/tests/e2e 目录深度研究文档
+
+> **研究范围**: WiFi-DensePose 项目 v1/tests/e2e 端到端测试目录
+> **研究日期**: 2026-04-05
+> **执行器**: kimi (k2p5)
+
+---
 
 ## 1. 场景与职责
 
 ### 1.1 目录定位
-`v1/tests/e2e/` 是 WiFi-DensePose 项目的端到端（End-to-End）测试目录，专注于验证完整业务场景的工作流程，而非单一模块的单元测试。
+
+`v1/tests/e2e/` 是 WiFi-DensePose 项目的**端到端（End-to-End）测试目录**，负责验证从 CSI（Channel State Information）数据采集到姿态估计输出的完整业务流程。该目录位于测试架构的最高层，模拟真实用户场景和业务流程。
 
 ### 1.2 核心职责
-- **业务场景验证**：测试从 CSI 数据采集到姿态估计再到业务告警的完整流程
-- **医疗场景模拟**：专门针对医疗跌倒检测场景进行端到端验证
-- **系统集成测试**：验证多个子系统协同工作的正确性
-- **真实世界模拟**：通过 Mock 对象模拟硬件、网络和外部依赖
 
-### 1.3 测试范围
-| 范围类型 | 说明 |
-|---------|------|
-| 包含 | 完整业务流程、多系统集成、医疗场景 |
-| 不包含 | 单一模块单元测试、纯算法测试、性能基准测试 |
+| 职责维度 | 具体描述 |
+|---------|---------|
+| **业务场景验证** | 模拟真实应用场景（如医疗跌倒检测），验证完整业务流程 |
+| **系统集成测试** | 验证多个子系统（CSI采集→处理→姿态估计→告警）的协同工作 |
+| **数据流验证** | 确保数据在各组件间正确流转和转换 |
+| **异常场景覆盖** | 测试异常检测、告警触发、通知分发等边界情况 |
+| **性能基准** | 建立端到端性能基准（响应时间、吞吐量） |
+
+### 1.3 测试分层架构中的位置
+
+```
+v1/tests/
+├── e2e/                    ← 端到端测试（本目录）- 业务场景级
+│   └── test_healthcare_scenario.py
+├── integration/            ← 集成测试 - 组件交互级
+│   ├── test_full_system_integration.py
+│   ├── test_pose_pipeline.py
+│   └── ...
+├── unit/                   ← 单元测试 - 函数/类级
+│   ├── test_csi_processor.py
+│   ├── test_densepose_head.py
+│   └── ...
+├── fixtures/               ← 测试夹具/工具
+│   ├── api_client.py
+│   └── csi_data.py
+├── mocks/                  ← 模拟对象
+│   └── hardware_mocks.py
+└── performance/            ← 性能测试
+    └── test_api_throughput.py
+```
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 主要测试功能
+### 2.1 主要测试文件功能
 
-#### 2.1.1 医疗跌倒检测工作流 (`TestHealthcareFallDetection`)
-- **目的**：验证从姿态数据到跌倒告警的完整检测流程
-- **核心功能点**：
-  - 跌倒检测工作流（`test_fall_detection_workflow_should_fail_initially`）
-  - 正常活动监测（`test_normal_activity_monitoring_should_fail_initially`）
-  - 长时间静止检测（`test_prolonged_inactivity_detection_should_fail_initially`）
-  - 运动不稳定检测（`test_movement_instability_detection_should_fail_initially`）
+#### `test_healthcare_scenario.py` - 医疗跌倒检测场景测试
 
-#### 2.1.2 多患者监测 (`TestHealthcareMultiPatientMonitoring`)
-- **目的**：验证系统同时监测多个患者的能力
-- **核心功能点**：
-  - 并发患者监测（`test_concurrent_patient_monitoring_should_fail_initially`）
-  - 告警优先级排序（`test_alert_prioritization_should_fail_initially`）
+该文件是 e2e 目录的唯一核心测试文件，专注于**医疗监护场景**的端到端验证：
 
-#### 2.1.3 系统集成测试 (`TestHealthcareSystemIntegration`)
-- **目的**：验证完整医疗监控系统的集成
-- **核心功能点**：
-  - 端到端医疗工作流（`test_end_to_end_healthcare_workflow_should_fail_initially`）
-  - 系统弹性测试（`test_healthcare_system_resilience_should_fail_initially`）
+| 测试类 | 功能目的 |
+|-------|---------|
+| `TestHealthcareFallDetection` | 验证单人跌倒检测完整流程 |
+| `TestHealthcareMultiPatientMonitoring` | 验证多患者并发监控场景 |
+| `TestHealthcareSystemIntegration` | 验证完整医疗系统集成 |
 
-### 2.2 测试命名约定
-所有测试方法遵循 TDD（测试驱动开发）约定，后缀 `_should_fail_initially` 表明这些测试在实现完成前预期会失败，用于指导开发。
+**核心测试场景**：
+1. **跌倒检测工作流** - 从姿态数据输入到告警生成的完整链路
+2. **正常活动监控** - 确保正常活动不误触发告警
+3. **长时间无活动检测** - 检测患者长时间静止状态
+4. **运动不稳定检测** - 检测异常运动模式
+5. **多患者并发监控** - 同时监控多个房间/患者
+6. **告警优先级** - 不同严重程度告警的分级处理
+7. **系统弹性** - 高频率数据更新下的系统稳定性
+
+### 2.2 模拟组件功能
+
+#### `MockPatientMonitor` - 患者监控模拟器
+
+```python
+# 核心功能
+- start_monitoring() / stop_monitoring()  # 启停监控
+- process_pose_data(pose_data)            # 处理姿态数据
+- _extract_activity_metrics()             # 提取活动指标
+- _detect_anomalies()                     # 异常检测（跌倒/无活动/不稳定）
+- _generate_*_alert()                     # 生成各类告警
+```
+
+**异常检测逻辑**：
+- **跌倒检测**: 通过 `width > height * 1.5` 或 `activity == "fallen"` 判断
+- **无活动检测**: 连续10帧 `activity_level < 0.1` 触发
+- **不稳定检测**: `stability_score < 0.4` 触发
+
+#### `MockHealthcareNotificationSystem` - 医疗通知系统模拟器
+
+```python
+# 核心功能
+- send_alert_notification(alert)          # 发送告警通知
+- escalation_rules                        # 分级通知规则
+#   CRITICAL → nurse_station + mobile_app + sms
+#   HIGH     → nurse_station + mobile_app
+#   MEDIUM   → nurse_station
+#   LOW      → mobile_app
+```
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 核心数据结构
+### 3.1 关键数据结构
 
-#### 3.1.1 告警严重程度枚举
-```python
-class AlertSeverity(Enum):
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
-    CRITICAL = "critical"
-```
+#### 告警数据结构 (`HealthcareAlert`)
 
-#### 3.1.2 医疗告警数据类
 ```python
 @dataclass
 class HealthcareAlert:
-    alert_id: str
-    timestamp: datetime
-    alert_type: str          # "fall_detected", "prolonged_inactivity", "movement_instability"
-    severity: AlertSeverity
-    patient_id: str
-    location: str
-    confidence: float
-    description: str
-    metadata: Dict[str, Any]
+    alert_id: str           # 格式: "{type}_{patient_id}_{timestamp}"
+    timestamp: datetime     # UTC时间戳
+    alert_type: str         # "fall_detected" | "prolonged_inactivity" | "movement_instability"
+    severity: AlertSeverity # LOW | MEDIUM | HIGH | CRITICAL
+    patient_id: str         # 患者标识
+    location: str           # 房间号
+    confidence: float       # 置信度 (0.0-1.0)
+    description: str        # 告警描述
+    metadata: Dict[str, Any] # 附加数据（姿态数据、稳定性分数等）
 ```
 
-#### 3.1.3 姿态数据结构（来自 fixtures）
+#### 姿态数据输入格式
+
 ```python
-# Pose data structure used in tests
 {
     "persons": [
         {
             "person_id": str,
-            "confidence": float,
-            "bounding_box": {"x": int, "y": int, "width": int, "height": int},
-            "activity": str,  # "standing", "walking", "sitting", "fallen"
-            "keypoints": List[List[float]]  # 17 keypoints with confidence
+            "confidence": float,           # 检测置信度
+            "bounding_box": {              # 边界框
+                "x": float, "y": float,
+                "width": float, "height": float
+            },
+            "activity": str,               # "standing" | "walking" | "sitting" | "fallen"
+            "keypoints": [[x, y, conf], ...]  # 17个关键点(COCO格式)
         }
     ],
-    "zone_summary": Dict[str, int],
-    "timestamp": str
+    "zone_summary": Dict[str, int],        # 各区域人数统计
+    "timestamp": str                       # ISO格式时间戳
 }
 ```
 
-### 3.2 关键 Mock 类实现
+### 3.2 关键处理流程
 
-#### 3.2.1 MockPatientMonitor
-**职责**：模拟患者监测系统的核心逻辑
-
-**关键方法**：
-| 方法 | 功能 |
-|-----|------|
-| `start_monitoring()` | 启动监测，设置状态标志 |
-| `stop_monitoring()` | 停止监测 |
-| `process_pose_data(pose_data)` | 处理姿态数据，检测异常 |
-| `_extract_activity_metrics(pose_data)` | 从姿态提取活动指标 |
-| `_detect_anomalies(metrics, pose_data)` | 异常检测算法 |
-
-**跌倒检测算法**：
-```python
-# 基于边界框几何特征的跌倒检测
-if posture == "standing" and "bounding_box" in person:
-    bbox = person["bounding_box"]
-    width = bbox.get("width", 80)
-    height = bbox.get("height", 180)
-    
-    # Fall detection: if width > height, likely fallen
-    if width > height * 1.5:
-        posture = "fallen"
-```
-
-**活动指标计算**：
-```python
-# 基于姿态的活动级别映射
-posture_activity_map = {
-    "fallen": {"activity_level": 0.1, "stability_score": 0.2},
-    "walking": {"activity_level": 0.8, "stability_score": 0.7},
-    "sitting": {"activity_level": 0.3, "stability_score": 0.9},
-    "standing": {"activity_level": 0.5, "stability_score": 0.8}
-}
-```
-
-#### 3.2.2 MockHealthcareNotificationSystem
-**职责**：模拟医疗告警通知系统
-
-**告警升级规则**：
-```python
-escalation_rules = {
-    AlertSeverity.CRITICAL: ["nurse_station", "mobile_app", "sms"],
-    AlertSeverity.HIGH: ["nurse_station", "mobile_app"],
-    AlertSeverity.MEDIUM: ["nurse_station"],
-    AlertSeverity.LOW: ["mobile_app"]
-}
-```
-
-**模拟网络延迟与故障**：
-```python
-async def _send_to_channel(self, channel: str, alert: HealthcareAlert) -> bool:
-    await asyncio.sleep(0.01)  # 10ms 网络延迟模拟
-    
-    # 5% 故障率模拟
-    if np.random.random() < 0.05:
-        return False
-    return True
-```
-
-### 3.3 测试流程协议
-
-#### 3.3.1 跌倒检测测试流程
-```
-1. 创建 MockPatientMonitor (patient_001, room_101)
-2. 创建 MockHealthcareNotificationSystem
-3. 生成跌倒姿态数据 (bounding_box: width=150, height=80)
-4. 启动监测 -> start_monitoring()
-5. 处理姿态数据 -> process_pose_data()
-6. 验证告警生成 -> alert.alert_type == "fall_detected"
-7. 验证告警级别 -> alert.severity == AlertSeverity.CRITICAL
-8. 发送通知 -> send_alert_notification()
-9. 验证统计信息 -> total_alerts == 1
-```
-
-#### 3.3.2 并发监测测试流程
-```
-1. 创建多个 MockPatientMonitor (3个患者)
-2. 并发启动所有监测器
-3. 生成每个患者的姿态数据
-4. 并发处理所有姿态数据 (asyncio.gather)
-5. 验证所有监测器状态
-6. 验证统计信息完整性
-```
-
-### 3.4 依赖模块交互
+#### 跌倒检测算法流程
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                    E2E Test Layer                           │
-│  ┌─────────────────┐  ┌─────────────────────────────────┐  │
-│  │ TestHealthcare  │  │ TestHealthcareMultiPatient      │  │
-│  │ FallDetection   │  │ Monitoring                      │  │
-│  └────────┬────────┘  └────────┬────────────────────────┘  │
-└───────────┼────────────────────┼───────────────────────────┘
-            │                    │
-            ▼                    ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    Mock Components                          │
-│  ┌─────────────────┐  ┌─────────────────────────────────┐  │
-│  │ MockPatient     │  │ MockHealthcareNotification      │  │
-│  │ Monitor         │  │ System                          │  │
-│  └────────┬────────┘  └─────────────────────────────────┘  │
-└───────────┼───────────────────────────────────────────────┘
-            │
-            ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    Integration Test Layer                   │
-│  (test_pose_pipeline.py, test_full_system_integration.py)  │
-└─────────────────────────────────────────────────────────────┘
-            │
-            ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    Core Implementation                      │
-│  ┌─────────┐ ┌──────────┐ ┌─────────────┐ ┌──────────────┐ │
-│  │ sensing │ │ models   │ │ core        │ │ api          │ │
-│  │ module  │ │ (Dense   │ │ (CSI        │ │ (FastAPI)    │ │
-│  │         │ │  Pose)   │ │  Processor) │ │              │ │
-│  └─────────┘ └──────────┘ └─────────────┘ └──────────────┘ │
-└─────────────────────────────────────────────────────────────┘
+1. 输入: pose_data (包含persons列表)
+2. 提取活动指标 (_extract_activity_metrics):
+   - 分析第一个人（主患者）的姿态
+   - 如果 activity == "fallen" 或 width > height * 1.5 → posture = "fallen"
+   - 根据 posture 计算 activity_level, movement_speed, stability_score
+3. 异常检测 (_detect_anomalies):
+   - 如果 posture == "fallen" → 生成 CRITICAL 级跌倒告警
+   - 如果连续10帧 activity_level < 0.1 → 生成 MEDIUM 级无活动告警
+   - 如果 stability_score < 0.4 → 生成 HIGH 级不稳定告警
+4. 告警生成与通知分发
 ```
+
+#### 活动指标计算规则
+
+| 姿态 | activity_level | movement_speed | stability_score |
+|-----|---------------|----------------|-----------------|
+| fallen | 0.1 | 0.0 | 0.2 |
+| walking | 0.8 | 1.5 | 0.7 |
+| sitting | 0.3 | 0.1 | 0.9 |
+| standing | 0.5 | 0.2 | 0.8 |
+
+### 3.3 测试夹具依赖
+
+#### 来自 `v1/tests/fixtures/` 的依赖
+
+| 夹具文件 | 提供的功能 | 在e2e中的使用 |
+|---------|-----------|--------------|
+| `api_client.py` | `MockAPIClient`, `MockWebSocketClient`, `APITestClient` | HTTP/WebSocket通信模拟 |
+| `csi_data.py` | `CSIDataGenerator` | CSI测试数据生成 |
+
+#### 来自 `v1/tests/mocks/` 的依赖
+
+| 模拟文件 | 提供的功能 | 在e2e中的使用 |
+|---------|-----------|--------------|
+| `hardware_mocks.py` | `MockWiFiRouter`, `MockRouterNetwork`, `MockSensorArray` | 硬件设备模拟 |
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 E2E 测试文件
-| 文件路径 | 行数 | 描述 |
-|---------|------|------|
-| `v1/tests/e2e/test_healthcare_scenario.py` | 736 | 医疗场景端到端测试 |
+### 4.1 被测系统代码路径
 
-### 4.2 相关测试文件
-| 文件路径 | 行数 | 描述 |
-|---------|------|------|
-| `v1/tests/integration/test_pose_pipeline.py` | 577 | 姿态估计管道集成测试 |
-| `v1/tests/integration/test_full_system_integration.py` | 447 | 完整系统集成测试 |
-| `v1/tests/integration/test_websocket_streaming.py` | 419 | WebSocket 流集成测试 |
-| `v1/tests/integration/test_csi_pipeline.py` | 353 | CSI 处理管道集成测试 |
-| `v1/tests/integration/test_inference_pipeline.py` | 459 | 推理管道集成测试 |
-| `v1/tests/fixtures/csi_data.py` | 487 | CSI 测试数据生成器 |
-| `v1/tests/fixtures/api_client.py` | 661 | API 测试客户端 |
-| `v1/tests/mocks/hardware_mocks.py` | 712 | 硬件模拟 Mock |
-| `v1/tests/unit/test_sensing.py` | 807 | 感知模块单元测试 |
-
-### 4.3 被测实现文件
-| 文件路径 | 行数 | 描述 |
-|---------|------|------|
-| `v1/src/sensing/rssi_collector.py` | 843 | RSSI 数据收集器 |
-| `v1/src/sensing/feature_extractor.py` | 331 | 信号特征提取器 |
-| `v1/src/sensing/classifier.py` | 201 | 存在/运动分类器 |
-| `v1/src/sensing/backend.py` | 165 | 感知后端接口 |
-
-### 4.4 关键代码引用
-
-#### 4.4.1 跌倒检测核心逻辑
-```python
-# File: v1/tests/e2e/test_healthcare_scenario.py
-# Lines: 90-144
-
-def _extract_activity_metrics(self, pose_data: Dict[str, Any]) -> Dict[str, Any]:
-    """Extract activity metrics from pose data."""
-    persons = pose_data.get("persons", [])
-    
-    if not persons:
-        return {
-            "person_count": 0,
-            "activity_level": 0.0,
-            "posture": "unknown",
-            "movement_speed": 0.0,
-            "stability_score": 1.0
-        }
-    
-    # Analyze first person (primary patient)
-    person = persons[0]
-    posture = person.get("activity", "standing")
-    
-    # Fall detection: if width > height, likely fallen
-    if posture == "standing" and "bounding_box" in person:
-        bbox = person["bounding_box"]
-        width = bbox.get("width", 80)
-        height = bbox.get("height", 180)
-        
-        if width > height * 1.5:
-            posture = "fallen"
+```
+v1/src/
+├── core/
+│   ├── csi_processor.py          # CSI数据处理核心
+│   └── phase_sanitizer.py        # 相位数据清洗
+├── models/
+│   ├── densepose_head.py         # DensePose姿态估计模型
+│   └── modality_translation.py   # CSI到视觉特征转换
+├── services/
+│   └── pose_service.py           # 姿态估计服务
+├── hardware/
+│   └── csi_extractor.py          # CSI数据采集
+└── testing/
+    └── mock_pose_generator.py    # 模拟姿态数据生成
 ```
 
-#### 4.4.2 异常检测逻辑
-```python
-# File: v1/tests/e2e/test_healthcare_scenario.py
-# Lines: 146-164
+### 4.2 测试文件内部结构
 
-async def _detect_anomalies(self, current_metrics: Dict[str, Any], pose_data: Dict[str, Any]) -> Optional[HealthcareAlert]:
-    """Detect health-related anomalies."""
-    # Fall detection
-    if current_metrics["posture"] == "fallen":
-        return await self._generate_fall_alert(current_metrics, pose_data)
-    
-    # Prolonged inactivity detection
-    if len(self.activity_history) >= 10:
-        recent_activity = [m["activity_level"] for m in self.activity_history[-10:]]
-        avg_activity = np.mean(recent_activity)
-        
-        if avg_activity < 0.1:  # Very low activity
-            return await self._generate_inactivity_alert(current_metrics, pose_data)
-    
-    # Unusual movement patterns
-    if current_metrics["stability_score"] < 0.4:
-        return await self._generate_instability_alert(current_metrics, pose_data)
-    
-    return None
 ```
+v1/tests/e2e/test_healthcare_scenario.py (736 lines)
+├── 类定义
+│   ├── AlertSeverity (Enum)              # 告警级别枚举
+│   ├── HealthcareAlert (dataclass)       # 告警数据结构
+│   ├── MockPatientMonitor                # 患者监控模拟器 (194 lines)
+│   ├── MockHealthcareNotificationSystem  # 通知系统模拟器 (62 lines)
+│   ├── TestHealthcareFallDetection       # 跌倒检测测试类 (114 lines)
+│   ├── TestHealthcareMultiPatientMonitoring  # 多患者测试类 (128 lines)
+│   └── TestHealthcareSystemIntegration   # 系统集成测试类 (140 lines)
+└── 测试方法 (共11个测试用例)
+    ├── test_fall_detection_workflow_should_fail_initially
+    ├── test_normal_activity_monitoring_should_fail_initially
+    ├── test_prolonged_inactivity_detection_should_fail_initially
+    ├── test_movement_instability_detection_should_fail_initially
+    ├── test_concurrent_patient_monitoring_should_fail_initially
+    ├── test_alert_prioritization_should_fail_initially
+    ├── test_end_to_end_healthcare_workflow_should_fail_initially
+    └── test_healthcare_system_resilience_should_fail_initially
+```
+
+### 4.3 测试命名约定分析
+
+所有测试方法均以 `_should_fail_initially` 结尾，这表明：
+- 这些测试采用 **TDD（测试驱动开发）** 模式编写
+- 测试最初设计为失败，随着功能实现逐步通过
+- 当前状态：需要验证测试是否已通过或仍处于失败状态
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 直接依赖
+### 5.1 直接依赖的Python包
 
-#### 5.1.1 Python 标准库
 ```python
+# 标准库
 import asyncio
+import numpy as np
 from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
+import json
 from dataclasses import dataclass
 from enum import Enum
-import json
+
+# 第三方库 (通过fixtures间接使用)
+import aiohttp          # api_client.py
+import websockets       # api_client.py
+import jwt              # api_client.py
+import pytest           # 测试框架
 ```
 
-#### 5.1.2 第三方库
-```python
-import pytest
-import numpy as np
-```
-
-### 5.2 项目内部依赖
-
-#### 5.2.1 测试基础设施
-| 依赖 | 用途 |
-|-----|------|
-| `pytest` | 测试框架 |
-| `pytest-asyncio` | 异步测试支持 (`@pytest.mark.asyncio`) |
-
-#### 5.2.2 数据生成依赖
-E2E 测试使用 `v1/tests/fixtures/` 中的数据生成器：
-- `csi_data.CSIDataGenerator` - 生成 CSI 测试数据
-- `api_client.MockAPIClient` - 模拟 API 客户端
-
-### 5.3 依赖关系图
+### 5.2 与上游组件的交互
 
 ```
-test_healthcare_scenario.py
-    ├── pytest (测试框架)
-    ├── numpy (数值计算)
-    ├── asyncio (异步测试)
-    └── unittest.mock (Mock 对象)
-    
-    内部依赖:
-    ├── v1/tests/fixtures/csi_data.py (数据生成)
-    ├── v1/tests/fixtures/api_client.py (API Mock)
-    └── v1/tests/mocks/hardware_mocks.py (硬件 Mock)
-    
-    被测系统:
-    ├── v1/src/sensing/* (感知模块)
-    ├── v1/src/core/* (核心处理)
-    └── v1/src/api/* (API 层)
+┌─────────────────────────────────────────────────────────────────┐
+│                      E2E Test Layer                              │
+│              (test_healthcare_scenario.py)                       │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                    Integration Test Layer                        │
+│  test_full_system_integration.py  test_pose_pipeline.py         │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                      Service Layer                               │
+│  pose_service.py  orchestrator.py  stream_service.py            │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                      Core Processing Layer                       │
+│  csi_processor.py  phase_sanitizer.py  router_interface.py      │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                      Hardware/Model Layer                        │
+│  csi_extractor.py  densepose_head.py  modality_translation.py   │
+└─────────────────────────────────────────────────────────────────┘
 ```
+
+### 5.3 配置依赖
+
+通过 `v1/src/config/settings.py` 获取配置：
+
+| 配置项 | 用途 | 默认值 |
+|-------|------|-------|
+| `mock_pose_data` | 是否使用模拟姿态数据 | False |
+| `pose_confidence_threshold` | 姿态检测置信度阈值 | 0.5 |
+| `pose_max_persons` | 最大检测人数 | 10 |
+| `csi_sampling_rate` | CSI采样率 | 1000 Hz |
+| `csi_window_size` | 处理窗口大小 | 512 |
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 当前风险
+### 6.1 当前风险点
 
-#### 6.1.1 测试实现风险
-| 风险 | 严重程度 | 说明 |
-|-----|---------|------|
-| Mock 与真实实现不一致 | 高 | Mock 类可能无法完全反映真实系统的行为 |
-| 测试命名误导 | 中 | `_should_fail_initially` 后缀表明测试可能未完成 |
-| 硬编码阈值 | 中 | 跌倒检测阈值 (1.5x) 和告警阈值硬编码 |
+#### 风险1: 测试命名与实际状态不一致
 
-#### 6.1.2 代码质量风险
+**问题**: 所有测试方法以 `_should_fail_initially` 结尾，但无法确定当前实际状态。
+
+**影响**: 可能导致误判测试覆盖率或功能完成度。
+
+**建议**: 
 ```python
-# 硬编码阈值示例 (Line 116-117)
-if width > height * 1.5:  # 魔法数字
-    posture = "fallen"
-
-# 硬编码历史长度 (Line 153)
-if len(self.activity_history) >= 10:  # 魔法数字
+# 移除 "_should_fail_initially" 后缀，改用描述性命名
+test_fall_detection_workflow → test_fall_detection_workflow_completes_successfully
+# 或添加明确的测试状态标记
+@pytest.mark.expected_failure  # 如果确实应该失败
 ```
 
-### 6.2 边界情况
+#### 风险2: 模拟数据与真实数据差距
 
-#### 6.2.1 已处理边界
-- **空姿态数据**：`persons = []` 时返回默认指标
-- **未启动监测**：`is_monitoring = False` 时返回 None
-- **并发访问**：使用 asyncio 处理并发监测
+**问题**: `MockPatientMonitor` 使用简化的跌倒检测逻辑（`width > height * 1.5`），与真实DensePose模型输出可能有差异。
 
-#### 6.2.2 未处理边界
-- **姿态数据格式错误**：未验证 keypoints 长度
-- **时间戳异常**：未处理乱序或未来时间戳
-- **极端边界框值**：未验证 width/height 为负数或零的情况
+**影响**: 测试通过不代表真实场景工作正常。
+
+**建议**: 
+- 添加与真实 `pose_service.py` 的集成测试
+- 使用 `mock_pose_generator.py` 生成更真实的模拟数据
+
+#### 风险3: 缺少真实CSI数据流测试
+
+**问题**: e2e测试完全基于模拟数据，未验证真实CSI数据流。
+
+**影响**: 无法发现硬件接口、数据解析等实际问题。
+
+**建议**: 
+- 添加与 `csi_extractor.py` 的集成测试
+- 使用 `CSIDataGenerator` (fixtures/csi_data.py) 生成更真实的CSI模式
+
+#### 风险4: 单文件承载过多测试类
+
+**问题**: 736行的单文件包含3个测试类，维护成本较高。
+
+**建议**: 
+```
+v1/tests/e2e/
+├── test_healthcare_fall_detection.py      # TestHealthcareFallDetection
+├── test_healthcare_multi_patient.py       # TestHealthcareMultiPatientMonitoring
+├── test_healthcare_system_integration.py  # TestHealthcareSystemIntegration
+└── conftest.py                            # 共享fixture
+```
+
+### 6.2 边界情况分析
+
+| 边界场景 | 当前处理 | 潜在问题 |
+|---------|---------|---------|
+| 空persons列表 | 返回零活动指标 | 可能误判为无活动告警 |
+| 极高频率更新(50Hz) | 简单循环处理 | 无流量控制或背压机制 |
+| 通知渠道全部失败 | 静默忽略 | 告警丢失风险 |
+| 并发患者监控 | asyncio.gather | 无资源限制，可能OOM |
 
 ### 6.3 改进建议
 
-#### 6.3.1 代码改进
+#### 建议1: 增强测试数据真实性
+
 ```python
-# 建议：提取配置常量
-class MonitoringConfig:
-    FALL_DETECTION_RATIO = 1.5
-    INACTIVITY_SAMPLE_THRESHOLD = 10
-    INACTIVITY_LEVEL_THRESHOLD = 0.1
-    INSTABILITY_SCORE_THRESHOLD = 0.4
-    ACTIVITY_HISTORY_MAX_SIZE = 100
-    NOTIFICATION_FAILURE_RATE = 0.05
+# 当前: 简单的随机数据
+# 改进: 使用 fixtures/csi_data.py 中的 CSIDataGenerator
+from tests.fixtures.csi_data import CSIDataGenerator, generate_fall_detection_sequence
+
+@pytest.fixture
+def realistic_fall_sequence():
+    """生成真实的跌倒检测CSI序列"""
+    return generate_fall_detection_sequence()
 ```
 
-#### 6.3.2 测试改进
-1. **参数化测试**：使用 `@pytest.mark.parametrize` 测试不同阈值
-2. **边界测试**：添加极端值测试用例
-3. **性能测试**：添加响应时间基准测试
-4. **模糊测试**：使用随机姿态数据进行鲁棒性测试
+#### 建议2: 添加性能基准测试
 
-#### 6.3.3 架构改进
 ```python
-# 建议：引入配置注入
-class MockPatientMonitor:
-    def __init__(self, patient_id: str, room_id: str, config: Optional[MonitoringConfig] = None):
-        self.config = config or MonitoringConfig()
-        # ...
+@pytest.mark.performance
+async def test_fall_detection_latency(self, patient_monitor):
+    """测试跌倒检测端到端延迟"""
+    import time
+    start = time.perf_counter()
+    await patient_monitor.process_pose_data(fall_pose_data)
+    latency = time.perf_counter() - start
+    assert latency < 0.1  # 100ms SLA
 ```
 
-### 6.4 与真实系统的差距
+#### 建议3: 添加混沌测试
 
-| 方面 | Mock 实现 | 真实系统需求 |
-|-----|----------|-------------|
-| 姿态检测 | 基于边界框几何 | 需要 DensePose 模型推理 |
-| CSI 处理 | 模拟数据 | 需要真实 CSI 提取和处理 |
-| 网络延迟 | 固定 10ms | 真实网络延迟分布 |
-| 告警通知 | 5% 故障率 | 真实通知服务集成 |
+```python
+@pytest.mark.chaos
+async def test_notification_system_partial_failure(self):
+    """测试部分通知渠道失败时的容错"""
+    notification_system.notification_channels["nurse_station"] = False
+    # 验证其他渠道仍能工作
+```
 
-### 6.5 测试覆盖率建议
+#### 建议4: 与真实服务集成
 
-建议添加以下测试场景：
-1. **故障恢复测试**：模拟系统崩溃后恢复
-2. **网络分区测试**：模拟网络中断场景
-3. **数据丢失测试**：模拟部分数据丢失
-4. **高负载测试**：模拟 100+ 患者同时监测
-5. **时序测试**：验证时间戳处理正确性
+```python
+# 添加标记区分模拟/真实测试
+@pytest.mark.mock
+class TestHealthcareWithMocks:
+    """使用模拟数据的测试"""
+    pass
+
+@pytest.mark.integration
+@pytest.mark.skipif(not os.getenv("REAL_HARDWARE"), reason="需要真实硬件")
+class TestHealthcareWithRealHardware:
+    """使用真实硬件的测试"""
+    pass
+```
+
+### 6.4 测试覆盖建议
+
+当前e2e测试缺少以下场景的覆盖：
+
+1. **长时间运行稳定性** - 24小时连续运行测试
+2. **数据持久化验证** - 告警历史记录存储/查询
+3. **配置热更新** - 运行时调整检测灵敏度
+4. **多房间联动** - 跨房间患者追踪
+5. **告警抑制** - 重复告警去重机制
 
 ---
 
-## 7. 总结
+## 7. 附录
 
-`v1/tests/e2e/test_healthcare_scenario.py` 是 WiFi-DensePose 项目的核心端到端测试文件，专注于医疗跌倒检测场景。它通过 Mock 对象模拟完整的医疗监测系统，包括患者监测、异常检测和告警通知。
+### 7.1 相关文件索引
 
-**关键特点**：
-- 采用 TDD 开发模式，测试方法命名包含 `_should_fail_initially`
-- 使用 asyncio 支持并发测试
-- 实现了基于几何特征的简单跌倒检测算法
-- 包含多患者并发监测测试
+| 路径 | 类型 | 描述 |
+|-----|------|------|
+| `v1/tests/e2e/test_healthcare_scenario.py` | 测试文件 | 本目录唯一核心测试文件 |
+| `v1/tests/fixtures/api_client.py` | 夹具 | HTTP/WebSocket测试客户端 |
+| `v1/tests/fixtures/csi_data.py` | 夹具 | CSI数据生成器 |
+| `v1/tests/mocks/hardware_mocks.py` | 模拟 | 硬件设备模拟 |
+| `v1/src/services/pose_service.py` | 被测代码 | 姿态估计服务 |
+| `v1/src/core/csi_processor.py` | 被测代码 | CSI处理器 |
+| `v1/src/models/densepose_head.py` | 被测代码 | DensePose模型 |
+| `v1/src/testing/mock_pose_generator.py` | 工具 | 模拟姿态数据生成 |
 
-**主要限制**：
-- Mock 实现与真实系统存在差距
-- 硬编码阈值缺乏配置性
-- 边界情况处理不够完善
+### 7.2 测试执行命令参考
 
-**建议优先级**：
-1. 高：提取配置常量，提高可测试性
-2. 中：添加边界情况测试
-3. 低：优化 Mock 实现，更接近真实系统
+```bash
+# 执行所有e2e测试
+cd v1 && python -m pytest tests/e2e/ -v
+
+# 执行特定测试类
+python -m pytest tests/e2e/test_healthcare_scenario.py::TestHealthcareFallDetection -v
+
+# 执行带标记的测试
+python -m pytest tests/e2e/ -m "not expected_failure" -v
+
+# 生成覆盖率报告
+python -m pytest tests/e2e/ --cov=src --cov-report=html
+```
+
+---
+
+*文档生成完成 - 共分析 1 个核心测试文件、3 个支撑夹具/模拟文件、6 个被测系统文件*

@@ -1,199 +1,87 @@
-# v1/src/tasks 目录深度研究文档
-
-**研究范围**: `v1/src/tasks/` 目录下的所有 Python 模块  
-**研究对象**: `backup.py`, `cleanup.py`, `monitoring.py`  
-**执行器**: kimi (k2p5)  
-**研究日期**: 2026-04-05
-
----
+# v1/src/tasks 目录深度研究报告
 
 ## 1. 场景与职责
 
-### 1.1 整体定位
+### 1.1 模块定位
 
-`v1/src/tasks/` 目录是 WiFi-DensePose API 的**后台任务管理模块**，负责系统运行期间的周期性维护工作。该模块独立于主业务逻辑，通过异步任务方式在后台执行数据清理、系统监控和数据备份三大核心功能。
+`v1/src/tasks` 是 WiFi-DensePose API 的后台任务管理模块，负责系统运行时的**维护性工作**，包括：
+- **数据清理 (Cleanup)**：定期清理过期数据，防止数据库无限增长
+- **系统监控 (Monitoring)**：收集系统和应用指标，用于运维和告警
+- **数据备份 (Backup)**：定期备份数据库、配置和日志
 
-### 1.2 三大任务类别
+### 1.2 业务场景
 
-| 任务类别 | 核心职责 | 执行频率 | 主要目标 |
-|---------|---------|---------|---------|
-| **Cleanup (清理)** | 删除过期/无效数据，回收存储空间 | 默认 3600 秒 (1小时) | 控制数据库规模，防止磁盘溢出 |
-| **Monitoring (监控)** | 收集系统和应用指标 | 默认 60 秒 (1分钟) | 实时掌握系统健康状态 |
-| **Backup (备份)** | 数据、配置、日志的定期备份 | 默认 86400 秒 (1天) | 灾难恢复，数据保护 |
+该模块服务于以下业务场景：
 
-### 1.3 架构角色
+| 场景 | 说明 |
+|------|------|
+| CSI 数据生命周期管理 | WiFi CSI 数据量大，需要自动清理过期数据 |
+| 姿态检测记录归档 | 姿态检测结果需要定期清理或备份 |
+| 系统健康监控 | 监控 CPU、内存、磁盘、数据库连接池等 |
+| 灾难恢复 | 定期备份数据库和配置，支持故障恢复 |
+| 审计合规 | 审计日志保留策略管理 |
+
+### 1.3 架构位置
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                     WiFi-DensePose API                      │
+│                    WiFi-DensePose API                        │
 ├─────────────────────────────────────────────────────────────┤
-│  HTTP API Layer  │  WebSocket Layer  │  Background Tasks   │
-│  (FastAPI)       │  (Real-time)      │  (v1/src/tasks/)    │
-├──────────────────┴───────────────────┴─────────────────────┤
-│                    Service Orchestrator                      │
-│                   (v1/src/services/)                         │
-├─────────────────────────────────────────────────────────────┤
-│              Database (PostgreSQL/SQLite)                    │
-│              Redis (Optional Cache)                          │
+│  CLI Layer        │  src/cli.py, src/commands/*.py           │
+├───────────────────┼──────────────────────────────────────────┤
+│  Task Layer       │  src/tasks/backup.py                     │
+│  (Background)     │  src/tasks/cleanup.py                    │
+│                   │  src/tasks/monitoring.py                 │
+├───────────────────┼──────────────────────────────────────────┤
+│  Service Layer    │  src/services/orchestrator.py            │
+├───────────────────┼──────────────────────────────────────────┤
+│  Data Layer       │  src/database/models.py                  │
+│                   │  src/database/connection.py              │
 └─────────────────────────────────────────────────────────────┘
 ```
-
-Background Tasks 层通过 `commands/start.py` 在服务器启动时被初始化为独立的 asyncio Task，与主服务并行运行。
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 Cleanup 模块 (cleanup.py)
+### 2.1 backup.py - 数据备份
 
-#### 2.1.1 功能概述
-负责定期清理过期数据和无效数据，防止数据库无限增长。
+**核心功能**：
+1. **DatabaseBackup** - 使用 `pg_dump` 进行 PostgreSQL 全量备份
+2. **ConfigurationBackup** - 备份配置文件（settings.py, .env, docker-compose.yml 等）
+3. **DataExportBackup** - 导出核心数据表为 JSON 格式（近7天数据）
+4. **LogsBackup** - 打包日志目录
 
-#### 2.1.2 具体清理任务
+**备份策略**：
+- 支持保留策略（retention_days）自动清理旧备份
+- 备份文件命名规范：`{prefix}_{timestamp}.{extension}`
+- 支持压缩（gzip、tar.gz）
 
-| 任务类 | 任务名称 | 清理目标 | 保留策略 |
-|-------|---------|---------|---------|
-| `OldCSIDataCleanup` | old_csi_data_cleanup | 过期 CSI 数据 | `csi_data_retention_days` (默认30天) |
-| `OldPoseDetectionCleanup` | old_pose_detection_cleanup | 过期姿态检测结果 | `pose_detection_retention_days` (默认30天) |
-| `OldMetricsCleanup` | old_metrics_cleanup | 过期系统指标 | `metrics_retention_days` (默认7天) |
-| `OldAuditLogCleanup` | old_audit_log_cleanup | 过期审计日志 | `audit_log_retention_days` (默认90天) |
-| `OrphanedSessionCleanup` | orphaned_session_cleanup | 孤立会话 (无关联数据) | `orphaned_session_threshold_days` (默认7天) |
-| `InvalidDataCleanup` | invalid_data_cleanup | 无效/损坏数据 | 无条件清理 |
+### 2.2 cleanup.py - 数据清理
 
-#### 2.1.3 清理策略细节
+**核心功能**：
+1. **OldCSIDataCleanup** - 清理过期 CSI 数据（默认30天）
+2. **OldPoseDetectionCleanup** - 清理过期姿态检测记录
+3. **OldMetricsCleanup** - 清理过期系统指标
+4. **OldAuditLogCleanup** - 清理过期审计日志
+5. **OrphanedSessionCleanup** - 清理孤立会话（无关联数据的会话）
+6. **InvalidDataCleanup** - 清理无效/损坏数据记录
 
-**孤立会话判定条件** (`OrphanedSessionCleanup`):
-```python
-# 同时满足以下条件:
-1. Session.created_at < cutoff_date (超过阈值天数)
-2. Session.status IN ["completed", "failed", "cancelled"]
-3. Session.id NOT IN (SELECT session_id FROM CSIData WHERE session_id IS NOT NULL)
-4. Session.id NOT IN (SELECT session_id FROM PoseDetection)
-```
+**清理策略**：
+- 分批删除（batch_size=1000），避免数据库锁表
+- 每次批次间延迟 0.1 秒，降低数据库压力
+- 支持通过配置完全禁用某类清理
 
-**无效数据判定条件** (`InvalidDataCleanup`):
+### 2.3 monitoring.py - 系统监控
 
-CSI 数据无效条件:
-- `is_valid == False`
-- `amplitude IS NULL`
-- `phase IS NULL`
-- `frequency <= 0`
-- `bandwidth <= 0`
-- `num_subcarriers <= 0`
+**核心功能**：
+1. **SystemResourceMonitoring** - 系统资源监控（CPU、内存、磁盘、网络）
+2. **DatabaseMonitoring** - 数据库连接池和表行数监控
+3. **ApplicationMonitoring** - 应用级指标（活跃会话、设备数、处理状态）
+4. **PerformanceMonitoring** - 性能指标（查询响应时间、错误率）
 
-姿态检测无效条件:
-- `is_valid == False`
-- `person_count < 0`
-- `detection_confidence < 0 OR detection_confidence > 1`
-
-### 2.2 Monitoring 模块 (monitoring.py)
-
-#### 2.2.1 功能概述
-负责收集系统和应用层面的各项指标，存储到 `SystemMetric` 表中供后续分析。
-
-#### 2.2.2 监控任务分类
-
-| 任务类 | 监控范围 | 采集指标示例 |
-|-------|---------|-------------|
-| `SystemResourceMonitoring` | 系统资源 | CPU、内存、磁盘、网络 I/O |
-| `DatabaseMonitoring` | 数据库性能 | 连接池状态、表行数、Redis 状态 |
-| `ApplicationMonitoring` | 应用指标 | 运行时长、活跃会话数、处理状态统计 |
-| `PerformanceMonitoring` | 性能指标 | 数据库查询响应时间、API 响应时间 |
-
-#### 2.2.3 指标数据结构
-
-所有指标统一存储为 `SystemMetric` 模型:
-```python
-{
-    "metric_name": str,        # 指标名称 (如 "system_cpu_usage_percent")
-    "metric_type": str,        # 类型: counter, gauge, histogram
-    "value": float,            # 指标值
-    "unit": str,               # 单位 (percent, bytes, count, seconds, mhz, milliseconds)
-    "labels": dict,            # 标签 (JSON)
-    "tags": list,              # 标签列表
-    "source": str,             # 来源任务名
-    "component": str,          # 组件 (cpu, memory, disk, network, postgresql, redis, application, api)
-    "description": str,        # 描述
-    "meta_data": dict,         # 元数据 (包含 timestamp)
-}
-```
-
-#### 2.2.4 关键指标清单
-
-**系统资源指标** (SystemResourceMonitoring):
-- `system_cpu_usage_percent` - CPU 使用率
-- `system_cpu_count` - CPU 核心数
-- `system_cpu_frequency_mhz` - CPU 频率
-- `system_memory_*_bytes` - 内存总量/使用/可用
-- `system_memory_usage_percent` - 内存使用率
-- `system_swap_*_bytes` - Swap 内存
-- `system_disk_*_bytes` - 磁盘总量/使用/空闲
-- `system_disk_usage_percent` - 磁盘使用率
-- `system_disk_*_bytes_total` - 磁盘读写总量 (counter)
-- `system_network_*_total` - 网络收发字节/包数 (counter)
-
-**数据库指标** (DatabaseMonitoring):
-- `database_connections_total/active/available` - 连接池状态
-- `redis_connections_active/blocked` - Redis 连接状态
-- `database_table_rows_*` - 各表行数 (devices, sessions, csi_data, pose_detections, system_metrics)
-
-**应用指标** (ApplicationMonitoring):
-- `application_uptime_seconds` - 应用运行时长
-- `application_active_sessions` - 活跃会话数
-- `application_active_devices` - 活跃设备数
-- `application_csi_data_hourly` - 最近1小时 CSI 数据量
-- `application_pose_detections_hourly` - 最近1小时姿态检测量
-- `application_csi_processing_*` - 各处理状态计数 (pending/processing/completed/failed)
-
-**性能指标** (PerformanceMonitoring):
-- `performance_database_query_time_ms` - 数据库查询响应时间
-- `performance_avg_response_time_ms` - API 平均响应时间
-- `performance_errors_*_total` - 各类错误计数
-
-### 2.3 Backup 模块 (backup.py)
-
-#### 2.3.1 功能概述
-负责定期备份数据库、配置文件、业务数据和日志文件，支持灾难恢复。
-
-#### 2.3.2 备份任务分类
-
-| 任务类 | 备份内容 | 输出格式 | 保留策略 |
-|-------|---------|---------|---------|
-| `DatabaseBackup` | 完整数据库 | `.sql.gz` (pg_dump custom format) | `database_backup_retention_days` |
-| `ConfigurationBackup` | 配置文件 | `.tar.gz` | `config_backup_retention_days` |
-| `DataExportBackup` | 业务数据导出 | `.json.gz` | `data_export_retention_days` |
-| `LogsBackup` | 应用日志 | `.tar.gz` | `logs_backup_retention_days` |
-
-#### 2.3.3 备份内容详情
-
-**DatabaseBackup**:
-- 使用 `pg_dump` 命令行工具
-- 格式: custom format (`--format=custom`)
-- 压缩级别: 9 (最高压缩)
-- 支持通过 `database_url` 或独立连接参数连接
-
-**ConfigurationBackup**:
-备份文件列表:
-- `src/config/settings.py`
-- `.env`
-- `pyproject.toml`
-- `docker-compose.yml`
-- `Dockerfile`
-
-同时包含 `settings_dump.json`，记录关键配置项（不含敏感信息如密码）。
-
-**DataExportBackup**:
-导出数据范围:
-- `devices` - 所有设备
-- `sessions` - 所有会话
-- `csi_data_recent` - 最近7天 CSI 数据
-- `pose_detections_recent` - 最近7天姿态检测
-
-导出格式为 JSON，使用 `gzip` 压缩。
-
-**LogsBackup**:
-- 备份整个日志目录 (`settings.log_directory`)
-- 使用 `tar` 命令打包
+**监控数据模型**：
+所有指标存储到 `SystemMetric` 表，支持 Prometheus 格式导出。
 
 ---
 
@@ -201,568 +89,278 @@ CSI 数据无效条件:
 
 ### 3.1 类层次结构
 
-三个模块采用统一的**模板方法模式**设计:
+三个模块采用统一的**模板方法模式**设计：
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      Base Task Class                        │
-│  ┌─────────────────┐  ┌──────────────────┐  ┌────────────┐ │
-│  │   BackupTask    │  │   CleanupTask    │  │MonitoringTask│
-│  │   (backup.py)   │  │   (cleanup.py)   │  │(monitoring.py)│
-│  └────────┬────────┘  └────────┬─────────┘  └─────┬──────┘ │
-└───────────┼────────────────────┼──────────────────┼────────┘
-            │                    │                  │
-    ┌───────┴───────┐   ┌────────┴────────┐  ┌──────┴──────┐
-    │ DatabaseBackup│   │OldCSIDataCleanup│  │SystemResource│
-    │Configuration  │   │OldPoseDetection │  │Monitoring    │
-    │  Backup       │   │   Cleanup       │  │              │
-    │DataExport     │   │OldMetricsCleanup│  │DatabaseMonitoring│
-    │  Backup       │   │OldAuditLog      │  │              │
-    │LogsBackup     │   │  Cleanup        │  │Application   │
-    │               │   │OrphanedSession  │  │Monitoring    │
-    │               │   │  Cleanup        │  │              │
-    │               │   │InvalidData      │  │Performance   │
-    │               │   │  Cleanup        │  │Monitoring    │
-    └───────────────┘   └─────────────────┘  └──────────────┘
+```python
+# 基类定义（以 CleanupTask 为例）
+class CleanupTask:
+    def __init__(self, name: str, settings: Settings)
+    async def execute(self, session: AsyncSession) -> Dict[str, Any]  # 子类实现
+    async def run(self, session: AsyncSession) -> Dict[str, Any]      # 模板方法
+    def get_stats(self) -> Dict[str, Any]
+
+# 具体任务类
+class OldCSIDataCleanup(CleanupTask):
+    async def execute(self, session: AsyncSession) -> Dict[str, Any]
+
+# 管理器类
+class CleanupManager:
+    def __init__(self, settings: Settings)
+    def _initialize_tasks(self) -> List[CleanupTask]
+    async def run_all_tasks(self) -> Dict[str, Any]
+    async def run_task(self, task_name: str) -> Dict[str, Any]
+    def get_stats(self) -> Dict[str, Any]
 ```
 
 ### 3.2 关键流程
 
-#### 3.2.1 任务执行通用流程
+#### 3.2.1 任务执行流程
 
-```python
-# 1. 任务初始化
-manager = CleanupManager(settings)  # 或 BackupManager/MonitoringManager
-
-# 2. 初始化任务列表
-self.tasks = self._initialize_tasks()  # 创建所有具体任务实例
-
-# 3. 执行所有任务
-result = await manager.run_all_tasks()
-
-# 内部执行流程:
-for task in self.tasks:
-    if task.enabled:
-        async with db_manager.get_async_session() as session:
-            result = await task.run(session)  # 带错误处理的执行
+```
+┌──────────────┐     ┌──────────────┐     ┌──────────────┐
+│   Manager    │────▶│  Task.run()  │────▶│Task.execute()│
+│ run_all_tasks│     │(error handle)│     │(business logic)
+└──────────────┘     └──────────────┘     └──────────────┘
+                           │
+                           ▼
+                    ┌──────────────┐
+                    │  Record Stats│
+                    │  Log Result  │
+                    └──────────────┘
 ```
 
-#### 3.2.2 单个任务执行流程 (以 CleanupTask 为例)
+#### 3.2.2 周期性执行流程
 
 ```python
-async def run(self, session: AsyncSession) -> Dict[str, Any]:
-    start_time = datetime.utcnow()
-    try:
-        # 1. 执行实际业务逻辑
-        result = await self.execute(session)
-        
-        # 2. 更新统计信息
-        self.last_run = start_time
-        self.run_count += 1
-        
-        # 3. 返回成功结果
-        return {"task": self.name, "status": "success", ...}
-    except Exception as e:
-        # 4. 错误处理
-        self.error_count += 1
-        return {"task": self.name, "status": "error", "error": str(e), ...}
+# 以 cleanup 为例
+async def run_periodic_cleanup(settings: Settings):
+    cleanup_manager = get_cleanup_manager(settings)
+    while True:
+        try:
+            await cleanup_manager.run_all_tasks()
+            await asyncio.sleep(settings.cleanup_interval_seconds)
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            logger.error(f"Periodic cleanup error: {e}")
+            await asyncio.sleep(60)  # 错误后等待1分钟重试
 ```
 
-#### 3.2.3 批量删除流程 (Cleanup 特有)
+#### 3.2.3 批量删除流程（cleanup.py）
 
 ```python
-# 分批删除防止内存溢出和锁表
-batch_size = settings.cleanup_batch_size  # 默认 1000
-
-# 1. 先统计待删除总数
-count_query = select(func.count(Model.id)).where(condition)
-total_count = await session.scalar(count_query)
-
-# 2. 循环分批删除
+# 分批删除实现细节
 cleaned_count = 0
 while cleaned_count < total_count:
-    # 2.1 获取一批 ID
-    id_query = select(Model.id).where(condition).limit(batch_size)
+    # 1. 查询一批 ID
+    id_query = select(CSIData.id).where(
+        CSIData.created_at < cutoff_date
+    ).limit(self.batch_size)
+    
+    result = await session.execute(id_query)
     ids_to_delete = [row[0] for row in result.fetchall()]
     
-    # 2.2 执行删除
-    delete_query = delete(Model).where(Model.id.in_(ids_to_delete))
+    if not ids_to_delete:
+        break
+    
+    # 2. 执行删除
+    delete_query = delete(CSIData).where(CSIData.id.in_(ids_to_delete))
     await session.execute(delete_query)
     await session.commit()
     
-    # 2.3 短暂休眠避免数据库压力过大
+    # 3. 延迟避免数据库压力
     await asyncio.sleep(0.1)
-```
-
-#### 3.2.4 指标收集流程 (Monitoring 特有)
-
-```python
-async def run(self, session: AsyncSession) -> Dict[str, Any]:
-    # 1. 收集指标列表
-    metrics = await self.collect_metrics(session)
-    
-    # 2. 批量写入数据库
-    for metric_data in metrics:
-        metric = SystemMetric(
-            metric_name=metric_data["name"],
-            metric_type=metric_data["type"],
-            value=metric_data["value"],
-            ...
-        )
-        session.add(metric)
-    
-    await session.commit()
-    return {"metrics_collected": len(metrics), ...}
-```
-
-#### 3.2.5 备份文件清理流程 (Backup 特有)
-
-```python
-def _cleanup_old_backups(self, pattern: str, retention_days: int):
-    if retention_days <= 0:
-        return
-    
-    cutoff_date = datetime.utcnow() - timedelta(days=retention_days)
-    
-    for backup_file in self.backup_dir.glob(pattern):
-        if backup_file.stat().st_mtime < cutoff_date.timestamp():
-            try:
-                backup_file.unlink()
-            except Exception as e:
-                logger.warning(f"Failed to delete old backup {backup_file}: {e}")
 ```
 
 ### 3.3 数据结构
 
-#### 3.3.1 任务统计信息结构
+#### 3.3.1 任务执行结果结构
 
 ```python
-# CleanupTask / BackupTask / MonitoringTask.get_stats()
+# Cleanup 任务结果
 {
-    "name": str,              # 任务名称
-    "enabled": bool,          # 是否启用
-    "last_run": str | None,   # 上次运行时间 (ISO format)
-    "run_count": int,         # 运行次数
-    "error_count": int,       # 错误次数
-    # CleanupTask 特有:
-    "total_cleaned": int,     # 总清理数
-    # MonitoringTask 特有:
-    "interval_seconds": int,  # 执行间隔
+    "task": "old_csi_data_cleanup",
+    "status": "success",  # 或 "error"
+    "start_time": "2024-01-15T10:30:00",
+    "duration_ms": 1500,
+    "cleaned_count": 5000,
+    "retention_days": 30,
+    "cutoff_date": "2023-12-16T10:30:00"
 }
 
-# Manager.get_stats()
+# Monitoring 任务结果
+{
+    "task": "system_resources",
+    "status": "success",
+    "start_time": "2024-01-15T10:30:00",
+    "duration_ms": 500,
+    "metrics_collected": 15
+}
+
+# Backup 任务结果
+{
+    "task": "database_backup",
+    "status": "success",
+    "start_time": "2024-01-15T10:30:00",
+    "duration_ms": 5000,
+    "backup_file": "database_full_20240115_103000.sql.gz",
+    "backup_path": "/app/backups/database_full_20240115_103000.sql.gz",
+    "backup_size_mb": 150.5,
+    "retention_days": 7
+}
+```
+
+#### 3.3.2 Manager 统计信息结构
+
+```python
+# CleanupManager.get_stats()
 {
     "manager": {
-        "running": bool,           # 是否正在运行
-        "last_run": str | None,    # 上次运行时间
-        "run_count": int,          # 运行次数
-        "total_cleaned": int,      # CleanupManager 特有
-        "total_backup_size_mb": float,  # BackupManager 特有
+        "running": False,
+        "last_run": "2024-01-15T10:30:00",
+        "run_count": 100,
+        "total_cleaned": 500000
     },
-    "tasks": [task_stats, ...]     # 各任务统计
+    "tasks": [
+        {
+            "name": "old_csi_data_cleanup",
+            "enabled": True,
+            "last_run": "2024-01-15T10:30:00",
+            "run_count": 100,
+            "error_count": 0,
+            "total_cleaned": 300000
+        },
+        # ... 其他任务
+    ]
 }
 ```
 
-#### 3.3.2 任务执行结果结构
+### 3.4 配置参数
+
+所有任务参数通过 `Settings` 类配置：
 
 ```python
-# 成功结果 (CleanupTask)
-{
-    "task": str,
-    "status": "success",
-    "start_time": str,        # ISO format
-    "duration_ms": float,
-    "cleaned_count": int,
-    "retention_days": int,    # 清理任务特有
-    "cutoff_date": str,       # ISO format
-}
+# 时间间隔配置
+monitoring_interval_seconds: int = 60      # 监控间隔
+cleanup_interval_seconds: int = 3600       # 清理间隔（1小时）
+backup_interval_seconds: int = 86400       # 备份间隔（1天）
 
-# 成功结果 (BackupTask)
-{
-    "task": str,
-    "status": "success",
-    "start_time": str,
-    "duration_ms": float,
-    "backup_file": str,
-    "backup_path": str,
-    "backup_size_mb": float,
-    "retention_days": int,
-    # DataExportBackup 特有:
-    "total_records": int,
-    "tables_exported": list,
-}
+# 保留策略配置
+csi_data_retention_days: int = 30
+pose_detection_retention_days: int = 30
+metrics_retention_days: int = 7
+audit_log_retention_days: int = 90
+orphaned_session_threshold_days: int = 7
 
-# 成功结果 (MonitoringTask)
-{
-    "task": str,
-    "status": "success",
-    "start_time": str,
-    "duration_ms": float,
-    "metrics_collected": int,
-}
-
-# 错误结果 (通用)
-{
-    "task": str,
-    "status": "error",
-    "start_time": str,
-    "duration_ms": float,
-    "error": str,
-    # 任务特有字段 (如 cleaned_count=0, backup_size_mb=0)
-}
-```
-
-### 3.4 协议与命令
-
-#### 3.4.1 外部命令调用
-
-**Backup 模块调用的系统命令**:
-
-```python
-# DatabaseBackup - pg_dump
-pg_dump_cmd = [
-    "pg_dump",
-    "--verbose",
-    "--no-password",
-    "--format=custom",
-    "--compress=9",
-    "--file", str(backup_path),
-    # 连接参数 (二选一):
-    # 方式1: 完整 database_url
-    settings.database_url
-    # 方式2: 独立参数
-    "--host", settings.db_host,
-    "--port", str(settings.db_port),
-    "--username", settings.db_user,
-    "--dbname", settings.db_name,
-]
-
-# 环境变量
-env = os.environ.copy()
-env["PGPASSWORD"] = settings.db_password
-
-# 异步执行
-process = await asyncio.create_subprocess_exec(
-    *pg_dump_cmd,
-    env=env,
-    stdout=asyncio.subprocess.PIPE,
-    stderr=asyncio.subprocess.PIPE
-)
-```
-
-```python
-# ConfigurationBackup / LogsBackup - tar
-tar_cmd = [
-    "tar", "-czf", str(backup_path),
-    "-C", str(parent_directory),
-    directory_name
-]
-
-process = await asyncio.create_subprocess_exec(
-    *tar_cmd,
-    stdout=asyncio.subprocess.PIPE,
-    stderr=asyncio.subprocess.PIPE
-)
-```
-
-#### 3.4.2 数据库操作协议
-
-**Cleanup 使用的 SQLAlchemy 操作**:
-```python
-# 计数查询
-select(func.count(Model.id)).where(condition)
-
-# 批量查询 ID
-select(Model.id).where(condition).limit(batch_size)
-
-# 批量删除
-delete(Model).where(Model.id.in_(ids_to_delete))
-
-# 孤立会话查询 (复杂条件)
-select(Session.id).where(
-    and_(
-        Session.created_at < cutoff_date,
-        Session.status.in_(["completed", "failed", "cancelled"]),
-        ~Session.id.in_(select(CSIData.session_id).where(CSIData.session_id.isnot(None))),
-        ~Session.id.in_(select(PoseDetection.session_id))
-    )
-)
-```
-
-**Monitoring 使用的数据库操作**:
-```python
-# 表行数统计
-select(func.count(Model.id))
-
-# 活跃会话/设备计数
-select(func.count(Session.id)).where(Session.status == "active")
-
-# 最近数据处理量统计
-select(func.count(CSIData.id)).where(CSIData.created_at >= one_hour_ago)
-
-# 处理状态分布
-select(func.count(CSIData.id)).where(CSIData.processing_status == status)
-```
-
-#### 3.4.3 psutil 系统调用
-
-```python
-# CPU
-psutil.cpu_percent(interval=1)
-psutil.cpu_count()
-psutil.cpu_freq()
-
-# Memory
-psutil.virtual_memory()
-psutil.swap_memory()
-
-# Disk
-psutil.disk_usage('/')
-psutil.disk_io_counters()
-
-# Network
-psutil.net_io_counters()
+# 性能配置
+cleanup_batch_size: int = 1000
+backup_directory: str = "./backups"
 ```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 核心文件结构
+### 4.1 核心文件
 
-```
-v1/src/tasks/
-├── backup.py       # 610 lines - 备份任务实现
-├── cleanup.py      # 598 lines - 清理任务实现
-└── monitoring.py   # 772 lines - 监控任务实现
-```
+| 文件 | 行数 | 职责 |
+|------|------|------|
+| `v1/src/tasks/backup.py` | 610 | 备份任务实现 |
+| `v1/src/tasks/cleanup.py` | 598 | 清理任务实现 |
+| `v1/src/tasks/monitoring.py` | 772 | 监控任务实现 |
 
-### 4.2 关键类与方法索引
+### 4.2 调用方文件
 
-#### backup.py
+| 文件 | 引用方式 | 用途 |
+|------|----------|------|
+| `v1/src/cli.py` | `from src.tasks.cleanup import get_cleanup_manager` | CLI 任务管理命令 |
+| `v1/src/commands/start.py` | `from src.tasks.cleanup import run_periodic_cleanup` | 启动后台任务 |
+| `v1/src/commands/status.py` | `from src.tasks.cleanup import get_cleanup_manager` | 状态查询 |
+| `v1/tests/integration/test_full_system_integration.py` | 同上 | 集成测试 |
+| `v1/scripts/validate-integration.sh` | Python 内联脚本 | 集成验证 |
 
-| 类/函数 | 行号 | 职责 |
-|--------|------|------|
-| `BackupTask` (base) | 26-117 | 备份任务基类，定义通用接口 |
-| `BackupTask.execute_backup` | 39-41 | 抽象方法，子类必须实现 |
-| `BackupTask.run` | 43-79 | 带错误处理的执行包装 |
-| `BackupTask._cleanup_old_backups` | 103-116 | 过期备份清理 |
-| `DatabaseBackup` | 119-181 | 数据库备份 (pg_dump) |
-| `ConfigurationBackup` | 184-281 | 配置文件备份 |
-| `DataExportBackup` | 284-374 | 业务数据导出 |
-| `DataExportBackup._export_table_data` | 345-348 | 全表导出 |
-| `DataExportBackup._export_query_data` | 350-374 | 条件查询导出 |
-| `LogsBackup` | 377-431 | 日志备份 |
-| `BackupManager` | 434-578 | 备份任务管理器 |
-| `BackupManager._initialize_tasks` | 446-459 | 初始化4个备份任务 |
-| `BackupManager.run_all_tasks` | 461-514 | 串行执行所有备份 |
-| `BackupManager.list_backups` | 548-577 | 列出所有备份文件 |
-| `get_backup_manager` | 585-590 | 全局单例获取 |
-| `run_periodic_backup` | 593-610 | 周期性备份入口 |
+### 4.3 依赖文件
 
-#### cleanup.py
+| 文件 | 依赖内容 |
+|------|----------|
+| `v1/src/config/settings.py` | `Settings` 类，所有配置参数 |
+| `v1/src/database/connection.py` | `get_database_manager`, `DatabaseManager` |
+| `v1/src/database/models.py` | `Device`, `Session`, `CSIData`, `PoseDetection`, `SystemMetric`, `AuditLog` |
+| `v1/src/logger.py` | `get_logger` |
 
-| 类/函数 | 行号 | 职责 |
-|--------|------|------|
-| `CleanupTask` (base) | 24-91 | 清理任务基类 |
-| `CleanupTask.execute` | 36-38 | 抽象方法 |
-| `CleanupTask.run` | 40-80 | 带错误处理的执行包装 |
-| `OldCSIDataCleanup` | 94-149 | 过期 CSI 数据清理 |
-| `OldPoseDetectionCleanup` | 152-207 | 过期姿态检测清理 |
-| `OldMetricsCleanup` | 210-265 | 过期指标清理 |
-| `OldAuditLogCleanup` | 268-323 | 过期审计日志清理 |
-| `OrphanedSessionCleanup` | 326-368 | 孤立会话清理 |
-| `InvalidDataCleanup` | 371-433 | 无效数据清理 |
-| `CleanupManager` | 436-566 | 清理任务管理器 |
-| `CleanupManager._initialize_tasks` | 448-463 | 初始化6个清理任务 |
-| `CleanupManager.run_all_tasks` | 465-518 | 串行执行所有清理 |
-| `CleanupManager.enable_task` | 552-557 | 启用指定任务 |
-| `CleanupManager.disable_task` | 560-566 | 禁用指定任务 |
-| `get_cleanup_manager` | 573-578 | 全局单例获取 |
-| `run_periodic_cleanup` | 581-598 | 周期性清理入口 |
+### 4.4 关键代码引用
 
-#### monitoring.py
+**backup.py 关键行**：
+- L26-117: `BackupTask` 基类
+- L119-181: `DatabaseBackup` - pg_dump 调用
+- L184-282: `ConfigurationBackup` - 配置文件打包
+- L284-374: `DataExportBackup` - JSON 数据导出
+- L377-431: `LogsBackup` - 日志打包
+- L434-579: `BackupManager` - 管理器实现
 
-| 类/函数 | 行号 | 职责 |
-|--------|------|------|
-| `MonitoringTask` (base) | 23-101 | 监控任务基类 |
-| `MonitoringTask.collect_metrics` | 35-37 | 抽象方法，返回指标列表 |
-| `MonitoringTask.run` | 39-90 | 收集并存储指标 |
-| `SystemResourceMonitoring` | 104-322 | 系统资源监控 |
-| `SystemResourceMonitoring.collect_metrics` | 111-322 | 收集 CPU/内存/磁盘/网络指标 |
-| `DatabaseMonitoring` | 325-437 | 数据库监控 |
-| `DatabaseMonitoring._get_table_counts` | 413-437 | 获取各表行数 |
-| `ApplicationMonitoring` | 440-555 | 应用指标监控 |
-| `PerformanceMonitoring` | 558-624 | 性能监控 |
-| `PerformanceMonitoring.record_response_time` | 618-620 | 记录 API 响应时间 (供外部调用) |
-| `PerformanceMonitoring.record_error` | 622-624 | 记录错误 (供外部调用) |
-| `MonitoringManager` | 627-740 | 监控任务管理器 |
-| `MonitoringManager._initialize_tasks` | 638-651 | 初始化4个监控任务 |
-| `MonitoringManager.get_performance_task` | 738-740 | 获取性能监控任务 (供外部记录) |
-| `get_monitoring_manager` | 747-752 | 全局单例获取 |
-| `run_periodic_monitoring` | 755-772 | 周期性监控入口 |
+**cleanup.py 关键行**：
+- L24-92: `CleanupTask` 基类
+- L94-149: `OldCSIDataCleanup` - CSI 数据清理
+- L326-368: `OrphanedSessionCleanup` - 孤立会话清理
+- L371-433: `InvalidDataCleanup` - 无效数据清理
+- L436-567: `CleanupManager` - 管理器实现
 
-### 4.3 调用链分析
-
-#### 启动时调用链
-
-```
-src/commands/start.py:start_command
-└── _start_background_tasks (line 149)
-    ├── run_periodic_cleanup (line 159) ──→ src/tasks/cleanup.py
-    ├── run_periodic_monitoring (line 167) ──→ src/tasks/monitoring.py
-    └── run_periodic_backup (line 175) ──→ src/tasks/backup.py
-```
-
-#### CLI 调用链
-
-```
-src/cli.py:cli
-├── tasks run (line 312)
-│   ├── get_cleanup_manager ──→ run_all_tasks
-│   ├── get_monitoring_manager ──→ run_all_tasks
-│   └── get_backup_manager ──→ run_all_tasks
-└── tasks status (line 348)
-    ├── get_cleanup_manager ──→ get_stats
-    ├── get_monitoring_manager ──→ get_stats
-    └── get_backup_manager ──→ get_stats
-```
-
-#### Status 命令调用链
-
-```
-src/commands/status.py:status_command
-└── _get_background_tasks_status (line 193)
-    ├── get_cleanup_manager ──→ get_stats (line 200)
-    ├── get_monitoring_manager ──→ get_stats (line 209)
-    └── get_backup_manager ──→ get_stats (line 218)
-```
+**monitoring.py 关键行**：
+- L23-102: `MonitoringTask` 基类
+- L104-322: `SystemResourceMonitoring` - 系统资源监控（psutil）
+- L325-437: `DatabaseMonitoring` - 数据库监控
+- L440-555: `ApplicationMonitoring` - 应用监控
+- L558-625: `PerformanceMonitoring` - 性能监控
+- L627-741: `MonitoringManager` - 管理器实现
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 模块依赖图
+### 5.1 外部依赖
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                      v1/src/tasks/                              │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────────┐ │
-│  │  backup.py  │  │ cleanup.py  │  │     monitoring.py       │ │
-│  └──────┬──────┘  └──────┬──────┘  └───────────┬─────────────┘ │
-└─────────┼────────────────┼─────────────────────┼───────────────┘
-          │                │                     │
-          ▼                ▼                     ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                      内部依赖 (src.*)                            │
-│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐ │
-│  │config.settings  │  │database.models  │  │database.connection│
-│  │  Settings       │  │  Device         │  │  get_database_manager│
-│  │                 │  │  Session        │  │                 │ │
-│  │                 │  │  CSIData        │  │                 │ │
-│  │                 │  │  PoseDetection  │  │                 │ │
-│  │                 │  │  SystemMetric   │  │                 │ │
-│  │                 │  │  AuditLog       │  │                 │ │
-│  └─────────────────┘  └─────────────────┘  └─────────────────┘ │
-│  ┌─────────────────┐                                            │
-│  │  logger         │  get_logger                                 │
-│  └─────────────────┘                                            │
-└─────────────────────────────────────────────────────────────────┘
-          │                │                     │
-          ▼                ▼                     ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                      外部依赖 (第三方库)                          │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────────┐ │
-│  │  asyncio    │  │  sqlalchemy │  │        psutil           │ │
-│  │  subprocess │  │  AsyncSession│  │  cpu_percent            │ │
-│  │  datetime   │  │  select     │  │  virtual_memory         │ │
-│  │  pathlib    │  │  delete     │  │  disk_usage             │ │
-│  │  gzip       │  │  func.count │  │  net_io_counters        │ │
-│  │  json       │  │  and_, or_  │  │                         │ │
-│  │  shutil     │  │  text       │  │                         │ │
-│  └─────────────┘  └─────────────┘  └─────────────────────────┘ │
-└─────────────────────────────────────────────────────────────────┘
+| 依赖 | 用途 | 版本要求 |
+|------|------|----------|
+| `psutil` | 系统资源监控（CPU、内存、磁盘、网络） | monitoring.py |
+| `sqlalchemy` | 数据库 ORM 和查询 | 所有模块 |
+| `asyncpg` / `aiosqlite` | 异步数据库驱动 | 所有模块 |
+| `pg_dump` | PostgreSQL 备份命令 | backup.py |
+| `tar` | 文件打包命令 | backup.py |
+
+### 5.2 数据库交互
+
+**涉及的数据表**：
+
+```sql
+-- cleanup.py 操作
+delete from csi_data where created_at < cutoff_date;
+delete from pose_detections where created_at < cutoff_date;
+delete from system_metrics where created_at < cutoff_date;
+delete from audit_logs where created_at < cutoff_date;
+delete from sessions where status in ('completed', 'failed', 'cancelled') 
+  and id not in (select session_id from csi_data)
+  and id not in (select session_id from pose_detections);
+
+-- monitoring.py 操作
+insert into system_metrics (metric_name, metric_type, value, unit, ...);
+select count(*) from devices/sessions/csi_data/pose_detections/system_metrics;
+
+-- backup.py 操作
+select * from devices/sessions where ...;
 ```
 
-### 5.2 配置依赖
+### 5.3 文件系统交互
 
-**Settings 中任务相关配置项**:
+**backup.py**：
+- 读取：`src/config/settings.py`, `.env`, `pyproject.toml`, `docker-compose.yml`, `Dockerfile`
+- 写入：`{backup_directory}/{prefix}_{timestamp}.{extension}`
+- 目录：`./backups`（默认）
 
-```python
-# 间隔配置
-monitoring_interval_seconds: int = 60      # monitoring.py
-cleanup_interval_seconds: int = 3600       # cleanup.py
-backup_interval_seconds: int = 86400       # backup.py
+**cleanup.py**：
+- 无直接文件系统交互
 
-# 清理保留策略
-csi_data_retention_days: int = 30
-pose_detection_retention_days: int = 30
-metrics_retention_days: int = 7
-audit_log_retention_days: int = 90
-orphaned_session_threshold_days: int = 7
-cleanup_batch_size: int = 1000
-
-# 备份保留策略 (通过 @field_validator 推断)
-# database_backup_retention_days
-# config_backup_retention_days
-# data_export_retention_days
-# logs_backup_retention_days
-
-# 监控间隔 (独立配置)
-system_monitoring_interval: int            # SystemResourceMonitoring
-database_monitoring_interval: int          # DatabaseMonitoring
-application_monitoring_interval: int       # ApplicationMonitoring
-performance_monitoring_interval: int       # PerformanceMonitoring
-
-# 存储路径
-backup_directory: str = "./backups"
-log_directory: str = "./logs"
-
-# 数据库连接 (Backup 使用 pg_dump)
-database_url: Optional[str]
-db_host, db_port, db_name, db_user, db_password
-```
-
-### 5.3 数据库模型依赖
-
-**Cleanup 依赖的模型**:
-- `CSIData` - 清理过期/无效 CSI 数据
-- `PoseDetection` - 清理过期/无效姿态检测
-- `SystemMetric` - 清理过期指标
-- `AuditLog` - 清理过期审计日志
-- `Session` - 清理孤立会话
-
-**Monitoring 依赖的模型**:
-- `SystemMetric` - 存储收集的指标
-- `Device` - 统计活跃设备数
-- `Session` - 统计活跃会话数
-- `CSIData` - 统计处理状态
-- `PoseDetection` - 统计检测数量
-
-**Backup 依赖的模型**:
-- `Device` - 导出设备数据
-- `Session` - 导出会话数据
-- `CSIData` - 导出近期 CSI 数据
-- `PoseDetection` - 导出近期姿态检测
-
-### 5.4 外部系统交互
-
-#### 5.4.1 系统命令调用
-
-| 命令 | 用途 | 调用位置 |
-|-----|------|---------|
-| `pg_dump` | 数据库备份 | `DatabaseBackup.execute_backup` |
-| `tar` | 文件打包 | `ConfigurationBackup.execute_backup` |
-| `tar` | 日志打包 | `LogsBackup.execute_backup` |
-
-#### 5.4.2 系统 API 调用 (psutil)
-
-| API | 用途 | 调用位置 |
-|-----|------|---------|
-| `psutil.cpu_*` | CPU 监控 | `SystemResourceMonitoring.collect_metrics` |
-| `psutil.virtual_memory()` | 内存监控 | `SystemResourceMonitoring.collect_metrics` |
-| `psutil.disk_*` | 磁盘监控 | `SystemResourceMonitoring.collect_metrics` |
-| `psutil.net_io_counters()` | 网络监控 | `SystemResourceMonitoring.collect_metrics` |
+**monitoring.py**：
+- 无直接文件系统交互（仅通过 psutil 读取系统信息）
 
 ---
 
@@ -772,236 +370,168 @@ db_host, db_port, db_name, db_user, db_password
 
 #### 6.1.1 并发执行风险
 
-**问题**: `run_all_tasks()` 方法使用 `self.running` 标志防止并发执行，但这不是原子操作:
+**问题**：`BackupManager.run_all_tasks()` 使用 `self.running` 标志防止并发执行，但这是**非线程安全**的实现：
 
 ```python
-# cleanup.py line 465-467
-if self.running:
-    return {"status": "already_running", "message": "Cleanup already in progress"}
-self.running = True  # 非原子操作，存在竞态条件
+async def run_all_tasks(self) -> Dict[str, Any]:
+    if self.running:  # 非原子检查
+        return {"status": "already_running", ...}
+    self.running = True  # 可能产生竞态条件
 ```
 
-**影响**: 极端情况下可能同时执行多个清理任务，导致资源竞争。
+**影响**：在极高并发场景下可能产生竞态条件。
 
-**建议**: 使用 `asyncio.Lock` 保护:
+**建议**：使用 `asyncio.Lock` 保护：
 ```python
-class CleanupManager:
-    def __init__(self, settings: Settings):
-        self._lock = asyncio.Lock()
-    
-    async def run_all_tasks(self):
-        async with self._lock:
-            if self.running:
-                return {"status": "already_running"}
-            self.running = True
+self._lock = asyncio.Lock()
+
+async def run_all_tasks(self):
+    async with self._lock:
+        if self.running:
+            return {"status": "already_running"}
+        self.running = True
 ```
 
-#### 6.1.2 批量删除事务风险
+#### 6.1.2 数据库连接泄漏风险
 
-**问题**: Cleanup 任务每批删除后都提交事务并休眠 0.1 秒:
+**问题**：`run_periodic_*` 函数在异常时可能不释放数据库连接：
 
 ```python
-# cleanup.py line 133-143
-await session.execute(delete_query)
-await session.commit()  # 每批都提交
-await asyncio.sleep(0.1)  # 固定休眠
+async def run_periodic_cleanup(settings: Settings):
+    cleanup_manager = get_cleanup_manager(settings)
+    while True:
+        try:
+            await cleanup_manager.run_all_tasks()  # 内部获取 session
+        except Exception as e:
+            # 异常时 session 可能未正确关闭
+            await asyncio.sleep(60)
 ```
 
-**影响**: 
-- 大量数据时清理过程缓慢
-- 中间提交可能导致数据不一致（如孤立数据残留）
-
-**建议**: 
-- 增大批次大小或采用流式删除
-- 考虑使用数据库级联删除替代应用层清理
+**建议**：确保 session 使用 `asynccontextmanager` 模式。
 
 #### 6.1.3 pg_dump 密码暴露风险
 
-**问题**: `DatabaseBackup` 通过环境变量传递密码:
+**问题**：`DatabaseBackup` 通过环境变量传递密码：
 
 ```python
-# backup.py line 153-155
 env = os.environ.copy()
 if self.settings.db_password:
-    env["PGPASSWORD"] = self.settings.db_password
+    env["PGPASSWORD"] = self.settings.db_password  # 环境变量可见
 ```
 
-**影响**: 密码可能通过 `/proc/<pid>/environ` 被其他进程读取。
+**影响**：密码可能在进程列表中可见。
 
-**建议**: 
-- 使用 `.pgpass` 文件
-- 或使用 PostgreSQL 证书认证
+**建议**：使用 `.pgpass` 文件或连接字符串认证。
 
-#### 6.1.4 备份文件权限风险
+#### 6.1.4 批量删除性能风险
 
-**问题**: 备份文件创建后未设置权限，默认使用 umask:
+**问题**：`cleanup.py` 的批量删除使用 `id.in_(ids_to_delete)`，当数据量极大时：
 
 ```python
-# backup.py 中没有 chmod 操作
+delete_query = delete(CSIData).where(CSIData.id.in_(ids_to_delete))
 ```
 
-**影响**: 备份文件可能被系统其他用户读取，包含敏感数据。
+**影响**：IN 子句有长度限制（PostgreSQL 约 32767），超大数据集可能失败。
 
-**建议**: 
-```python
-import stat
-backup_path.chmod(stat.S_IRUSR | stat.S_IWUSR)  # 仅所有者可读写
-```
-
-#### 6.1.5 无限循环风险
-
-**问题**: `run_periodic_*` 函数使用 `while True` 循环，异常后仅休眠固定时间:
-
-```python
-# backup.py line 593-610
-while True:
-    try:
-        await backup_manager.run_all_tasks()
-        await asyncio.sleep(settings.backup_interval_seconds)
-    except Exception as e:
-        logger.error(f"Periodic backup error: {e}", exc_info=True)
-        await asyncio.sleep(300)  # 固定5分钟
-```
-
-**影响**: 如果任务持续失败，将无限重试，可能填满日志。
-
-**建议**: 增加指数退避和最大重试次数:
-```python
-retry_count = 0
-max_retries = 5
-while True:
-    try:
-        await backup_manager.run_all_tasks()
-        retry_count = 0  # 成功后重置
-        await asyncio.sleep(settings.backup_interval_seconds)
-    except Exception as e:
-        retry_count += 1
-        if retry_count >= max_retries:
-            logger.critical("Max retries exceeded, stopping periodic backup")
-            break
-        sleep_time = min(300 * (2 ** retry_count), 3600)
-        logger.error(f"Periodic backup error (retry {retry_count}): {e}")
-        await asyncio.sleep(sleep_time)
-```
+**建议**：使用分批 COMMIT 或 `DELETE ... LIMIT`（如果数据库支持）。
 
 ### 6.2 边界条件
 
-#### 6.2.1 数据量边界
-
-| 场景 | 当前行为 | 潜在问题 |
-|-----|---------|---------|
-| CSI 数据超过 1 亿条 | 分批删除，每批 1000 条 | 清理可能需要数小时 |
-| 备份文件超过磁盘空间 | pg_dump 失败，抛出异常 | 临时文件可能残留 |
-| 指标数据每秒插入数百条 | SystemMetric 表快速增长 | 7 天保留期可能仍过大 |
-
-#### 6.2.2 时间边界
-
-| 场景 | 当前行为 | 潜在问题 |
-|-----|---------|---------|
-| 系统时间回拨 | 基于 `datetime.utcnow()` 的计算出错 | 可能误删/保留错误数据 |
-| 夏令时切换 | UTC 时间不受影响 | 无问题 |
-| 闰秒 | 未处理 | 理论上无影响 |
-
-#### 6.2.3 配置边界
-
-| 配置值 | 当前行为 | 建议 |
-|-------|---------|------|
-| `retention_days = 0` | 跳过清理 (正确) | 文档需明确说明 |
-| `retention_days = -1` | 立即清理所有数据 | 应添加校验拒绝负值 |
-| `cleanup_batch_size = 0` | 除零错误 | 应添加最小值校验 |
-| `backup_interval_seconds = 0` | 无限循环备份 | 应禁用备份功能 |
+| 边界条件 | 当前行为 | 潜在问题 |
+|----------|----------|----------|
+| retention_days = 0 | 禁用该类清理 | 配置明确，符合预期 |
+| batch_size > 实际数据量 | 正常处理 | 无问题 |
+| 备份时磁盘满 | pg_dump/tar 失败，抛出异常 | 需要磁盘空间预检查 |
+| 数据库连接断开 | 任务失败，记录错误 | 需要重试机制 |
+| 并发调用 run_all_tasks() | 返回 "already_running" | 可能丢失任务执行 |
 
 ### 6.3 改进建议
 
-#### 6.3.1 架构改进
+#### 6.3.1 高优先级
 
-1. **任务调度框架化**
-   - 当前: 自定义 `while True` 循环
-   - 建议: 使用 `APScheduler` 或 `celery beat` 支持更灵活的调度（如定时执行、错过补偿）
+1. **添加任务调度持久化**
+   - 当前：任务调度完全依赖内存中的 asyncio loop
+   - 建议：使用 APScheduler 或 Celery 支持持久化任务状态
 
-2. **任务持久化**
-   - 当前: 任务状态仅存内存
-   - 建议: 将任务执行记录存入数据库，支持跨重启恢复
+2. **备份完整性校验**
+   - 当前：备份完成后仅检查文件大小
+   - 建议：添加校验和（checksum）验证备份完整性
 
-3. **分布式锁**
-   - 当前: 单机运行
-   - 建议: 多实例部署时使用 Redis 分布式锁防止重复执行
+3. **清理任务分片执行**
+   - 当前：一次性清理所有符合条件的数据
+   - 建议：支持按时间段分片，避免单次执行时间过长
 
-#### 6.3.2 功能改进
+#### 6.3.2 中优先级
 
-1. **Cleanup 增强**
-   - 添加清理前数据量预估
-   - 支持软删除 (添加 `deleted_at` 字段) 替代硬删除
-   - 添加清理报告邮件通知
+4. **监控指标导出**
+   - 当前：监控数据存储在数据库中
+   - 建议：增加 Prometheus /stats 端点直接导出
 
-2. **Monitoring 增强**
-   - 添加指标阈值告警
-   - 支持 Prometheus 格式导出 (`/metrics` 端点)
-   - 添加业务指标（如姿态检测准确率趋势）
+5. **备份云存储支持**
+   - 当前：仅支持本地文件系统备份
+   - 建议：支持 S3、GCS 等云存储后端
 
-3. **Backup 增强**
-   - 支持增量备份
-   - 添加备份校验 (checksum)
-   - 支持远程备份 (S3, SFTP)
-   - 添加备份加密
+6. **任务执行历史**
+   - 当前：仅保留最后一次执行时间
+   - 建议：添加 TaskExecutionHistory 表记录详细历史
 
-#### 6.3.3 代码质量改进
+#### 6.3.3 低优先级
 
-1. **类型注解完善**
-   - 部分函数返回 `Dict[str, Any]` 过于宽泛
-   - 建议使用 `TypedDict` 定义具体返回类型
+7. **配置热重载**
+   - 当前：配置变更需要重启服务
+   - 建议：支持配置热重载（watchdog 或信号触发）
 
-2. **测试覆盖**
-   - 当前无单元测试
-   - 建议添加:
-     - 模拟数据库的单元测试
-     - 临时目录的备份/清理集成测试
-     - 长时间运行的压力测试
+8. **任务执行通知**
+   - 当前：仅通过日志记录任务结果
+   - 建议：支持 Webhook、Email 等通知方式
 
-3. **日志增强**
-   - 添加结构化日志 (JSON 格式)
-   - 关键操作添加审计日志
+### 6.4 测试覆盖建议
 
-### 6.4 配置建议
+当前测试覆盖（从 `test_full_system_integration.py` 可见）：
+- 基础功能测试：✓ 已覆盖
+- 错误处理测试：✗ 需要补充
+- 并发安全测试：✗ 需要补充
+- 大数据量测试：✗ 需要补充
 
-**生产环境推荐配置**:
-
+建议添加的测试：
 ```python
-# 缩短监控间隔，及时发现问题
-monitoring_interval_seconds = 30
-
-# 保留策略根据存储容量调整
-csi_data_retention_days = 7        # CSI 数据量大，保留7天
-pose_detection_retention_days = 30  # 结果数据保留30天
-metrics_retention_days = 30        # 指标数据用于趋势分析，保留30天
-audit_log_retention_days = 365     # 审计日志保留1年
-
-# 增大批次提高清理效率
-cleanup_batch_size = 5000
-
-# 备份策略
-backup_interval_seconds = 43200    # 12小时一次
+# test_cleanup_stress.py - 压力测试
+async def test_cleanup_large_dataset():
+    """测试清理百万级数据"""
+    
+# test_backup_recovery.py - 备份恢复测试
+async def test_backup_restore_roundtrip():
+    """测试备份-恢复完整流程"""
+    
+# test_monitoring_accuracy.py - 监控准确性测试
+async def test_system_metrics_accuracy():
+    """验证监控指标与实际系统状态一致"""
 ```
 
 ---
 
 ## 7. 总结
 
-`v1/src/tasks/` 模块是 WiFi-DensePose API 的运维核心，通过 Cleanup、Monitoring、Backup 三大子系统保障系统长期稳定运行。模块设计采用统一的模板方法模式，代码结构清晰，易于扩展。
+`v1/src/tasks` 模块是 WiFi-DensePose API 的运维基础设施，采用统一的**模板方法模式**实现了三类后台任务：
 
-**核心优势**:
-- 异步架构，不阻塞主业务
-- 完善的错误处理和统计
-- 灵活的配置驱动
+1. **Backup** - 数据库、配置、日志的定期备份
+2. **Cleanup** - 过期数据和无效数据的定期清理
+3. **Monitoring** - 系统、数据库、应用指标的持续收集
 
-**主要短板**:
-- 缺乏持久化状态管理
-- 并发控制存在竞态条件
-- 无单元测试覆盖
-- 备份功能较为基础
+模块设计良好的方面：
+- 统一的基类和管理器模式，易于扩展新任务
+- 完善的错误处理和统计信息收集
+- 与 Settings 配置系统深度集成
+- 支持任务启用/禁用控制
 
-**生产部署建议**:
-1. 根据实际数据量调整保留策略和批次大小
-2. 监控任务执行时间和错误率
-3. 定期验证备份文件可恢复性
-4. 考虑引入专业任务调度框架替代简单循环
+需要关注的方面：
+- 并发安全（`self.running` 标志的非原子操作）
+- 大数据量清理的性能（IN 子句限制）
+- 备份安全性（密码传递方式）
+- 缺乏任务持久化机制（服务重启丢失调度状态）
+
+---
+
+*文档生成时间：2026-04-05*
+*研究范围：v1/src/tasks/*.py 及其直接依赖*
+*执行器：kimi (k2p5)*

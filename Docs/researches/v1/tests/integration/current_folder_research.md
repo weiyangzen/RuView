@@ -1,209 +1,94 @@
-# WiFi-DensePose v1/tests/integration 深度研究文档
-
-**研究范围**: `v1/tests/integration/` 目录下的集成测试代码及其依赖上下文  
-**研究执行器**: kimi (k2p5)  
-**文档生成时间**: 2026-04-05  
-
----
+# v1/tests/integration 深度研究文档
 
 ## 1. 场景与职责
 
 ### 1.1 目录定位
+`v1/tests/integration` 是 WiFi-DensePose 项目的集成测试目录，负责验证系统各组件之间的协同工作能力。该目录采用 **London School TDD（测试驱动开发）** 方法论，测试用例设计为"should fail initially"模式，即测试先写，驱动实现。
 
-`v1/tests/integration/` 是 WiFi-DensePose 项目的**集成测试层**，位于单元测试 (`v1/tests/unit/`) 和端到端测试 (`v1/tests/e2e/`) 之间。其核心职责是验证多个组件协同工作时的正确性，包括：
+### 1.2 核心职责
+- **端到端流程验证**：验证从 CSI 数据采集到 DensePose 输出的完整 pipeline
+- **组件间契约测试**：验证 RouterInterface → CSIExtractor → CSIProcessor → PhaseSanitizer → ModalityTranslationNetwork → DensePoseHead 的数据流
+- **外部依赖集成**：验证与真实/模拟硬件、数据库、WebSocket 服务的集成
+- **性能基准测试**：验证实时处理性能（<50ms inference, >5 FPS throughput）
+- **错误恢复测试**：验证系统在硬件故障、网络中断时的容错能力
 
-- **API 端点集成**: REST API 与业务服务的交互
-- **数据流管道**: CSI 数据采集 → 处理 → 姿态估计的完整链路
-- **硬件抽象层**: 路由器接口、CSI 提取器的集成
-- **实时流处理**: WebSocket 连接管理与数据广播
-- **认证授权**: JWT 令牌验证与权限控制
-- **限流保护**: 请求频率控制与配额管理
-
-### 1.2 测试哲学
-
-该目录采用 **London School TDD (Mockist TDD)** 风格：
-- 大量使用 `unittest.mock.AsyncMock` 和 `MagicMock` 隔离外部依赖
-- 测试用例命名遵循 `test_<scenario>_should_fail_initially` 模式，体现"先写测试、后实现"的驱动开发理念
-- 通过 mock 对象定义组件间契约，而非依赖真实实现
-
-### 1.3 运行环境要求
-
-| 测试文件 | 特殊环境要求 |
-|---------|-------------|
-| `test_windows_live_sensing.py` | Windows + 已连接 WiFi |
-| `live_sense_monitor.py` | Windows + 已连接 WiFi (交互式) |
-| 其他测试文件 | 纯 Python 环境，无特殊要求 |
+### 1.3 测试范围边界
+| 范围类型 | 包含内容 | 排除内容 |
+|---------|---------|---------|
+| 包含 | 多组件集成、API 端到端、硬件模拟、流式处理 | 单单元逻辑（在 v1/tests/unit/）|
+| 包含 | Mock 外部服务（Router、WebSocket）| 真实硬件依赖（除 Windows Live Sensing）|
+| 包含 | 内存/性能压力测试 | 生产环境部署测试 |
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 测试覆盖矩阵
+### 2.1 测试文件功能矩阵
 
-| 测试文件 | 核心功能域 | 测试类数量 | 测试方法数量 | 主要 Mock 对象 |
-|---------|-----------|-----------|-------------|---------------|
-| `test_api_endpoints.py` | REST API | 4 | 15+ | PoseService, StreamService, HardwareService |
-| `test_authentication.py` | JWT 认证 | 5 | 20+ | MockJWTService, MockUserService |
-| `test_csi_pipeline.py` | CSI 数据处理 | 1 | 12 | CSIProcessor, PhaseSanitizer, RouterInterface |
-| `test_full_system_integration.py` | 全系统集成 | 2 | 15+ | ServiceOrchestrator, DatabaseManager |
-| `test_hardware_integration.py` | 硬件接口 | 5 | 20+ | MockRouterInterface, CSICollector |
-| `test_inference_pipeline.py` | 深度学习推理 | 1 | 12 | ModalityTranslationNetwork, DensePoseHead |
-| `test_pose_pipeline.py` | 姿态估计管道 | 3 | 15+ | MockCSIProcessor, MockPoseEstimator |
-| `test_rate_limiting.py` | 限流控制 | 4 | 15+ | MockRateLimiter, SlidingWindowLimiter |
-| `test_streaming_pipeline.py` | 实时流处理 | 4 | 15+ | MockStreamBuffer, MockWebSocketManager |
-| `test_websocket_streaming.py` | WebSocket 通信 | 3 | 10+ | MockWebSocket, ConnectionManager |
-| `test_windows_live_sensing.py` | Windows 硬件测试 | 2 | 5 | 无 (真实硬件) |
-| `live_sense_monitor.py` | 交互式监控工具 | - | - | 无 (真实硬件) |
+| 测试文件 | 核心功能 | 测试目的 | 对应被测组件 |
+|---------|---------|---------|-------------|
+| `test_api_endpoints.py` | REST API 集成测试 | 验证 Health/Pose/Stream 端点的依赖注入、错误处理、认证流程 | `src/api/routers/*`, `src/api/dependencies.py` |
+| `test_authentication.py` | JWT 认证集成 | 验证 JWT 创建/验证/刷新、权限检查、Zone/Router 访问控制 | `src/middleware/auth.py`, `src/api/middleware/auth.py` |
+| `test_csi_pipeline.py` | CSI 处理 Pipeline | 验证 CSI 数据从采集到处理的端到端流程 | `src/core/csi_processor.py`, `src/core/phase_sanitizer.py`, `src/hardware/*` |
+| `test_full_system_integration.py` | 全系统集成 | 验证应用启动/关闭、数据库集成、后台任务、并发操作 | `src/app.py`, `src/database/connection.py`, `src/services/orchestrator.py` |
+| `test_hardware_integration.py` | 硬件集成 | 验证多路由器管理、CSI 采集、配置管理、错误恢复 | `src/hardware/router_interface.py`, `src/hardware/csi_extractor.py` |
+| `test_inference_pipeline.py` | 推理 Pipeline | 验证 CSI → Visual Features → DensePose 的端到端推理 | `src/models/modality_translation.py`, `src/models/densepose_head.py` |
+| `test_pose_pipeline.py` | 姿态估计 Pipeline | 验证 CSI → Features → Pose → Zone Assignment 完整流程 | `src/core/csi_processor.py`, `src/services/pose_service.py` |
+| `test_rate_limiting.py` | 限流功能 | 验证请求限流、令牌桶/滑动窗口算法、中间件集成 | `src/middleware/rate_limit.py`, `src/api/middleware/rate_limit.py` |
+| `test_streaming_pipeline.py` | 流式处理 | 验证实时流缓冲、帧处理、WebSocket 广播、背压处理 | `src/api/websocket/*`, `src/services/stream_service.py` |
+| `test_websocket_streaming.py` | WebSocket 流 | 验证 WebSocket 连接管理、消息协议、并发连接处理 | `src/api/websocket/connection_manager.py` |
+| `test_windows_live_sensing.py` | Windows 实机测试 | 在真实 Windows WiFi 硬件上验证 RSSI 采集与分类 | `src/sensing/rssi_collector.py`, `src/sensing/classifier.py` |
+| `live_sense_monitor.py` | 实时监控工具 | 交互式 CLI 工具，实时显示 RSSI 采集与 presence/motion 检测结果 | `src/sensing/*` |
 
-### 2.2 关键功能点详解
+### 2.2 关键测试场景
 
-#### 2.2.1 API 端点测试 (`test_api_endpoints.py`)
-
-**目的**: 验证 REST API 路由、请求验证、依赖注入的正确性
-
-**测试场景**:
-- 健康检查端点 (`/health/health`, `/health/ready`, `/health/live`, `/health/version`)
-- 姿态估计端点 (`/pose/current`, `/pose/analyze`, `/pose/zones/{zone_id}/occupancy`)
-- 流控制端点 (`/stream/status`, `/stream/start`, `/stream/stop`)
-- 错误处理场景 (服务故障、验证失败)
-- 认证场景 (JWT 验证、权限检查)
-
-**技术特点**:
+#### 2.2.1 CSI Pipeline 场景 (`test_csi_pipeline.py`)
 ```python
-# 使用 FastAPI TestClient 进行同步测试
-from fastapi.testclient import TestClient
+# 核心测试场景
+1. test_end_to_end_csi_pipeline_processes_data_correctly
+   - 输入: mock_raw_csi_data (complex 数组, shape: [batch, antennas, subcarriers, time])
+   - 流程: Router.connect() → Extractor.extract() → Processor.process() → Sanitizer.sanitize()
+   - 断言: 输出非空、数据类型正确、形状保持
 
-# 依赖覆盖模式
-app.dependency_overrides[get_pose_service] = lambda: mock_pose_service
+2. test_pipeline_handles_hardware_connection_failure
+   - 模拟路由器连接失败，验证异常处理
+
+3. test_pipeline_performance_meets_real_time_requirements
+   - 断言处理时间 < 100ms
 ```
 
-#### 2.2.2 CSI 管道测试 (`test_csi_pipeline.py`)
+#### 2.2.2 Inference Pipeline 场景 (`test_inference_pipeline.py`)
+```python
+# 核心测试场景
+1. test_end_to_end_inference_pipeline_produces_valid_output
+   - 输入: mock_raw_csi_input (np.random.randn + 1j * np.random.randn)
+   - 流程: CSIProcessor → PhaseSanitizer → ModalityTranslationNetwork → DensePoseHead
+   - 断言: 
+     - segmentation shape: [batch, 25, H, W] (24 parts + background)
+     - uv_coordinates shape: [batch, 2, H, W]
+     - UV values in [0, 1]
 
-**目的**: 验证 CSI 数据从硬件采集到预处理的完整链路
+2. test_inference_pipeline_performance_benchmarking
+   - 断言 inference time < 50ms for batch=4
 
-**数据流**:
-```
-RouterInterface.connect() → CSIExtractor.extract_csi_data() → 
-CSIProcessor.process_csi_batch() → PhaseSanitizer.sanitize_phase_batch()
-```
-
-**关键测试点**:
-- 端到端数据处理正确性
-- 硬件连接失败处理
-- CSI 提取超时处理
-- 无效数据格式处理
-- 跨阶段数据一致性
-- 实时性能要求 (< 100ms)
-- 并发处理支持
-
-#### 2.2.3 推理管道测试 (`test_inference_pipeline.py`)
-
-**目的**: 验证深度学习模型从 CSI 到 DensePose 输出的推理链路
-
-**模型链**:
-```
-Raw CSI (complex64) → CSIProcessor → PhaseSanitizer → 
-ModalityTranslationNetwork → DensePoseHead → 
-{segmentation, uv_coordinates}
+3. test_inference_pipeline_maintains_gradient_flow_during_training
+   - 验证反向传播梯度存在且非零
 ```
 
-**关键测试点**:
-- 端到端推理输出有效性
-- 不同 batch size 处理
-- 训练模式梯度流检查
-- 推理性能基准 (< 50ms for batch=4)
-- 边界情况处理 (零输入、噪声输入)
-- 内存效率 (分块处理)
-- 输出确定性 (eval 模式)
-- 置信度估计
+#### 2.2.3 Streaming Pipeline 场景 (`test_streaming_pipeline.py`)
+```python
+# 核心测试场景
+1. test_end_to_end_streaming
+   - 组件: MockStreamBuffer → MockStreamProcessor → MockWebSocketManager
+   - 验证帧流转、客户端广播、统计信息收集
 
-#### 2.2.4 硬件集成测试 (`test_hardware_integration.py`)
+2. test_pipeline_performance
+   - 断言 throughput > 10 FPS
+   - 断言 drop rate < 10%
 
-**目的**: 验证 WiFi 路由器通信和 CSI 数据采集
-
-**MockRouterInterface 能力**:
-- SSH 连接模拟 (带重试逻辑)
-- 认证模拟 (用户名/密码验证)
-- CSI 流控制 (start/stop)
-- 状态查询 (固件版本、信号强度、温度、CPU 使用率)
-- 心跳机制
-
-**测试场景**:
-- 单路由器连接/认证/CSI 启动
-- 多路由器并发管理
-- CSI 数据收集统计
-- 不可靠路由器错误处理 (30% 故障率模拟)
-- 配置验证 (频率 2.4-6GHz、带宽 20/40/80/160MHz)
-
-#### 2.2.5 限流测试 (`test_rate_limiting.py`)
-
-**目的**: 验证 API 请求频率控制机制
-
-**限流策略**:
-- **固定窗口**: 每分钟/每小时固定配额
-- **滑动窗口**: 10 秒窗口，最大 3 请求
-- **令牌桶**: 容量 5， refill rate 0.5 tokens/sec
-
-**测试场景**:
-- 正常请求通过
-- 配额超限拒绝
-- 客户端封禁/解封
-- 端点特定限流
-- 并发请求处理
-- 内存清理机制
-
-#### 2.2.6 实时流测试 (`test_streaming_pipeline.py`)
-
-**目的**: 验证实时数据流从采集到客户端投递的链路
-
-**核心组件**:
-- `MockStreamBuffer`: asyncio.Queue 实现，支持溢出丢弃
-- `MockStreamProcessor`: 30 FPS 处理速率，可配置错误率
-- `MockWebSocketManager`: 客户端管理、消息广播
-
-**关键指标**:
-- 端到端延迟 < 200ms
-- 吞吐量 > 10 FPS
-- 丢帧率 < 10%
-- 内存使用稳定 (< 100MB 增长)
-
-#### 2.2.7 WebSocket 测试 (`test_websocket_streaming.py`)
-
-**目的**: 验证 WebSocket 连接管理和消息协议
-
-**消息类型**:
-- `connection_established`: 连接确认
-- `ping`/`pong`: 心跳
-- `update_config`: 配置更新
-- `pose_update`: 姿态数据推送
-- `error`: 错误通知
-
-**测试场景**:
-- 连接建立/断开
-- 消息处理
-- 事件流订阅
-- 并发连接 (10+ 客户端)
-- 消息吞吐量 (100 msg/sec)
-
-#### 2.2.8 Windows 实时感知测试 (`test_windows_live_sensing.py`)
-
-**目的**: 在真实 Windows WiFi 硬件上验证 ADR-013 商品感知管道
-
-**依赖**:
-- Windows 操作系统
-- `netsh wlan show interfaces` 可用
-- 已连接 WiFi 网络
-
-**测试管道**:
+3. test_pipeline_error_recovery
+   - 模拟 50% 错误率，验证 pipeline 继续运行
 ```
-WindowsWifiCollector → RssiFeatureExtractor → PresenceClassifier
-```
-
-**输出指标**:
-- RSSI 范围 (-100 到 0 dBm)
-- 链路质量 (0-1)
-- 运动级别 (absent/present_still/active)
-- 置信度 (0-1)
 
 ---
 
@@ -211,527 +96,556 @@ WindowsWifiCollector → RssiFeatureExtractor → PresenceClassifier
 
 ### 3.1 关键数据结构
 
-#### 3.1.1 CSI 数据格式
-
+#### 3.1.1 CSI 数据流结构
 ```python
-# v1/src/hardware/csi_extractor.py
+# src/hardware/csi_extractor.py
 @dataclass
 class CSIData:
     timestamp: datetime
-    amplitude: np.ndarray  # Shape: (num_antennas, num_subcarriers)
-    phase: np.ndarray      # Shape: (num_antennas, num_subcarriers)
-    frequency: float       # Hz
-    bandwidth: float       # Hz
+    amplitude: np.ndarray          # shape: (num_antennas, num_subcarriers)
+    phase: np.ndarray              # shape: (num_antennas, num_subcarriers)
+    frequency: float               # Hz
+    bandwidth: float               # Hz
     num_subcarriers: int
     num_antennas: int
     snr: float
     metadata: Dict[str, Any]
-```
 
-#### 3.1.2 姿态估计结果
-
-```python
-# v1/tests/integration/test_pose_pipeline.py
+# src/core/csi_processor.py
 @dataclass
-class PoseResult:
+class CSIFeatures:
+    amplitude_mean: np.ndarray
+    amplitude_variance: np.ndarray
+    phase_difference: np.ndarray
+    correlation_matrix: np.ndarray
+    doppler_shift: np.ndarray
+    power_spectral_density: np.ndarray
     timestamp: datetime
-    frame_id: str
-    persons: List[Dict[str, Any]]  # 包含 confidence, bounding_box, keypoints
-    zone_summary: Dict[str, int]   # 区域人数统计
-    processing_time_ms: float
-    confidence_scores: List[float]
+    metadata: Dict[str, Any]
+
+@dataclass
+class HumanDetectionResult:
+    human_detected: bool
+    confidence: float
+    motion_score: float
+    timestamp: datetime
+    features: CSIFeatures
     metadata: Dict[str, Any]
 ```
 
-#### 3.1.3 流帧结构
-
+#### 3.1.2 流式帧结构
 ```python
-# v1/tests/integration/test_streaming_pipeline.py
+# test_streaming_pipeline.py
 @dataclass
 class StreamFrame:
     frame_id: str
     timestamp: datetime
     router_id: str
-    pose_data: Dict[str, Any]
+    pose_data: Dict[str, Any]      # {persons: [], zone_summary: {}}
     processing_time_ms: float
     quality_score: float
 ```
 
-### 3.2 核心处理流程
-
-#### 3.2.1 CSI 处理管道
-
+#### 3.1.3 RSSI 采样结构
 ```python
-# v1/src/core/csi_processor.py 核心流程
-class CSIProcessor:
-    async def process_csi_data(self, csi_data: CSIData) -> HumanDetectionResult:
-        # 1. 预处理 (去噪、加窗、归一化)
-        preprocessed = self.preprocess_csi_data(csi_data)
-        
-        # 2. 特征提取 (幅度、相位、相关性、多普勒)
-        features = self.extract_features(preprocessed)
-        
-        # 3. 人体检测
-        detection = self.detect_human_presence(features)
-        
-        # 4. 历史记录更新
-        self.add_to_history(csi_data)
-        
-        return detection
+# src/sensing/rssi_collector.py
+@dataclass(frozen=True)
+class WifiSample:
+    timestamp: float               # UNIX epoch seconds
+    rssi_dbm: float                # -100 to 0
+    noise_dbm: float
+    link_quality: float            # 0-1 normalized
+    tx_bytes: int
+    rx_bytes: int
+    retry_count: int
+    interface: str
 ```
 
-#### 3.2.2 推理管道
+### 3.2 关键处理流程
 
-```python
-# v1/tests/integration/test_inference_pipeline.py 验证的流程
-def test_end_to_end_inference_pipeline_produces_valid_output(self):
-    # 1. CSI 处理
-    processed_csi = csi_processor.process_csi_batch(mock_raw_csi_input)
-    
-    # 2. 相位清洗
-    sanitized_csi = phase_sanitizer.sanitize_phase_batch(processed_csi)
-    
-    # 3. 模态转换 (CSI → 视觉特征)
-    visual_features = translation_network(sanitized_csi)
-    
-    # 4. DensePose 预测
-    densepose_output = densepose_head(visual_features)
-    
-    # 输出: {segmentation: Tensor, uv_coordinates: Tensor}
+#### 3.2.1 CSI Processing Pipeline
+```
+Raw CSI Data (complex [batch, antennas, subcarriers, time])
+    ↓
+CSIProcessor.preprocess_csi_batch()
+    ├── _remove_noise()          # 基于 noise_threshold 掩码
+    ├── _apply_windowing()       # Hamming window
+    └── _normalize_amplitude()   # unit variance
+    ↓
+CSIProcessor.process_csi_batch()
+    ├── _extract_amplitude_features()    # mean, variance
+    ├── _extract_phase_features()        # phase difference
+    ├── _extract_correlation_features()  # antenna correlation
+    └── _extract_doppler_features()      # FFT on phase_cache
+    ↓
+PhaseSanitizer.sanitize_phase_batch()
+    ├── unwrap_phase()           # numpy/scipy/custom
+    ├── remove_outliers()        # Z-score > threshold
+    ├── smooth_phase()           # moving average
+    └── filter_noise()           # Butterworth low-pass
+    ↓
+Processed Tensor (torch.Tensor)
 ```
 
-#### 3.2.3 WebSocket 连接管理
-
-```python
-# v1/src/api/websocket/connection_manager.py
-class ConnectionManager:
-    async def connect(self, websocket, stream_type, zone_ids=None, **config) -> str:
-        client_id = str(uuid.uuid4())
-        connection = WebSocketConnection(...)
-        self.connections[client_id] = connection
-        self.connections_by_type[stream_type].add(client_id)
-        # 索引更新...
-        return client_id
-    
-    async def broadcast(self, data, stream_type=None, zone_ids=None) -> int:
-        matching_clients = self._get_matching_clients(...)
-        for client_id in matching_clients:
-            await self.send_to_client(client_id, data)
+#### 3.2.2 Inference Pipeline
+```
+Processed CSI Tensor [batch, channels, height, width]
+    ↓
+ModalityTranslationNetwork.forward()
+    ├── encode()                 # Conv2d + BatchNorm + ReLU + Dropout
+    │   └── 输出多尺度特征列表
+    ├── attention (optional)     # MultiheadAttention
+    └── decode()                 # ConvTranspose2d upsampling
+    ↓
+Visual Features [batch, 256, H, W]
+    ↓
+DensePoseHead.forward()
+    ├── shared_conv()            # 共享特征处理
+    ├── segmentation_head()      # 身体部位分类 (25 classes)
+    └── uv_regression_head()     # UV 坐标回归 (2 channels)
+    ↓
+Output Dict:
+    ├── segmentation: [batch, 25, H, W]
+    └── uv_coordinates: [batch, 2, H, W] (sigmoid normalized)
 ```
 
-### 3.3 协议与接口
-
-#### 3.3.1 REST API 端点
-
-| 端点 | 方法 | 依赖服务 | 认证要求 |
-|-----|------|---------|---------|
-| `/health/health` | GET | hardware, pose, stream | 可选 |
-| `/health/ready` | GET | - | 无 |
-| `/health/live` | GET | - | 无 |
-| `/pose/current` | GET | pose_service | 可选 |
-| `/pose/analyze` | POST | pose_service | 必需 |
-| `/pose/zones/{id}/occupancy` | GET | pose_service | 可选 |
-| `/stream/status` | GET | stream_service | 无 |
-| `/stream/start` | POST | stream_service | 必需 |
-| `/stream/stop` | POST | stream_service | 必需 |
-
-#### 3.3.2 WebSocket 端点
-
-| 端点 | 查询参数 | 功能 |
-|-----|---------|------|
-| `/ws/pose` | zone_ids, min_confidence, max_fps, token | 实时姿态流 |
-| `/ws/events` | event_types, zone_ids, token | 事件流 |
-
-#### 3.3.3 JWT 认证流程
-
+#### 3.2.3 WebSocket Streaming Protocol
 ```python
-# v1/tests/integration/test_authentication.py 验证的流程
-class MockJWTService:
-    def create_token(self, user_data: Dict) -> str:
-        payload = {**user_data, "exp": datetime.utcnow() + timedelta(hours=1)}
-        return jwt.encode(payload, self.secret, algorithm="HS256")
-    
-    def verify_token(self, token: str) -> Dict:
-        try:
-            return jwt.decode(token, self.secret, algorithms=["HS256"])
-        except jwt.ExpiredSignatureError:
-            raise HTTPException(status_code=401, detail="Token has expired")
-```
+# 连接建立
+Client → Server: WebSocket connect /ws/pose?zone_ids=zone1,zone2&min_confidence=0.7
+Server → Client: {"type": "connection_established", "client_id": "...", "config": {...}}
 
-### 3.4 配置参数
+# 心跳
+Client → Server: {"type": "ping"}
+Server → Client: {"type": "pong", "timestamp": "..."}
 
-#### 3.4.1 CSI 处理器配置
+# 配置更新
+Client → Server: {"type": "update_config", "config": {"max_fps": 15}}
+Server → Client: {"type": "config_updated", "config": {...}}
 
-```python
-mock_processor_config = {
-    'window_size': 100,
-    'overlap': 0.5,
-    'filter_type': 'butterworth',
-    'filter_order': 4,
-    'cutoff_frequency': 50,
-    'normalization': 'minmax',
-    'outlier_threshold': 3.0
+# 数据流
+Server → Client: {
+    "type": "pose_update",
+    "frame_id": "...",
+    "timestamp": "...",
+    "router_id": "...",
+    "pose_data": {"persons": [...], "zone_summary": {...}},
+    "processing_time_ms": 45.2,
+    "quality_score": 0.92
 }
 ```
 
-#### 3.4.2 相位清洗器配置
+### 3.3 配置参数规范
 
+#### 3.3.1 CSI Processor 配置
+```python
+mock_processor_config = {
+    'window_size': 100,           # 处理窗口大小
+    'overlap': 0.5,               # 窗口重叠率
+    'filter_type': 'butterworth',
+    'filter_order': 4,
+    'cutoff_frequency': 50,       # Hz
+    'normalization': 'minmax',
+    'outlier_threshold': 3.0,     # Z-score threshold
+    'sampling_rate': 1000,        # Hz
+    'noise_threshold': -80,       # dBm
+    'human_detection_threshold': 0.8,
+    'smoothing_factor': 0.9,
+    'max_history_size': 500,
+    'doppler_window': 64,         # Doppler FFT 窗口
+}
+```
+
+#### 3.3.2 Phase Sanitizer 配置
 ```python
 mock_sanitizer_config = {
-    'unwrap_method': 'numpy',  # 或 'scipy', 'custom'
+    'unwrapping_method': 'numpy',  # 'numpy' | 'scipy' | 'custom'
     'smoothing_window': 5,
     'outlier_threshold': 2.0,
     'interpolation_method': 'linear',
-    'phase_correction': True
+    'phase_correction': True,
+    'enable_outlier_removal': True,
+    'enable_smoothing': True,
+    'enable_noise_filtering': False,
+    'noise_threshold': 0.05,
+    'phase_range': (-np.pi, np.pi),
 }
 ```
 
-#### 3.4.3 模态转换网络配置
-
+#### 3.3.3 Modality Translation Network 配置
 ```python
 mock_translation_config = {
-    'input_channels': 6,
-    'output_channels': 256,
+    'input_channels': 6,           # 通常是 amplitude + phase
+    'output_channels': 256,        # DensePoseHead 输入通道
     'hidden_channels': [64, 128, 256],
     'kernel_sizes': [7, 5, 3],
     'strides': [2, 2, 1],
     'dropout_rate': 0.1,
     'use_attention': True,
-    'attention_heads': 8
+    'attention_heads': 8,
+    'use_residual': True,
+    'activation': 'relu',          # 'relu' | 'leaky_relu' | 'gelu'
+    'normalization': 'batch',      # 'batch' | 'instance' | 'layer'
 }
 ```
 
-#### 3.4.4 DensePose 头配置
-
+#### 3.3.4 DensePose Head 配置
 ```python
 mock_densepose_config = {
     'input_channels': 256,
-    'num_body_parts': 24,
+    'num_body_parts': 24,          # DensePose 标准部位数
     'num_uv_coordinates': 2,
     'hidden_channels': [128, 64],
     'kernel_size': 3,
-    'use_fpn': True,
-    'fpn_levels': [2, 3, 4, 5]
+    'padding': 1,
+    'dropout_rate': 0.1,
+    'use_deformable_conv': False,
+    'use_fpn': True,               # Feature Pyramid Network
+    'fpn_levels': [2, 3, 4, 5],
+    'output_stride': 4,
 }
+```
+
+### 3.4 Mock 实现机制
+
+#### 3.4.1 MockRouterInterface (`test_hardware_integration.py`)
+```python
+class MockRouterInterface:
+    def __init__(self, router_id: str, ip_address: str = "192.168.1.1"):
+        self.connection_attempts = 0
+        self.firmware_version = "1.2.3"
+        self.capabilities = ["csi", "beamforming", "mimo"]
+    
+    async def connect(self) -> bool:
+        # 模拟连接失败（第一次）→ 成功（第二次）
+        self.connection_attempts += 1
+        if self.connection_attempts == 1:
+            return False
+        self.is_connected = True
+        return True
+    
+    async def start_csi_streaming(self, config: Dict[str, Any]) -> bool:
+        # 初始实现返回 False，驱动实现
+        return False
+```
+
+#### 3.4.2 MockWiFiRouter (`v1/tests/mocks/hardware_mocks.py`)
+```python
+class MockWiFiRouter:
+    def __init__(self, config: RouterConfig):
+        self.error_rate = 0.01        # 1% 错误率模拟
+        self.latency_ms = 5.0
+        self.csi_data_buffer = []
+        self.callbacks = {
+            "on_status_change": [],
+            "on_csi_data": [],
+            "on_error": []
+        }
+    
+    def _generate_csi_sample(self) -> Dict[str, Any]:
+        # 基于信号质量添加噪声
+        amplitude = np.random.uniform(0.2, 0.8, (n_ant, n_sc))
+        if self.signal_quality == SignalQuality.POOR:
+            noise_level = 0.3
+        # ... 噪声添加逻辑
+        
+        # 模拟丢包
+        if random.random() < self.error_rate:
+            corruption_mask = np.random.random(amplitude.shape) < 0.1
+            amplitude[corruption_mask] = 0
 ```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 测试文件 → 被测实现 映射
+### 4.1 测试文件 → 被测代码映射
 
-| 测试文件 | 被测实现文件 | 关键被测类/函数 |
-|---------|-------------|----------------|
-| `test_api_endpoints.py` | `v1/src/api/routers/health.py` | `health_check()`, `readiness_check()` |
-| | `v1/src/api/routers/pose.py` | `get_current_pose_estimation()`, `analyze_pose_data()` |
-| | `v1/src/api/routers/stream.py` | `get_stream_status()`, `start_streaming()` |
-| | `v1/src/api/dependencies.py` | `get_pose_service()`, `get_current_user()` |
-| `test_authentication.py` | `v1/src/api/dependencies.py` | `get_current_user()`, `require_permission()` |
-| `test_csi_pipeline.py` | `v1/src/core/csi_processor.py` | `CSIProcessor.process_csi_batch()` |
-| | `v1/src/core/phase_sanitizer.py` | `PhaseSanitizer.sanitize_phase_batch()` |
-| | `v1/src/hardware/router_interface.py` | `RouterInterface.connect()` |
-| | `v1/src/hardware/csi_extractor.py` | `CSIExtractor.extract_csi_data()` |
-| `test_inference_pipeline.py` | `v1/src/models/modality_translation.py` | `ModalityTranslationNetwork.forward()` |
-| | `v1/src/models/densepose_head.py` | `DensePoseHead.forward()`, `compute_total_loss()` |
-| `test_hardware_integration.py` | `v1/src/hardware/router_interface.py` | `RouterInterface` (完整类) |
-| | `v1/src/services/hardware_service.py` | `HardwareService` |
-| `test_pose_pipeline.py` | `v1/src/services/pose_service.py` | `PoseService.estimate_poses()` |
-| `test_rate_limiting.py` | `v1/src/api/middleware/rate_limit.py` | 限流中间件 |
-| `test_streaming_pipeline.py` | `v1/src/services/stream_service.py` | `StreamService` |
-| | `v1/src/api/websocket/connection_manager.py` | `ConnectionManager` |
-| `test_websocket_streaming.py` | `v1/src/api/websocket/connection_manager.py` | `ConnectionManager` |
-| | `v1/src/api/routers/stream.py` | `websocket_pose_stream()`, `handle_websocket_message()` |
-| `test_windows_live_sensing.py` | `v1/src/sensing/rssi_collector.py` | `WindowsWifiCollector` |
-| | `v1/src/sensing/feature_extractor.py` | `RssiFeatureExtractor` |
-| | `v1/src/sensing/classifier.py` | `PresenceClassifier` |
+```
+v1/tests/integration/
+├── test_api_endpoints.py
+│   └── 依赖 → src/api/routers/health.py
+│   └── 依赖 → src/api/routers/pose.py
+│   └── 依赖 → src/api/routers/stream.py
+│   └── 依赖 → src/api/dependencies.py
+│
+├── test_authentication.py
+│   └── 依赖 → src/middleware/auth.py
+│   └── 依赖 → src/api/middleware/auth.py
+│
+├── test_csi_pipeline.py
+│   └── 依赖 → src/core/csi_processor.py (CSIProcessor)
+│   └── 依赖 → src/core/phase_sanitizer.py (PhaseSanitizer)
+│   └── 依赖 → src/hardware/router_interface.py (RouterInterface)
+│   └── 依赖 → src/hardware/csi_extractor.py (CSIExtractor)
+│
+├── test_full_system_integration.py
+│   └── 依赖 → src/app.py
+│   └── 依赖 → src/config/settings.py
+│   └── 依赖 → src/database/connection.py
+│   └── 依赖 → src/services/orchestrator.py
+│   └── 依赖 → src/tasks/cleanup.py
+│   └── 依赖 → src/tasks/monitoring.py
+│   └── 依赖 → src/tasks/backup.py
+│
+├── test_hardware_integration.py
+│   └── 依赖 → src/hardware/router_interface.py
+│   └── 依赖 → src/hardware/csi_extractor.py
+│   └── 使用 → v1/tests/mocks/hardware_mocks.py (MockWiFiRouter, MockRouterNetwork)
+│
+├── test_inference_pipeline.py
+│   └── 依赖 → src/core/csi_processor.py
+│   └── 依赖 → src/core/phase_sanitizer.py
+│   └── 依赖 → src/models/modality_translation.py (ModalityTranslationNetwork)
+│   └── 依赖 → src/models/densepose_head.py (DensePoseHead)
+│
+├── test_pose_pipeline.py
+│   └── 依赖 → src/core/csi_processor.py
+│   └── 依赖 → src/services/pose_service.py
+│
+├── test_rate_limiting.py
+│   └── 依赖 → src/middleware/rate_limit.py
+│   └── 依赖 → src/api/middleware/rate_limit.py
+│
+├── test_streaming_pipeline.py
+│   └── 依赖 → src/api/websocket/pose_stream.py
+│   └── 依赖 → src/services/stream_service.py
+│
+├── test_websocket_streaming.py
+│   └── 依赖 → src/api/websocket/connection_manager.py
+│   └── 依赖 → websockets 库
+│
+├── test_windows_live_sensing.py
+│   └── 依赖 → src/sensing/rssi_collector.py (WindowsWifiCollector)
+│   └── 依赖 → src/sensing/feature_extractor.py (RssiFeatureExtractor)
+│   └── 依赖 → src/sensing/classifier.py (PresenceClassifier)
+│   └── 依赖 → src/sensing/backend.py (CommodityBackend)
+│
+└── live_sense_monitor.py (可执行脚本)
+    └── 依赖 → src/sensing/rssi_collector.py
+    └── 依赖 → src/sensing/feature_extractor.py
+    └── 依赖 → src/sensing/classifier.py
+```
 
-### 4.2 核心实现文件详解
+### 4.2 核心被测代码路径
 
-#### 4.2.1 CSI 处理器 (`v1/src/core/csi_processor.py`)
+| 组件 | 文件路径 | 核心类/函数 |
+|-----|---------|------------|
+| CSI 处理 | `v1/src/core/csi_processor.py` | `CSIProcessor`, `CSIFeatures`, `HumanDetectionResult` |
+| 相位处理 | `v1/src/core/phase_sanitizer.py` | `PhaseSanitizer`, `unwrap_phase`, `remove_outliers` |
+| 硬件接口 | `v1/src/hardware/router_interface.py` | `RouterInterface`, `RouterConnectionError` |
+| CSI 提取 | `v1/src/hardware/csi_extractor.py` | `CSIExtractor`, `ESP32CSIParser`, `ESP32BinaryParser` |
+| 模态转换 | `v1/src/models/modality_translation.py` | `ModalityTranslationNetwork`, `encode`, `decode` |
+| DensePose | `v1/src/models/densepose_head.py` | `DensePoseHead`, `segmentation_head`, `uv_regression_head` |
+| RSSI 采集 | `v1/src/sensing/rssi_collector.py` | `WindowsWifiCollector`, `LinuxWifiCollector`, `SimulatedCollector` |
+| 特征提取 | `v1/src/sensing/feature_extractor.py` | `RssiFeatureExtractor`, `RssiFeatures` |
+| 分类器 | `v1/src/sensing/classifier.py` | `PresenceClassifier`, `MotionLevel`, `SensingResult` |
 
-- **行数**: 467 行
-- **核心类**: `CSIProcessor`
-- **关键方法**:
-  - `preprocess_csi_data()`: 去噪、加窗、归一化
-  - `extract_features()`: 提取幅度、相位、相关性、多普勒特征
-  - `detect_human_presence()`: 人体检测逻辑
-  - `process_csi_data()`: 完整处理管道
-- **性能优化**: 使用 `_phase_cache` 实现 O(1) 多普勒特征提取
+### 4.3 测试固件与工具
 
-#### 4.2.2 相位清洗器 (`v1/src/core/phase_sanitizer.py`)
-
-- **行数**: 347 行
-- **核心类**: `PhaseSanitizer`
-- **关键方法**:
-  - `unwrap_phase()`: 相位解缠绕 (numpy/scipy/custom)
-  - `remove_outliers()`: Z-score 异常值检测与插值
-  - `smooth_phase()`: 移动平均平滑
-  - `filter_noise()`: Butterworth 低通滤波
-
-#### 4.2.3 模态转换网络 (`v1/src/models/modality_translation.py`)
-
-- **行数**: 301 行
-- **核心类**: `ModalityTranslationNetwork`
-- **架构**: Encoder-Decoder + 可选 MultiheadAttention
-- **输入**: CSI 数据 (batch, channels, height, width)
-- **输出**: 视觉特征 (batch, 256, H, W)
-
-#### 4.2.4 DensePose 头 (`v1/src/models/densepose_head.py`)
-
-- **行数**: 279 行
-- **核心类**: `DensePoseHead`
-- **输出**:
-  - `segmentation`: (batch, 25, H, W) - 24 身体部位 + 背景
-  - `uv_coordinates`: (batch, 2, H, W) - UV 坐标 [0,1]
-- **损失函数**: CrossEntropy (分割) + L1 (UV)
-
-#### 4.2.5 WebSocket 连接管理器 (`v1/src/api/websocket/connection_manager.py`)
-
-- **行数**: 461 行
-- **核心类**: `ConnectionManager`, `WebSocketConnection`
-- **索引结构**:
-  - `connections: Dict[str, WebSocketConnection]`
-  - `connections_by_type: Dict[str, Set[str]]`
-  - `connections_by_zone: Dict[str, Set[str]]`
-- **后台任务**: 每分钟清理不活跃连接，每 2 分钟发送心跳
-
-#### 4.2.6 RSSI 收集器 (`v1/src/sensing/rssi_collector.py`)
-
-- **行数**: 843 行
-- **核心类**: `LinuxWifiCollector`, `WindowsWifiCollector`, `MacosWifiCollector`, `SimulatedCollector`
-- **数据格式**: `WifiSample` (timestamp, rssi_dbm, noise_dbm, link_quality, ...)
-- **工厂函数**: `create_collector()` - 自动检测平台并返回合适的收集器
+| 文件 | 用途 |
+|-----|------|
+| `v1/tests/fixtures/api_client.py` | MockAPIClient, MockWebSocketClient, APITestClient 实现 |
+| `v1/tests/fixtures/csi_data.py` | CSIDataGenerator - 生成逼真 CSI 测试数据 |
+| `v1/tests/mocks/hardware_mocks.py` | MockWiFiRouter, MockRouterNetwork, MockSensorArray |
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 第三方依赖
+### 5.1 第三方库依赖
 
-| 依赖包 | 用途 | 关键使用位置 |
-|-------|------|-------------|
-| `fastapi` | Web 框架 | API 路由、依赖注入、WebSocket |
-| `pytest` | 测试框架 | 所有测试文件 |
-| `pytest-asyncio` | 异步测试 | `test_*.py` 中的 async 测试 |
-| `numpy` | 数值计算 | CSI 数据处理、特征提取 |
-| `torch` | 深度学习 | 模型推理管道 |
-| `scipy` | 信号处理 | 滤波、FFT、相位处理 |
-| `pyjwt` | JWT 认证 | 认证测试 |
-| `asyncssh` | SSH 连接 | 路由器接口 |
-| `psutil` | 系统监控 | 健康检查、资源监控 |
-
-### 5.2 内部模块依赖图
-
-```
-v1/tests/integration/
-    ├── test_api_endpoints.py
-    │   └── 依赖: src.api.routers.*, src.api.dependencies
-    ├── test_csi_pipeline.py
-    │   └── 依赖: src.core.*, src.hardware.*
-    ├── test_inference_pipeline.py
-    │   └── 依赖: src.core.*, src.models.*
-    ├── test_hardware_integration.py
-    │   └── 依赖: src.hardware.*
-    ├── test_streaming_pipeline.py
-    │   └── 依赖: src.services.stream_service
-    ├── test_websocket_streaming.py
-    │   └── 依赖: src.api.websocket.connection_manager
-    └── test_windows_live_sensing.py
-        └── 依赖: src.sensing.*
+```python
+# 核心依赖 (来自 pyproject.toml 或代码分析)
+numpy          # CSI 数据矩阵运算
+scipy          # signal.windows.hamming, signal.butter, fft
+torch          # ModalityTranslationNetwork, DensePoseHead
+pytest         # 测试框架
+pytest-asyncio # 异步测试支持
+fastapi        # API 测试客户端
+httpx          # 异步 HTTP 客户端
+websockets     # WebSocket 测试
+jwt            # 认证测试
+asyncssh       # Router SSH 连接
+aiohttp        # Mock API 客户端
 ```
 
-### 5.3 外部系统交互
+### 5.2 外部服务交互
 
-| 外部系统 | 交互方式 | 用途 |
-|---------|---------|------|
-| WiFi 路由器 | SSH (asyncssh) | CSI 数据采集 |
-| ESP32 设备 | UDP (端口 5005) | 二进制 CSI 帧接收 |
-| Windows WiFi | netsh 命令 | RSSI 采集 |
-| Linux WiFi | /proc/net/wireless, iw | RSSI 采集 |
-| macOS WiFi | Swift CoreWLAN 工具 | RSSI 采集 |
+| 服务类型 | 交互方式 | 测试处理 |
+|---------|---------|---------|
+| WiFi Router (SSH) | asyncssh.connect() | MockRouterInterface 模拟 |
+| CSI Hardware (UDP) | asyncio DatagramProtocol | Mock 数据生成器 |
+| Database (SQLite/PostgreSQL) | SQLAlchemy async | 使用 sqlite+aiosqlite 内存模式 |
+| WebSocket Client | websockets 库 | MockWebSocket 类 |
+| Windows netsh | subprocess.run() | 条件跳过（非 Windows） |
+| macOS CoreWLAN | Swift 二进制 + subprocess | 条件跳过（非 macOS） |
+
+### 5.3 平台特定代码
+
+```python
+# test_windows_live_sensing.py
+_IS_WINDOWS = platform.system() == "Windows"
+
+pytestmark = pytest.mark.skipif(
+    not (_IS_WINDOWS and _wifi_connected()),
+    reason="Requires Windows with connected WiFi",
+)
+
+# 平台适配逻辑在 rssi_collector.py
+def create_collector(preferred="auto", ...):
+    if system == "Linux":
+        return LinuxWifiCollector(...)
+    elif system == "Windows":
+        return WindowsWifiCollector(...)
+    elif system == "Darwin":
+        return MacosWifiCollector(...)
+    else:
+        return SimulatedCollector(...)  # 降级方案
+```
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 当前风险
+### 6.1 当前风险点
 
-#### 6.1.1 测试层面风险
-
-| 风险 | 严重程度 | 描述 |
-|-----|---------|------|
-| Mock 过度依赖 | 中 | 大量使用 mock 可能掩盖真实组件间的集成问题 |
-| 硬件测试覆盖不足 | 高 | 仅 `test_windows_live_sensing.py` 涉及真实硬件，且仅限 Windows |
-| 性能测试基准缺失 | 中 | 性能测试使用固定阈值 (如 50ms)，未考虑硬件差异 |
-| 并发测试不充分 | 中 | 并发测试使用 threading，未充分测试 asyncio 并发 |
-
-#### 6.1.2 实现层面风险
-
-| 风险 | 严重程度 | 描述 |
-|-----|---------|------|
-| CSI 解析未实现 | 高 | `RouterInterface._parse_csi_response()` 始终抛出异常 |
-| Atheros 格式不支持 | 高 | `RouterCSIParser._parse_atheros_format()` 未实现 |
-| 模型权重加载缺失 | 中 | `PoseService._initialize_models()` 中权重加载被注释 |
-| WebSocket 清理任务可能泄漏 | 低 | `ConnectionManager._cleanup_task` 在异常时可能未正确取消 |
+| 风险类别 | 具体描述 | 影响等级 |
+|---------|---------|---------|
+| **Mock 漂移** | 测试大量使用 Mock，可能与真实硬件行为不一致 | 高 |
+| **性能测试不稳定** | 性能测试依赖执行环境，CI 中可能不稳定 | 中 |
+| **平台覆盖不足** | Windows/macOS 实机测试仅在对应平台运行 | 中 |
+| **硬编码配置** | 多处配置硬编码，未集中管理 | 低 |
+| **异步竞争条件** | 并发测试可能存在时序依赖 | 中 |
 
 ### 6.2 边界条件
 
-#### 6.2.1 数据规模边界
-
 ```python
-# CSI 数据
-max_history_size = 500  # CSIProcessor
-buffer_size = 1024      # CSIExtractor
+# 1. CSI 数据边界
+test_pipeline_handles_different_data_sizes:
+    - small_data: shape (1, 3, 56, 50)
+    - large_data: shape (20, 3, 56, 200)
+    - 验证内存使用和批处理能力
 
-# WebSocket
-max_size = 100          # StreamBuffer
-stale_threshold = 5 min # ConnectionManager 清理阈值
+# 2. 缓冲区边界
+test_buffer_overflow_handling:
+    - max_size=2 的缓冲区接收 3 个帧
+    - 验证 drop_rate 统计正确
 
-# 限流
-requests_per_minute = 60
-requests_per_hour = 1000
+# 3. 限流边界
+test_rate_limit_per_minute_exceeded:
+    - requests_per_minute=5
+    - 第 6 个请求应被拒绝
+
+# 4. 网络超时边界
+test_hardware_timeout_handling:
+    - 2 秒操作，1 秒超时
+    - 验证 asyncio.TimeoutError 处理
 ```
-
-#### 6.2.2 网络边界
-
-- SSH 连接超时: 10 秒 (RouterInterface)
-- 命令执行超时: 30 秒
-- UDP 读取超时: configurable (CSIExtractor)
-- WebSocket ping 间隔: configurable (StreamService)
-
-#### 6.2.3 硬件边界
-
-- 频率范围: 2.4GHz - 6GHz
-- 带宽选项: 20/40/80/160 MHz
-- 采样率: 100 - 10000 Hz
-- 天线数: 1-4 (典型)
-- 子载波数: 56 (20MHz) / 114 (40MHz) / 242 (80MHz)
 
 ### 6.3 改进建议
 
-#### 6.3.1 测试改进
+#### 6.3.1 测试架构改进
+```python
+# 建议 1: 引入契约测试 (Pact)
+# 当前: 纯 Mock 测试
+# 改进: 使用 Pact 验证服务间契约
 
-1. **增加真实硬件测试**
-   - 添加 Linux WiFi 实时测试 (类似 Windows 测试)
-   - 添加 ESP32 UDP 接收测试
-   - 设置硬件测试标记 (pytest marker) 以便选择性运行
+# 建议 2: 性能测试隔离
+# 当前: 性能阈值硬编码在测试中
+# 改进: 使用 pytest-benchmark，建立性能基线
 
-2. **增强并发测试**
-   ```python
-   # 建议添加
-   async def test_concurrent_csi_processing():
-       # 使用 asyncio.gather 测试真实并发
-       tasks = [process_csi_batch(data) for _ in range(100)]
-       results = await asyncio.gather(*tasks)
-   ```
+# 建议 3: 硬件在环测试
+# 当前: 纯软件 Mock
+# 改进: 使用 ESP32 模拟器或录制/回放真实 CSI 数据
+```
 
-3. **添加模糊测试**
-   ```python
-   # 建议添加
-   @given(st.lists(st.floats(), min_size=100, max_size=1000))
-   def test_csi_processor_with_random_input(data):
-       # 使用 Hypothesis 进行属性测试
-   ```
+#### 6.3.2 代码质量改进
+```python
+# 建议 4: 配置集中化
+# 当前: 各测试文件独立定义配置
+# 改进: 创建 conftest.py 提供统一 fixture
 
-#### 6.3.2 实现改进
+# conftest.py 示例
+@pytest.fixture
+def csi_processor_config():
+    return {
+        'window_size': 100,
+        'overlap': 0.5,
+        # ... 统一配置
+    }
 
-1. **完成 CSI 解析实现**
-   - 实现 Atheros CSI Tool 二进制格式解析
-   - 实现 Intel 5300 CSI 格式解析
-   - 添加 ESP32 CSI 文本格式解析
+# 建议 5: 增强错误场景覆盖
+# 当前: 主要测试成功路径
+# 改进: 增加更多故障注入测试
 
-2. **增强错误恢复**
-   ```python
-   # 建议添加指数退避重试
-   async def connect_with_backoff(self, max_retries=5):
-       for attempt in range(max_retries):
-           try:
-               return await self.connect()
-           except ConnectionError:
-               wait = min(2 ** attempt, 60)
-               await asyncio.sleep(wait)
-   ```
+# 建议 6: 测试数据版本化
+# 当前: 随机生成测试数据
+# 改进: 使用确定性种子，版本化测试数据集
+```
 
-3. **优化内存使用**
-   - 使用生成器替代列表返回大量 CSI 样本
-   - 实现 CSI 数据压缩/降采样
-   - 添加内存使用监控和告警
+#### 6.3.3 可观测性改进
+```python
+# 建议 7: 集成测试报告
+# 当前: 仅输出 pass/fail
+# 改进: 生成 HTML 报告，包含:
+# - 测试覆盖率热力图
+# - 性能趋势图表
+# - 依赖关系图
 
-#### 6.3.3 监控改进
+# 建议 8: 日志聚合
+# 当前: 分散的 print/logging
+# 改进: 统一使用 structlog，输出 JSON 格式便于分析
+```
 
-1. **添加性能指标收集**
-   ```python
-   # 建议添加 Prometheus 指标
-   PROCESSING_TIME = Histogram('csi_processing_seconds', 'CSI processing time')
-   QUEUE_SIZE = Gauge('stream_buffer_size', 'Current stream buffer size')
-   ```
+### 6.4 技术债务追踪
 
-2. **增强日志记录**
-   - 添加结构化日志 (JSON 格式)
-   - 添加请求追踪 ID
-   - 添加性能剖析日志
-
-#### 6.3.4 架构改进
-
-1. **引入消息队列**
-   - 使用 Redis/RabbitMQ 解耦 CSI 采集与处理
-   - 实现背压机制防止内存溢出
-
-2. **微服务拆分**
-   - 将 CSI 采集、姿态估计、流服务拆分为独立服务
-   - 使用 gRPC 进行服务间通信
+| 债务项 | 位置 | 优先级 | 建议解决方式 |
+|-------|------|-------|-------------|
+| 硬编码密钥 | `test_authentication.py:22` | 高 | 使用环境变量或密钥管理 |
+| 魔术数字 | `test_csi_pipeline.py:221` | 中 | 定义为常量 |
+| 重复 Mock | 多个文件 | 中 | 提取到共享 fixtures |
+| 未使用导入 | `test_api_endpoints.py:15` | 低 | 清理未使用的 httpx 导入 |
+| 注释代码 | `test_full_system_integration.py` | 低 | 删除或标记 TODO |
 
 ---
 
 ## 7. 附录
 
-### 7.1 测试运行命令
+### 7.1 测试执行命令
 
 ```bash
 # 运行所有集成测试
-cd v1 && python -m pytest tests/integration/ -v
+cd /home/sansha/Github/RuView && python -m pytest v1/tests/integration -v
 
 # 运行特定测试文件
-python -m pytest tests/integration/test_csi_pipeline.py -v
+python -m pytest v1/tests/integration/test_csi_pipeline.py -v
 
-# 运行 Windows 实时测试 (需要 Windows + WiFi)
-python -m pytest tests/integration/test_windows_live_sensing.py -v -s
+# 运行 Windows 实机测试（仅在 Windows）
+python -m pytest v1/tests/integration/test_windows_live_sensing.py -v -s
 
-# 运行实时感知监控 (交互式)
-python tests/integration/live_sense_monitor.py
+# 运行实时监控工具
+python v1/tests/integration/live_sense_monitor.py
 
 # 生成覆盖率报告
-python -m pytest tests/integration/ --cov=src --cov-report=html
+python -m pytest v1/tests/integration --cov=v1/src --cov-report=html
 ```
 
-### 7.2 关键配置环境变量
+### 7.2 关键常量参考
 
-```bash
-# 认证
-JWT_SECRET_KEY=<secret>
-JWT_ALGORITHM=HS256
-
-# 硬件
-ROUTER_SSH_USERNAME=admin
-ROUTER_SSH_PASSWORD=<password>
-WIFI_INTERFACE=wlan0
-
-# 功能开关
-ENABLE_AUTHENTICATION=false
-ENABLE_RATE_LIMITING=true
-MOCK_POSE_DATA=false
-MOCK_HARDWARE=false
-```
-
-### 7.3 相关 ADR 文档
-
-| ADR | 描述 | 相关测试 |
-|-----|------|---------|
-| ADR-013 | Commodity WiFi Sensing Pipeline | `test_windows_live_sensing.py` |
-| ADR-018 | ESP32 Binary CSI Frame Format | `test_csi_pipeline.py` |
-| ADR-049 | WiFi Collector Factory | `test_windows_live_sensing.py` |
+| 常量 | 值 | 说明 |
+|-----|---|------|
+| DEFAULT_SAMPLE_RATE | 1000 Hz | CSI 采样率 |
+| DEFAULT_NUM_ANTENNAS | 3-4 | 天线数量 |
+| DEFAULT_NUM_SUBCARRIERS | 56-64 | 子载波数量 |
+| INFERENCE_TIME_LIMIT | 50 ms | 推理时间上限 |
+| THROUGHPUT_TARGET | 5-10 FPS | 处理帧率目标 |
+| RATE_LIMIT_RPM | 60 | 每分钟请求限制 |
+| JWT_EXPIRY_HOURS | 1 | Token 过期时间 |
+| BUFFER_MAX_SIZE | 100-1000 | 流缓冲区大小 |
 
 ---
 
-*文档结束*
+*文档生成时间: 2026-04-05*
+*研究范围: v1/tests/integration/*
+*代码版本: 基于当前工作目录状态*
