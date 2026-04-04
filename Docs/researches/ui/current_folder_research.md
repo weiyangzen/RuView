@@ -1,685 +1,680 @@
 # UI 目录深度研究文档
 
-> 研究范围：`/home/sansha/Github/RuView/ui/` 及其子目录
-> 研究时间：2026-04-05
-> 执行器：kimi (k2p5)
+## 研究范围
+
+本研究文档针对 `/home/sansha/Github/RuView/ui/` 目录进行深度分析，涵盖 WiFi DensePose 项目的 Web 用户界面实现。
 
 ---
 
-## 1. 场景与职责
+## 一、场景与职责
 
 ### 1.1 整体定位
 
-UI 目录是 **RuView WiFi DensePose 系统** 的前端展示层，负责：
-- **数据可视化**：将后端 sensing-server 传来的 CSI (Channel State Information) 数据转换为人类可理解的视觉呈现
-- **实时监控**：提供实时姿态检测、生命体征监测、区域占用分析等功能
-- **多平台支持**：
-  - Web 端（桌面浏览器）
-  - 移动端（React Native / Expo 跨平台应用）
-  - 独立可视化工具（Observatory 3D 场景、Pose Fusion 双模态融合演示）
+UI 目录是 WiFi DensePose 项目的前端可视化层，负责：
+- **实时人体姿态检测可视化**：通过 WebSocket 接收后端姿态数据并渲染
+- **WiFi 信号感知可视化**：3D 高斯散点图展示 CSI (Channel State Information) 信号场
+- **硬件配置交互**：3x3 天线阵列状态模拟与 CSI 数据展示
+- **模型训练管理**：CSI 数据录制、模型训练、LoRA 微调
+- **系统健康监控**：API 服务、硬件、推理引擎状态监控
 
-### 1.2 核心使用场景
+### 1.2 使用场景
 
-| 场景 | 描述 | 对应模块 |
-|------|------|----------|
-| 实时姿态检测 | 通过 WebSocket 接收人体关键点数据，渲染骨骼动画 | `LiveDemoTab`, `PoseDetectionCanvas` |
-| 生命体征监测 | 显示呼吸频率、心率代理、运动等级 | `VitalsScreen` (mobile) |
-| 区域占用热力图 | 2D 平面热力图展示人员分布 | `ZonesScreen` |
-| 灾害救援协调 | MAT (Mission Awareness Tool) 界面， survivors 追踪 | `MATScreen` |
-| 3D 场景可视化 | Three.js 驱动的房间级 3D 可视化 | `observatory/` |
-| 双模态融合 | 视频 + CSI 信号融合的姿态估计演示 | `pose-fusion/` |
-
----
-
-## 2. 功能点目的
-
-### 2.1 Web 端核心功能 (`ui/` 根目录)
-
-#### 2.1.1 Tab 导航系统 (`TabManager.js`)
-- **目的**：管理多标签页界面切换
-- **关键特性**：
-  - 懒加载支持（Training tab 动态导入）
-  - Tab 状态持久化
-  - 禁用/隐藏特定标签能力
-
-#### 2.1.2 Dashboard 监控面板 (`DashboardTab.js`)
-- **目的**：系统健康状态与实时统计
-- **核心指标**：
-  - CPU/内存/磁盘使用率
-  - API 健康状态
-  - 人员检测数量、平均置信度
-  - 数据源状态（ESP32 真实硬件 / 服务器模拟 / 客户端回退）
-
-#### 2.1.3 实时演示面板 (`LiveDemoTab.js`)
-- **目的**：主姿态检测可视化界面
-- **功能模块**：
-  - **模型控制**：加载/卸载 `.rvf` 模型，LoRA 配置
-  - **A/B 对比**：Signal-Derived vs Model-Inference 对比视图
-  - **训练快捷面板**：60秒快速录制
-  - **数据源指示器**：实时显示数据来源类型
-
-#### 2.1.4 姿态检测画布 (`PoseDetectionCanvas.js`)
-- **目的**：Canvas 2D 渲染人体姿态
-- **渲染模式**：
-  - `skeleton`：骨骼连线模式
-  - `keypoints`：关键点模式
-  - `heatmap`：热力图模式
-  - `dense`：稠密分割模式
-- **高级特性**：
-  - 姿态轨迹拖尾（Trail）
-  - 客户端平滑（Lerp 插值）
-  - Demo 动画（行走/挥手/舞蹈）
-
-### 2.2 移动端核心功能 (`ui/mobile/`)
-
-#### 2.2.1 状态管理架构
-基于 **Zustand** 的轻量级状态管理：
-
-| Store | 职责 | 持久化 |
-|-------|------|--------|
-| `poseStore` | 连接状态、最新帧数据、RSSI 历史 | 否 |
-| `settingsStore` | 服务器 URL、主题、RSSI 扫描开关 | 是 (AsyncStorage) |
-| `matStore` | 幸存者列表、警报、事件 | 否 |
-
-#### 2.2.2 核心 Hooks
-
-| Hook | 功能 |
+| 场景 | 描述 |
 |------|------|
-| `usePoseStream` | 自动连接 WebSocket，订阅数据流 |
-| `useServerReachability` | 服务器可达性检测 |
-| `useRssiScanner` | 原生 WiFi RSSI 扫描（iOS/Android） |
+| 实时监控 | 通过 Live Demo 标签页查看实时人体姿态检测 |
+| 信号分析 | 通过 Sensing 标签页查看 WiFi 信号场 3D 可视化 |
+| 硬件调试 | 通过 Hardware 标签页模拟天线配置 |
+| 模型开发 | 通过 Training 标签页进行数据录制和模型训练 |
+| 系统集成 | 通过 Dashboard 标签页监控系统整体健康状态 |
 
-#### 2.2.3 屏幕组件
+### 1.3 架构模式
 
-| 屏幕 | 功能描述 |
-|------|----------|
-| `VitalsScreen` | 呼吸/心率仪表盘、RSSI 历史折线图、分类置信度 |
-| `ZonesScreen` | 2D 平面热力图、人员位置标记 |
-| `MATScreen` | WebView 嵌入 MAT 工具、幸存者计数器 |
-| `LiveScreen` | Gaussian Splat 3D 可视化 |
-| `SettingsScreen` | 服务器配置、主题切换、RSSI 开关 |
-
-### 2.3 3D 可视化 (`ui/observatory/`)
-
-**Observatory** 是基于 Three.js 的房间级 3D 可视化系统：
-
-- **人物池**：4 个人体线框模型，支持 7 种姿态（站立/行走/躺卧/坐姿/跌倒/运动/手势/蹲下）
-- **场景道具**：椅子、瑜伽垫、门、碎石墙、屏幕、桌子
-- **视觉效果**：
-  - 点阵雾气（Dot Matrix Mist）
-  - 粒子轨迹（Particle Trail）
-  - WiFi 信号波纹
-  - 信号场热力点阵
-  - 反射地板
-- **数据接入**：自动探测 `/ws/sensing` WebSocket，支持实时/演示模式切换
-
-### 2.4 双模态融合 (`ui/pose-fusion/`)
-
-**Pose Fusion** 演示视频 + CSI 信号融合的姿态估计：
-
-- **输入**：Web 摄像头视频流 + CSI 模拟器/实时数据
-- **处理流程**：
-  ```
-  Video → CNN Embedder (56x56 → 128-dim)
-  CSI   → CSI Simulator → Pseudo Image → CNN Embedder (56x56 → 128-dim)
-  → Fusion Engine (attention-based) → Pose Decoder → Skeleton
-  ```
-- **WASM 加速**：可选 RuVector WASM 后端加速 CNN 推理
-
----
-
-## 3. 具体技术实现
-
-### 3.1 WebSocket 通信协议
-
-#### 3.1.1 连接管理 (`websocket.service.js` / `ws.service.ts`)
-
-**连接状态机**：
+采用 **组件化 + 服务层** 架构：
 ```
-disconnected → connecting → connected
-                    ↓
-              reconnecting → simulated (fallback)
-```
-
-**重连策略**：
-- 指数退避： delays = [1000, 2000, 4000, 8000, 16000, 30000] ms
-- 最大重连次数：20 次（移动端）/ 10 次（Web）
-- 模拟回退：5 次失败后启动客户端模拟数据
-
-**心跳机制**：
-- 30 秒间隔 Ping/Pong
-- 连接超时：10 秒
-
-#### 3.1.2 消息格式
-
-**SensingFrame 数据结构**（TypeScript 定义）：
-```typescript
-interface SensingFrame {
-  type: 'sensing_update';
-  timestamp: number;
-  source: 'esp32' | 'simulated' | 'wifi';
-  nodes: SensingNode[];           // ESP32 节点数据
-  features: FeatureSet;           // CSI 特征提取
-  classification: Classification; // 运动等级分类
-  signal_field: SignalField;      // 2D/3D 信号场
-  vital_signs?: VitalsData;       // 生命体征
-  persons?: PersonDetection[];    // 检测到的人员
-}
-```
-
-**FeatureSet 特征集**：
-- `mean_rssi`: 平均信号强度 (dBm)
-- `variance`: 信号方差（存在检测指标）
-- `motion_band_power`: 运动频带能量
-- `breathing_band_power`: 呼吸频带能量
-- `spectral_entropy`: 频谱熵
-
-**Classification 分类结果**：
-- `motion_level`: 'absent' | 'present_still' | 'active'
-- `presence`: boolean
-- `confidence`: 0-1 置信度
-
-### 3.2 数据模拟系统
-
-#### 3.2.1 模拟数据生成 (`simulation.service.ts` / `sensing.service.js`)
-
-**高斯分布信号场生成**：
-```typescript
-// 人员位置使用高斯 blob
-value += gaussian(x, z, bodyX, bodyY, 3.4) * (0.3 + motionBand * 3);
-value += gaussian(x, z, breathX, breathY, 6) * (0.15 + breathingBand * 2);
-```
-
-**生命体征模拟**：
-- 呼吸频率：12-20 BPM 正弦波动
-- 心率代理：60-100 BPM 正弦波动
-- 信号质量：随时间轻微抖动
-
-#### 3.2.2 数据源状态管理
-
-| 数据源 | 描述 | 触发条件 |
-|--------|------|----------|
-| `live` | ESP32 真实硬件 | WebSocket 连接且服务器 source=esp32 |
-| `server-simulated` | 服务器模拟数据 | 服务器运行但无硬件 |
-| `reconnecting` | 重连中 | WebSocket 断开，尝试重连 |
-| `simulated` | 客户端回退 | 最大重连次数耗尽 |
-
-### 3.3 姿态渲染系统
-
-#### 3.3.1 坐标系转换
-
-**关键点评分坐标映射**（`pose-renderer.js`）：
-```javascript
-scaleX(x) {
-  // 归一化坐标 (0-1) → Canvas 像素坐标
-  if (x > 1) {
-    return (x / 800) * this.canvas.width;  // 原始 800px 参考系
-  }
-  return x * this.canvas.width;
-}
-```
-
-#### 3.3.2 平滑算法
-
-**客户端 Lerp 平滑**（减少抖动）：
-```javascript
-_lerpAlpha = 0.25;  // 平滑系数
-
-_getSmoothedKeypoints(personIdx, keypoints) {
-  const smoothed = keypoints.map((kp, i) => ({
-    ...kp,
-    x: this._lerp(prev[i].x, kp.x, alpha),
-    y: this._lerp(prev[i].y, kp.y, alpha),
-  }));
-}
-```
-
-#### 3.3.3 渲染模式实现
-
-| 模式 | 实现方式 |
-|------|----------|
-| Skeleton | 使用 COCO 格式 17 关键点，按预定义骨骼连接绘制线段 |
-| Keypoints | 大圆点标记关键点，带颜色编码区分身体部位 |
-| Heatmap | 每个关键点生成径向渐变高斯 blob |
-| Dense | 身体部位分组（头/躯干/四肢），填充多边形区域 |
-
-### 3.4 移动端原生功能
-
-#### 3.4.1 RSSI 扫描服务
-
-**平台特定实现**：
-- `rssi.service.ios.ts`: iOS 原生桥接
-- `rssi.service.android.ts`: Android 原生桥接
-- `rssi.service.web.ts`: Web 平台占位符
-
-**统一接口**：
-```typescript
-interface RssiService {
-  scan(): Promise<RssiScanResult[]>;
-  requestPermissions(): Promise<boolean>;
-}
-```
-
-#### 3.4.2 WebView 桥接 (`useMatBridge.ts`)
-
-**MAT 工具通信协议**：
-```typescript
-// WebView → React Native
-postMessage(JSON.stringify({
-  type: 'SURVIVOR_DETECTED' | 'ALERT_GENERATED',
-  payload: { ... }
-}));
-
-// React Native → WebView
-webViewRef.current.injectJavaScript(`
-  window.postMessage(${JSON.stringify({
-    type: 'FRAME_UPDATE',
-    payload: sensingFrame
-  })}, '*');
-`);
-```
-
-### 3.5 3D 渲染技术 (`observatory/`)
-
-#### 3.5.1 Three.js 场景架构
-
-```
-Scene
-├── NebulaBackground (粒子星空)
-├── Room (网格地板 + 线框房间)
-├── Router (WiFi 路由器模型 + LED)
-├── FigurePool ×4 (人体线框)
-├── ScenarioProps (场景道具)
-├── DotMatrixMist (点阵雾气 - ShaderMaterial)
-├── ParticleTrail (粒子轨迹 - ShaderMaterial)
-├── WifiWaves (信号波纹)
-└── SignalField (信号场点阵)
-```
-
-#### 3.5.2 自定义 Shader
-
-**点阵雾气 Vertex Shader**：
-```glsl
-attribute float alpha;
-varying float vAlpha;
-void main() {
-  vAlpha = alpha;
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  gl_PointSize = 3.0 * (200.0 / -mv.z);
-  gl_Position = projectionMatrix * mv;
-}
-```
-
-**Fragment Shader**：
-```glsl
-uniform vec3 uColor;
-varying float vAlpha;
-void main() {
-  float d = length(gl_PointCoord - 0.5);
-  if (d > 0.5) discard;
-  float edge = smoothstep(0.5, 0.2, d);
-  gl_FragColor = vec4(uColor, edge * vAlpha);
-}
-```
-
-#### 3.5.3 后处理管线
-
-- **Bloom**：Unreal Bloom Pass
-- **Vignette**：暗角效果
-- **Film Grain**：胶片颗粒
-- **Chromatic Aberration**：色差效果
-
-### 3.6 API 配置与路由
-
-#### 3.6.1 端点定义 (`api.config.js`)
-
-```javascript
-ENDPOINTS: {
-  POSE: {
-    CURRENT: '/api/v1/pose/current',
-    ANALYZE: '/api/v1/pose/analyze',
-    ZONE_OCCUPANCY: '/api/v1/pose/zones/{zone_id}/occupancy',
-    ZONES_SUMMARY: '/api/v1/pose/zones/summary',
-    HISTORICAL: '/api/v1/pose/historical',
-  },
-  STREAM: {
-    WS_POSE: '/api/v1/stream/pose',
-    WS_EVENTS: '/api/v1/stream/events',
-  },
-  HEALTH: {
-    SYSTEM: '/health/health',
-    READY: '/health/ready',
-    LIVE: '/health/live',
-  }
-}
-```
-
-#### 3.6.2 URL 构建器
-
-**动态参数替换**：
-```javascript
-function buildApiUrl(endpoint, params = {}) {
-  // 替换路径参数 {zone_id}
-  Object.keys(params).forEach(key => {
-    if (url.includes(`{${key}}`)) {
-      url = url.replace(`{${key}}`, params[key]);
-      delete params[key];
-    }
-  });
-  // 添加查询参数
-  const queryParams = new URLSearchParams(params);
-  return url + `?${queryParams.toString()}`;
-}
+┌─────────────────────────────────────────────────────────────┐
+│                        应用层 (app.js)                       │
+│                   WiFiDensePoseApp 主类                     │
+├─────────────────────────────────────────────────────────────┤
+│                      组件层 (components/)                    │
+│  TabManager │ DashboardTab │ LiveDemoTab │ SensingTab      │
+│  HardwareTab │ TrainingPanel │ ModelPanel │ PoseDetectionCanvas│
+├─────────────────────────────────────────────────────────────┤
+│                      服务层 (services/)                      │
+│  api.service │ websocket.service │ pose.service │ sensing.service│
+│  health.service │ stream.service │ model.service │ training.service│
+├─────────────────────────────────────────────────────────────┤
+│                      工具层 (utils/)                         │
+│  pose-renderer │ backend-detector │ mock-server             │
+├─────────────────────────────────────────────────────────────┤
+│                      配置层 (config/)                        │
+│  api.config.js                                               │
+└─────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 4. 关键代码路径与文件引用
+## 二、功能点目的
 
-### 4.1 Web 端核心文件
+### 2.1 核心功能模块
 
-| 文件路径 | 职责 | 关键导出 |
-|----------|------|----------|
-| `app.js` | 应用入口，服务初始化 | `WiFiDensePoseApp` |
-| `config/api.config.js` | API 端点配置 | `API_CONFIG`, `buildApiUrl`, `buildWsUrl` |
-| `services/websocket.service.js` | WebSocket 管理 | `WebSocketService`, `wsService` |
-| `services/pose.service.js` | 姿态数据服务 | `PoseService`, `poseService` |
-| `services/sensing.service.js` | Sensing 数据服务 | `SensingService`, `sensingService` |
-| `components/LiveDemoTab.js` | 实时演示主界面 | `LiveDemoTab` |
-| `components/PoseDetectionCanvas.js` | 姿态渲染画布 | `PoseDetectionCanvas` |
-| `components/DashboardTab.js` | 仪表板 | `DashboardTab` |
-| `utils/pose-renderer.js` | 2D 渲染引擎 | `PoseRenderer` |
+#### 2.1.1 Dashboard 仪表板 (`DashboardTab.js`)
+- **系统状态监控**：API Server、Hardware、Inference、Streaming、Data Source 五大组件状态
+- **系统指标展示**：CPU、内存、磁盘使用率进度条
+- **实时统计**：活跃人数、平均置信度、总检测次数
+- **区域占用**：Zone Occupancy 热力图
 
-### 4.2 移动端核心文件
+#### 2.1.2 Live Demo 实时演示 (`LiveDemoTab.js`)
+- **姿态检测画布**：基于 Canvas 的 2D 姿态渲染（骨架/关键点/热力图/密集模式）
+- **数据源指示器**：实时显示数据来源（ESP32 硬件 / 服务器模拟 / 客户端模拟）
+- **模型控制面板**：加载/卸载 `.rvf` 模型、LoRA 配置切换
+- **A/B 对比视图**：信号派生 vs 模型推理对比
+- **训练快捷入口**：快速录制 60 秒数据
 
-| 文件路径 | 职责 | 关键导出 |
-|----------|------|----------|
-| `mobile/src/services/ws.service.ts` | WebSocket 服务 | `WsService`, `wsService` |
-| `mobile/src/services/api.service.ts` | HTTP API 服务 | `ApiService`, `apiService` |
-| `mobile/src/services/simulation.service.ts` | 模拟数据生成 | `generateSimulatedData` |
-| `mobile/src/stores/poseStore.ts` | 姿态状态管理 | `usePoseStore` |
-| `mobile/src/stores/settingsStore.ts` | 设置状态管理 | `useSettingsStore` |
-| `mobile/src/hooks/usePoseStream.ts` | 数据流 Hook | `usePoseStream` |
-| `mobile/src/screens/VitalsScreen/index.tsx` | 生命体征界面 | `VitalsScreen` |
-| `mobile/src/screens/ZonesScreen/index.tsx` | 区域热力图 | `ZonesScreen` |
-| `mobile/src/screens/MATScreen/index.tsx` | MAT 工具 | `MATScreen` |
-| `mobile/src/types/sensing.ts` | 类型定义 | `SensingFrame`, `FeatureSet`, `Classification` |
+#### 2.1.3 Sensing 信号感知 (`SensingTab.js`)
+- **3D 信号场可视化**：基于 Three.js 的高斯散点渲染 (`gaussian-splats.js`)
+- **实时指标面板**：RSSI、方差、运动频带、呼吸频带、频谱功率
+- **分类结果展示**：运动级别（缺席/静止/活跃）及置信度
+- **多节点状态**：支持多个 ESP32 节点的实时状态显示
 
-### 4.3 3D 可视化文件
+#### 2.1.4 Hardware 硬件配置 (`HardwareTab.js`)
+- **3x3 天线阵列交互**：点击切换 TX/RX 天线激活状态
+- **CSI 数据模拟**：基于活跃天线数量生成模拟 CSI 数据
+- **信号质量计算**：根据 TX/RX 比例计算信号质量百分比
 
-| 文件路径 | 职责 |
-|----------|------|
-| `observatory/js/main.js` | Three.js 场景主控制器 |
-| `observatory/js/figure-pool.js` | 人体线框对象池 |
-| `observatory/js/pose-system.js` | 姿态系统（7种姿态） |
-| `observatory/js/hud-controller.js` | HUD 控制器 |
-| `observatory/js/scenario-props.js` | 场景道具管理 |
+#### 2.1.5 Training 训练管理 (`TrainingPanel.js`)
+- **CSI 录制管理**：开始/停止录制、录制列表、删除录制
+- **训练配置**：Epochs、Batch Size、Learning Rate、Early Stop Patience
+- **训练进度**：实时 Loss/PCK 曲线、ETA 估算
+- **多训练模式**：标准训练、预训练、LoRA 微调
 
-### 4.4 双模态融合文件
+#### 2.1.6 Model 模型管理 (`ModelPanel.js`)
+- **模型库浏览**：列出所有 `.rvf` 模型文件
+- **模型加载/卸载**：动态加载推理模型
+- **LoRA 配置**：激活/切换 LoRA 微调配置
+- **模型元数据**：版本、PCK 分数、推理延迟
 
-| 文件路径 | 职责 |
-|----------|------|
-| `pose-fusion/js/main.js` | 主循环与管线编排 |
-| `pose-fusion/js/video-capture.js` | 摄像头捕获与预处理 |
-| `pose-fusion/js/csi-simulator.js` | CSI 数据模拟/实时接入 |
-| `pose-fusion/js/cnn-embedder.js` | CNN 特征提取 |
-| `pose-fusion/js/fusion-engine.js` | 双模态融合引擎 |
-| `pose-fusion/js/pose-decoder.js` | 姿态解码器 |
-| `pose-fusion/js/canvas-renderer.js` | Canvas 渲染 |
+### 2.2 数据源状态机
 
-### 4.5 测试文件
+SensingService 实现了完整的数据源状态管理：
 
-| 文件路径 | 测试范围 |
-|----------|----------|
-| `tests/test-runner.js` | Web 端单元测试与集成测试 |
-| `mobile/src/__tests__/services/ws.service.test.ts` | WebSocket 服务测试 |
-| `mobile/src/__tests__/stores/poseStore.test.ts` | 状态管理测试 |
-| `mobile/src/__tests__/hooks/usePoseStream.test.ts` | Hook 测试 |
+```
+┌─────────────┐    connect     ┌─────────────┐
+│ disconnected│ ─────────────> │  connecting │
+└─────────────┘                └─────────────┘
+                                      │
+                    onopen            ▼
+               ┌─────────────┐   ┌─────────────┐
+               │   connected │ <─┤   connected │
+               └─────────────┘   └─────────────┘
+                      │
+        onclose(非1000)│
+                      ▼
+               ┌─────────────┐
+               │ reconnecting│ ──> 5次失败后 ──> ┌─────────────┐
+               └─────────────┘                   │  simulated  │
+                                                 └─────────────┘
+```
+
+数据源标签映射：
+| 原始源 | UI 显示 | 状态类 |
+|--------|---------|--------|
+| esp32/wifi/live | LIVE — ESP32 HARDWARE | sensing-source-live |
+| simulated/simulate | SIMULATED — NO HARDWARE | sensing-source-server-sim |
+| reconnecting | RECONNECTING... | sensing-source-reconnecting |
+| client fallback | OFFLINE — CLIENT SIMULATION | sensing-source-simulated |
 
 ---
 
-## 5. 依赖与外部交互
+## 三、具体技术实现
 
-### 5.1 外部依赖
+### 3.1 WebSocket 通信架构
 
-#### 5.1.1 Web 端依赖
+#### 3.1.1 双 WebSocket 设计
 
-| 依赖 | 版本 | 用途 |
-|------|------|------|
-| Three.js | r128+ | 3D 渲染 (Observatory) |
-| OrbitControls | Three.js addon | 相机控制 |
+系统使用两个独立的 WebSocket 连接：
 
-#### 5.1.2 移动端依赖
+1. **Sensing WebSocket** (`sensing.service.js`)
+   - 端口：从页面 origin 派生 (`ws://${host}/ws/sensing`)
+   - 用途：CSI 信号数据、RSSI、特征值、分类结果
+   - 协议：自定义 JSON 协议
 
-| 依赖 | 版本 | 用途 |
-|------|------|------|
-| React | 19.2.0 | UI 框架 |
-| React Native | 0.83.2 | 跨平台原生 |
-| Expo | ~55.0.4 | 开发工具链 |
-| Zustand | ^5.0.11 | 状态管理 |
-| Axios | ^1.13.6 | HTTP 客户端 |
-| react-native-reanimated | 4.2.1 | 动画 |
-| react-native-webview | 13.16.0 | WebView 组件 |
-| react-native-wifi-reborn | ^4.13.6 | WiFi RSSI 扫描 |
-| victory-native | ^41.20.2 | 图表 |
-| three | ^0.183.2 | 3D 渲染 |
+2. **Pose Stream WebSocket** (`websocket.service.js`)
+   - 端点：`/api/v1/stream/pose`
+   - 用途：人体姿态检测结果流
+   - 特性：支持 zone 过滤、置信度阈值、FPS 限制
 
-### 5.2 后端服务交互
+#### 3.1.2 WebSocket 服务实现细节
 
-#### 5.2.1 服务发现流程
+**WebSocketService** (`websocket.service.js`) 核心机制：
 
-```
-1. 探测 /health 端点
-   ↓
-2. 若可用，建立 WebSocket 连接 /ws/sensing
-   ↓
-3. 查询 /api/v1/status 确定数据源类型
-   ↓
-4. 开始接收 SensingFrame 数据
-```
+```javascript
+// 连接管理
+- connections: Map<url, ConnectionData>
+- messageHandlers: Map<url, Handler[]>
+- reconnectAttempts: Map<url, number>
 
-#### 5.2.2 降级策略
+// 重连策略
+- reconnectDelays: [1000, 2000, 4000, 8000, 16000, 30000] // 指数退避
+- maxReconnectAttempts: 10
+- heartbeatInterval: 30000ms
 
-| 层级 | 条件 | 行为 |
-|------|------|------|
-| L1 | 服务器可达，ESP32 连接 | 真实数据流 |
-| L2 | 服务器可达，无 ESP32 | 服务器模拟数据 |
-| L3 | 服务器不可达 | 客户端模拟数据 |
-
-### 5.3 原生模块交互
-
-#### 5.3.1 iOS 桥接
-
-```typescript
-// rssi.service.ios.ts
-import { NativeModules } from 'react-native';
-const { WifiManager } = NativeModules;
-
-async scan(): Promise<RssiScanResult[]> {
-  return WifiManager.scanNetworks();
-}
+// 消息类型处理
+- pong: 更新连接健康度
+- connection_established: 连接确认
+- pose_data: 姿态数据帧
+- error: 错误消息
 ```
 
-#### 5.3.2 Android 桥接
+**SensingService** (`sensing.service.js`) 模拟数据生成：
 
-```typescript
-// rssi.service.android.ts
-import { NativeModules, PermissionsAndroid } from 'react-native';
-const { WifiManager } = NativeModules;
-
-async requestPermissions(): Promise<boolean> {
-  const result = await PermissionsAndroid.request(
-    PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION
-  );
-  return result === PermissionsAndroid.RESULTS.GRANTED;
-}
-```
-
----
-
-## 6. 风险、边界与改进建议
-
-### 6.1 已知风险
-
-#### 6.1.1 连接稳定性风险
-
-**问题**：WebSocket 在弱网环境下频繁断开
-- **影响**：用户体验中断，数据丢失
-- **当前缓解**：指数退避重连 + 模拟数据回退
-- **建议改进**：
-  - 实现消息队列缓存，重连后补发
-  - 添加连接质量评分，动态调整重连策略
-  - 考虑使用 WebTransport 替代 WebSocket（更低延迟）
-
-#### 6.1.2 内存泄漏风险
-
-**问题**：长时间运行后内存增长
-- **潜在点**：
-  - `PoseRenderer._smoothedKeypoints` Map 无上限增长
-  - `RingBuffer` 历史数据累积
-  - Three.js 场景对象未正确释放
-- **建议改进**：
-  ```javascript
-  // 添加人员离开检测，清理平滑缓存
-  _cleanupStaleTracks(currentPersonIds) {
-    for (const [id, _] of this._smoothedKeypoints) {
-      if (!currentPersonIds.has(id)) {
-        this._smoothedKeypoints.delete(id);
+```javascript
+// 模拟数据算法
+_generateSimulatedData() {
+  const t = Date.now() / 1000;
+  const variance = 1.5 + Math.sin(t * 0.1) * 1.0;
+  const motionBand = 0.05 + Math.abs(Math.sin(t * 0.3)) * 0.15;
+  const breathBand = 0.03 + Math.abs(Math.sin(t * 0.05)) * 0.08;
+  
+  // 20x20 信号场网格
+  const gridSize = 20;
+  const values = [];
+  for (let iz = 0; iz < gridSize; iz++) {
+    for (let ix = 0; ix < gridSize; ix++) {
+      // 距离衰减 + 人体 blob
+      const dist = Math.sqrt((ix - cx) ** 2 + (iz - cy) ** 2);
+      let v = Math.max(0, 1 - dist / (gridSize * 0.7)) * 0.3;
+      // 添加人体干扰
+      if (isPresent) {
+        v += Math.exp(-bodyDist * bodyDist / 8) * (0.3 + motionBand * 3);
       }
     }
   }
-  ```
+}
+```
 
-#### 6.1.3 跨平台兼容性风险
+### 3.2 3D 可视化实现
 
-**问题**：WebView 桥接在不同 RN 版本表现不一致
-- **影响**：MAT 功能在部分设备失效
-- **建议改进**：
-  - 统一使用 `react-native-webview` 的 `window.ReactNativeWebView.postMessage`
-  - 添加桥接健康检测机制
+#### 3.2.1 Gaussian Splat 渲染器
 
-### 6.2 边界限制
+**技术栈**：Three.js + 自定义 ShaderMaterial
 
-#### 6.2.1 性能边界
+**核心着色器**：
 
-| 指标 | 当前限制 | 瓶颈 |
-|------|----------|------|
-| 同时检测人数 | 10 人 | PoseService.config.maxPersons |
-| 渲染帧率 | 30 FPS | Canvas 2D 性能 |
-| RSSI 历史 | 60 点 | RingBuffer 容量 |
-| 3D 场景人物 | 4 人 | FigurePool 固定大小 |
+```glsl
+// 顶点着色器 (SPLAT_VERTEX)
+attribute float splatSize;
+attribute vec3  splatColor;
+attribute float splatOpacity;
 
-#### 6.2.2 功能边界
+varying vec3  vColor;
+varying float vOpacity;
 
-- **不支持**：多人身份识别（仅检测存在，不识别是谁）
-- **不支持**：跨房间追踪（每个 zone 独立）
-- **不支持**：离线模式数据持久化（仅实时流）
+void main() {
+  vColor   = splatColor;
+  vOpacity = splatOpacity;
+  
+  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+  gl_PointSize = splatSize * (300.0 / -mvPosition.z);
+  gl_Position  = projectionMatrix * mvPosition;
+}
+
+// 片段着色器 (SPLAT_FRAGMENT)
+varying vec3  vColor;
+varying float vOpacity;
+
+void main() {
+  float dist = length(gl_PointCoord - vec2(0.5));
+  if (dist > 0.5) discard;
+  float alpha = smoothstep(0.5, 0.2, dist) * vOpacity;
+  gl_FragColor = vec4(vColor, alpha);
+}
+```
+
+**场景构成**：
+- 地板网格：20x20 GridHelper
+- 房间边界：BoxGeometry + EdgesGeometry 线框
+- 信号场：400 个 Points (20x20) + BufferGeometry 动态更新
+- 人体干扰 blob：64 个粒子球体分布
+- 节点标记：动态 SphereGeometry (支持多节点)
+
+**颜色映射**：
+```javascript
+// valueToColor: 0-1 映射到蓝->青->绿->黄->红
+function valueToColor(v) {
+  if (v < 0.5) {
+    // 蓝 -> 青 -> 绿
+    const t = v * 2;
+    return [0, t, 1 - t];
+  } else {
+    // 绿 -> 黄 -> 红
+    const t = (v - 0.5) * 2;
+    return [t, 1 - t, 0];
+  }
+}
+```
+
+**交互控制**：
+- 鼠标拖拽：方位角/仰角旋转 (Orbit 风格)
+- 滚轮：缩放 (8-40 单位距离限制)
+- 呼吸脉冲：人体 blob 随呼吸频带动画
+
+### 3.3 姿态渲染引擎
+
+#### 3.3.1 PoseRenderer 架构
+
+**渲染模式**：
+1. **skeleton**: 骨架连线 + 关键点 (默认)
+2. **keypoints**: 仅关键点 (大尺寸彩色点)
+3. **heatmap**: 高斯热力图叠加
+4. **dense**: 身体部位填充多边形
+
+**COCO 关键点格式** (17 点)：
+```
+0: nose          1: left_eye       2: right_eye
+3: left_ear      4: right_ear      5: left_shoulder
+6: right_shoulder 7: left_elbow    8: right_elbow
+9: left_wrist   10: right_wrist   11: left_hip
+12: right_hip   13: left_knee     14: right_knee
+15: left_ankle  16: right_ankle
+```
+
+**骨架连接定义**：
+```javascript
+skeletonConnections = [
+  [15, 13], [13, 11], [16, 14], [14, 12], [11, 12], // 头部
+  [5, 11], [6, 12], [5, 6],                          // 躯干
+  [5, 7], [6, 8], [7, 9], [8, 10],                   // 手臂
+  [11, 13], [12, 14], [13, 15], [14, 16]             // 腿部
+];
+```
+
+**客户端平滑算法** (Lerp)：
+```javascript
+_lerpAlpha = 0.25; // 平滑系数
+
+_getSmoothedKeypoints(personIdx, keypoints) {
+  const prev = this._smoothedKeypoints.get(personIdx);
+  const smoothed = keypoints.map((kp, i) => ({
+    ...kp,
+    x: this._lerp(prev[i].x, kp.x, this._lerpAlpha),
+    y: this._lerp(prev[i].y, kp.y, this._lerpAlpha),
+  }));
+  this._smoothedKeypoints.set(personIdx, smoothed);
+  return smoothed;
+}
+```
+
+### 3.4 API 服务层
+
+#### 3.4.1 配置中心 (`api.config.js`)
+
+**动态 URL 构建**：
+```javascript
+// 自动检测后端地址
+const _origin = window.location?.origin || 'http://localhost:3000';
+
+// WebSocket URL 协议适配 (https -> wss)
+function buildWsUrl(endpoint, params) {
+  const isSecure = window.location.protocol === 'https:';
+  const protocol = isSecure ? 'wss://' : 'ws://';
+  const host = window.location.host;
+  return `${protocol}${host}${endpoint}?${new URLSearchParams(params)}`;
+}
+```
+
+**端点定义**：
+| 类别 | 端点 | 用途 |
+|------|------|------|
+| Health | /health/live | 存活检测 |
+| Health | /health/health | 完整健康状态 |
+| Pose | /api/v1/pose/current | 当前姿态 |
+| Pose | /api/v1/pose/zones/summary | 区域汇总 |
+| Stream | /api/v1/stream/pose (WS) | 姿态流 |
+| Model | /api/v1/models | 模型列表 |
+| Model | /api/v1/models/load | 加载模型 |
+| Train | /api/v1/train/start | 开始训练 |
+| Recording | /api/v1/recording/start | 开始录制 |
+
+#### 3.4.2 拦截器模式
+
+```javascript
+class ApiService {
+  requestInterceptors = [];
+  responseInterceptors = [];
+  
+  async request(url, options) {
+    // 请求拦截
+    const processed = await this.processRequest(url, options);
+    // 实际请求
+    const response = await fetch(processed.url, processed.options);
+    // 响应拦截
+    return this.processResponse(response, url);
+  }
+}
+```
+
+### 3.5 Mock 服务器
+
+**用途**：无后端时的独立测试
+
+**拦截机制**：
+```javascript
+// 拦截 fetch
+window.fetch = async (url, options) => {
+  const key = `${method} ${path}`;
+  if (endpoints.has(key)) {
+    const handler = endpoints.get(key);
+    await delay(Math.random() * 100 + 50); // 模拟网络延迟
+    return new Response(JSON.stringify(handler()));
+  }
+  return originalFetch(url, options);
+};
+
+// 拦截 WebSocket
+window.WebSocket = class MockWebSocket extends EventTarget {
+  // 模拟连接、消息、关闭事件
+  // 自动生成模拟姿态数据
+};
+```
+
+---
+
+## 四、关键代码路径与文件引用
+
+### 4.1 入口与启动流程
+
+```
+index.html
+    └── app.js (WiFiDensePoseApp)
+            ├── initializeServices()
+            │       ├── api.service.js
+            │       ├── health.service.js
+            │       ├── sensing.service.js (启动 WebSocket)
+            │       └── backend-detector.js
+            ├── initializeComponents()
+            │       ├── TabManager.js
+            │       ├── DashboardTab.js
+            │       ├── LiveDemoTab.js
+            │       ├── SensingTab.js (懒加载)
+            │       ├── HardwareTab.js
+            │       └── TrainingPanel.js + ModelPanel.js (动态导入)
+            └── setupEventListeners()
+```
+
+### 4.2 关键文件索引
+
+| 文件路径 | 职责 | 关键类/函数 |
+|----------|------|-------------|
+| `app.js` | 应用主类 | `WiFiDensePoseApp` |
+| `config/api.config.js` | API 配置 | `API_CONFIG`, `buildApiUrl`, `buildWsUrl` |
+| `services/api.service.js` | HTTP 请求 | `ApiService` |
+| `services/websocket.service.js` | WebSocket 管理 | `WebSocketService` |
+| `services/sensing.service.js` | 感知数据服务 | `SensingService` |
+| `services/pose.service.js` | 姿态数据服务 | `PoseService` |
+| `services/health.service.js` | 健康监控 | `HealthService` |
+| `services/model.service.js` | 模型管理 | `ModelService` |
+| `services/training.service.js` | 训练管理 | `TrainingService` |
+| `services/stream.service.js` | 流控制 | `StreamService` |
+| `components/TabManager.js` | 标签管理 | `TabManager` |
+| `components/DashboardTab.js` | 仪表板 | `DashboardTab` |
+| `components/LiveDemoTab.js` | 实时演示 | `LiveDemoTab` |
+| `components/SensingTab.js` | 信号感知 | `SensingTab` |
+| `components/HardwareTab.js` | 硬件配置 | `HardwareTab` |
+| `components/TrainingPanel.js` | 训练面板 | `TrainingPanel` |
+| `components/ModelPanel.js` | 模型面板 | `ModelPanel` |
+| `components/PoseDetectionCanvas.js` | 姿态画布 | `PoseDetectionCanvas` |
+| `components/gaussian-splats.js` | 3D 渲染 | `GaussianSplatRenderer` |
+| `utils/pose-renderer.js` | 2D 渲染 | `PoseRenderer` |
+| `utils/backend-detector.js` | 后端检测 | `BackendDetector` |
+| `utils/mock-server.js` | Mock 服务 | `MockServer` |
+| `style.css` | 全局样式 | CSS 变量、组件样式 |
+| `start-ui.sh` | 启动脚本 | Python HTTP Server |
+
+### 4.3 数据流图
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│                          数据流向                                   │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│   ESP32 Hardware ──┐                                                │
+│                    ▼                                                │
+│   Python Backend ──> WebSocket Server ──> /ws/sensing ──> SensingService
+│                    │                              │                 │
+│                    │                              ▼                 │
+│                    │                    ┌─────────────────┐         │
+│                    │                    │  SensingTab     │         │
+│                    │                    │  - GaussianSplat│         │
+│                    │                    │  - HUD Metrics  │         │
+│                    │                    └─────────────────┘         │
+│                    │                                                │
+│                    ├──> /api/v1/stream/pose ──> PoseService         │
+│                    │                              │                 │
+│                    │                              ▼                 │
+│                    │                    ┌─────────────────┐         │
+│                    │                    │  LiveDemoTab    │         │
+│                    │                    │  - PoseDetection│         │
+│                    │                    │  - Model Control│         │
+│                    │                    └─────────────────┘         │
+│                    │                                                │
+│                    └──> REST API ──> ApiService ──> DashboardTab    │
+│                                                                     │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 五、依赖与外部交互
+
+### 5.1 外部依赖
+
+| 依赖 | 类型 | 用途 | 加载方式 |
+|------|------|------|----------|
+| Three.js r128 | CDN | 3D 渲染 | 动态脚本注入 |
+| Browser WebSocket | Native | 实时通信 | 原生 API |
+| Browser Canvas 2D | Native | 2D 渲染 | 原生 API |
+| ResizeObserver | Native | 响应式布局 | 原生 API |
+
+### 5.2 后端服务依赖
+
+| 服务 | 端口 | 协议 | 用途 |
+|------|------|------|------|
+| FastAPI Backend | 8000 | HTTP/WebSocket | 姿态检测、模型管理 |
+| Sensing Server | 3000 (proxy) | WebSocket | CSI 信号数据 |
+| Static File Server | 3000 | HTTP | UI 资源服务 |
+
+### 5.3 跨域与代理
+
+```javascript
+// WebSocket URL 自动适配
+const _wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+const _wsHost = window.location.host;
+const SENSING_WS_URL = `${_wsProto}//${_wsHost}/ws/sensing`;
+
+// 支持 Docker/LAN/本地开发多环境
+```
+
+### 5.4 移动端支持
+
+`mobile/` 子目录包含 React Native 实现的移动端应用：
+- **平台支持**：iOS、Android、Web
+- **技术栈**：React Native + TypeScript + Expo
+- **核心功能**：
+  - LiveScreen: 实时姿态查看
+  - MATScreen: 搜救模式 (Mass Casualty Triage)
+  - VitalsScreen: 生命体征监测
+  - ZonesScreen: 区域占用热力图
+  - SettingsScreen: 服务器配置、RSSI 扫描
+
+---
+
+## 六、风险、边界与改进建议
+
+### 6.1 已知风险
+
+#### 6.1.1 性能风险
+
+| 风险点 | 影响 | 缓解措施 |
+|--------|------|----------|
+| 3D 渲染内存泄漏 | 长时间运行后浏览器崩溃 | `dispose()` 方法释放资源，但需确保调用 |
+| Canvas 重绘频繁 | 高 FPS 下 CPU 占用高 | 限制 maxFps=30，使用 requestAnimationFrame |
+| WebSocket 重连风暴 | 后端不可用时频繁重连 | 指数退避策略，最大 20 次重试 |
+| 内存中的轨迹数据 | 长时间轨迹导致内存增长 | 限制 maxTrailLength=10 |
+
+#### 6.1.2 兼容性风险
+
+| 风险点 | 影响 | 缓解措施 |
+|--------|------|----------|
+| Three.js CDN 加载失败 | 3D 可视化不可用 | 加载失败显示降级提示 |
+| 旧浏览器不支持 ResizeObserver | 响应式布局失效 | 检查 API 存在性 |
+| WebSocket 被防火墙拦截 | 实时功能不可用 | 提供模拟数据回退 |
+
+#### 6.1.3 安全风险
+
+| 风险点 | 影响 | 缓解措施 |
+|--------|------|----------|
+| XSS (innerHTML 使用) | 潜在的脚本注入 | 已部分改为 textContent，但仍有遗留 |
+| WebSocket 无认证 | 数据被未授权访问 | 依赖后端认证，前端 token 传递 |
+
+### 6.2 边界条件
+
+#### 6.2.1 数据边界
+
+```javascript
+// 置信度阈值边界
+confidenceThreshold: 0.3           // 人物检测
+confidenceThresholdModelInference: 0.15  // 模型推理模式
+keypointConfidenceThreshold: 0.1   // 关键点显示
+
+// 数量边界
+maxPersons: 10                     // 最大检测人数
+maxTrailLength: 10                 // 轨迹长度
+maxReconnectAttempts: 20           // 最大重连次数
+maxHistory: 60                     // RSSI 历史记录
+
+// 时间边界
+heartbeatInterval: 30000           // 心跳间隔
+connectionTimeout: 10000           // 连接超时
+reconnectDelays: [1000, ..., 30000] // 重连延迟
+```
+
+#### 6.2.2 渲染边界
+
+```javascript
+// Canvas 尺寸边界
+width: 800, height: 600            // 默认
+autoResize: true                   // 响应式
+aspectRatio: 4:3                   // 保持比例
+
+// 3D 场景边界
+camera.position.clampLength(8, 40) // 缩放限制
+elevation: [15, 85]                // 仰角限制
+```
 
 ### 6.3 改进建议
 
 #### 6.3.1 架构层面
 
-1. **统一数据层**：
-   - 当前 Web 端和移动端有独立的 WebSocket 实现
-   - 建议抽取共享的 `@ruview/sensing-client` 包
+1. **状态管理统一**
+   - 现状：各服务独立维护状态，存在数据不一致风险
+   - 建议：引入集中式状态管理 (如 Zustand/Pinia)
 
-2. **状态管理优化**：
-   - 使用 React Query / SWR 替代部分 Zustand 逻辑
-   - 实现乐观更新和后台同步
+2. **类型安全**
+   - 现状：纯 JavaScript，无类型检查
+   - 建议：迁移到 TypeScript (mobile/ 已使用 TS)
 
-3. **测试覆盖**：
-   - 当前测试主要集中在服务层
-   - 建议添加 E2E 测试（Maestro 已配置但未充分利用）
+3. **测试覆盖**
+   - 现状：仅有基础单元测试 (`tests/test-runner.js`)
+   - 建议：增加 E2E 测试 (Cypress/Playwright)
 
-#### 6.3.2 功能层面
+#### 6.3.2 性能优化
 
-1. **增强可视化**：
-   - 添加时间轴回放功能
-   - 支持导出检测视频
-   - 3D 场景支持 VR 模式
+1. **WebWorker 卸载**
+   - 将姿态数据解析移至 Worker 线程
+   - 减少主线程阻塞
 
-2. **智能告警**：
-   - 基于规则的告警（跌倒检测、长时间静止）
-   - 告警抑制（避免重复通知）
+2. **虚拟滚动**
+   - 录制列表、模型列表大数据量时启用虚拟滚动
 
-3. **配置管理**：
-   - 当前配置分散在多个文件
-   - 建议集中配置中心，支持运行时热更新
+3. **WebGL 降级**
+   - 检测 GPU 性能，低性能设备自动降级到 2D 渲染
 
-#### 6.3.3 性能优化
+#### 6.3.3 功能增强
 
-1. **渲染优化**：
-   ```javascript
-   // 使用 OffscreenCanvas 在 Worker 中渲染
-   const offscreen = canvas.transferControlToOffscreen();
-   const worker = new Worker('renderer.worker.js');
-   worker.postMessage({ canvas: offscreen }, [offscreen]);
-   ```
+1. **离线支持**
+   - 使用 Service Worker 缓存静态资源
+   - IndexedDB 存储历史数据
 
-2. **数据压缩**：
-   - WebSocket 使用二进制格式（MessagePack）替代 JSON
-   - 预计减少 30-40% 带宽
+2. **多语言支持**
+   - 提取文本到 i18n 文件
+   - 支持中英文切换
 
-3. **懒加载**：
-   - Observatory Three.js 场景按需加载
-   - 减少初始 bundle 大小
+3. **可访问性 (a11y)**
+   - 增加 ARIA 标签
+   - 键盘导航支持
+   - 高对比度模式
+
+#### 6.3.4 代码质量
+
+1. **消除 innerHTML**
+   - 全面审查并替换为安全的 DOM API
+   
+2. **错误边界**
+   - 添加 React Error Boundary 风格的全局错误捕获
+
+3. **日志级别控制**
+   - 生产环境禁用 debug 日志
+   - 支持远程日志上报
 
 ---
 
-## 7. 附录
+## 七、附录
 
-### 7.1 目录结构总览
+### 7.1 文件统计
 
 ```
 ui/
-├── app.js                    # Web 应用入口
-├── index.html                # 主 HTML
-├── style.css                 # 全局样式
-├── config/
-│   └── api.config.js         # API 配置
-├── services/                 # Web 端服务层
-│   ├── websocket.service.js
-│   ├── pose.service.js
-│   ├── sensing.service.js
-│   └── ...
-├── components/               # Web 端组件
-│   ├── LiveDemoTab.js
-│   ├── PoseDetectionCanvas.js
-│   └── ...
-├── utils/                    # 工具函数
-│   ├── pose-renderer.js
-│   └── mock-server.js
-├── tests/                    # Web 端测试
-├── mobile/                   # React Native 应用
-│   ├── src/
-│   │   ├── services/         # 移动端服务
-│   │   ├── screens/          # 屏幕组件
-│   │   ├── components/       # 共享组件
-│   │   ├── hooks/            # 自定义 Hooks
-│   │   ├── stores/           # Zustand 状态
-│   │   ├── types/            # TypeScript 类型
-│   │   └── __tests__/        # 测试
-│   └── package.json
-├── observatory/              # Three.js 3D 可视化
-│   ├── js/
-│   └── css/
-└── pose-fusion/              # 双模态融合演示
-    ├── js/
-    ├── css/
-    └── pkg/                  # WASM 模块
+├── JavaScript 文件: ~35 个
+├── 样式文件: 1 个 (style.css)
+├── HTML 文件: 4 个 (index.html, viz.html, pose-fusion.html, observatory.html)
+├── 测试文件: 2 个 (test-runner.html, integration-test.html)
+├── 移动端子项目: 1 个 (mobile/)
+│   ├── TypeScript 文件: ~50 个
+│   ├── 测试文件: ~20 个
+│   └── 配置文件: ~10 个
+└── 总代码行数估算: ~15000 行
 ```
 
-### 7.2 关键配置项
+### 7.2 关键常量定义
 
-| 配置项 | 默认值 | 说明 |
-|--------|--------|------|
-| `WS_CONFIG.RECONNECT_DELAY` | 5000ms | WebSocket 重连延迟 |
-| `WS_CONFIG.MAX_RECONNECT_ATTEMPTS` | 5 | 最大重连次数 |
-| `confidenceThreshold` | 0.3 | 人员检测置信度阈值 |
-| `maxPersons` | 10 | 最大检测人数 |
-| `SIMULATION_TICK_INTERVAL_MS` | 500ms | 模拟数据生成间隔 |
-| `MAX_RSSI_HISTORY` | 60 | RSSI 历史记录长度 |
+```javascript
+// API_CONFIG 核心常量
+BASE_URL: window.location.origin
+API_VERSION: '/api/v1'
+WS_CONFIG: {
+  RECONNECT_DELAY: 5000,
+  MAX_RECONNECT_ATTEMPTS: 5,
+  PING_INTERVAL: 30000,
+  MESSAGE_TIMEOUT: 10000
+}
+RATE_LIMITS: {
+  REQUESTS_PER_MINUTE: 60,
+  BURST_LIMIT: 10
+}
+```
+
+### 7.3 调试命令
+
+```javascript
+// 浏览器控制台调试
+window.wifiDensePoseApp          // 访问应用实例
+wifiDensePoseApp.getComponent('sensing')  // 获取组件
+sensingService.dataSource        // 查看数据源
+poseService.getPerformanceMetrics()  // 查看性能指标
+wsService.getAllConnectionStats()    // 查看 WebSocket 状态
+```
 
 ---
 
-*文档结束*
+*研究完成时间: 2026-04-05*  
+*研究执行器: kimi (k2p5)*
