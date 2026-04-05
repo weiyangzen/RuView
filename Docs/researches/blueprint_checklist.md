@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:23:16 +0800
+Generated at: 2026-04-05 08:27:35 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1177,9 +1177,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/src/sensing/backend.py
 - [x] [FILE] v1/src/sensing/classifier.py
 - [x] [FILE] v1/src/sensing/feature_extractor.py
-- [ ] [FILE] v1/src/sensing/mac_wifi.swift
-- [ ] [FILE] v1/src/sensing/rssi_collector.py
-- [ ] [FILE] v1/src/sensing/ws_server.py
+- [x] [FILE] v1/src/sensing/mac_wifi.swift
+- [x] [FILE] v1/src/sensing/rssi_collector.py
+- [x] [FILE] v1/src/sensing/ws_server.py
 - [ ] [FILE] v1/src/services/__init__.py
 - [ ] [FILE] v1/src/services/hardware_service.py
 - [ ] [FILE] v1/src/services/health_check.py
