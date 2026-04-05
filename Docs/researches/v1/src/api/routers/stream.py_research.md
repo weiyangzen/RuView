@@ -2,121 +2,82 @@
 
 ## 场景与职责
 
-`stream.py` 是 WiFi-DensePose API 的实时流式数据路由模块，提供 WebSocket 实时数据流和 HTTP 流管理功能。该模块支持低延迟的姿态数据推送、事件流和系统广播，是构建实时监控和交互应用的核心组件。
+该文件实现 WiFi-DensePose API 的实时数据流功能，提供 WebSocket 连接用于姿态数据和事件的实时推送，以及 HTTP 端点用于流服务管理。
 
 **核心职责：**
-- WebSocket 实时姿态数据流 (`/ws/pose`)
-- WebSocket 事件流 (`/ws/events`)
-- 流服务管理（启动/停止/状态查询）
-- 客户端连接管理
-- 消息广播
-- 流性能指标
+- WebSocket 实时姿态数据流（/pose）
+- WebSocket 实时事件流（/events）
+- 流服务状态管理（/status, /start, /stop）
+- 客户端连接管理（/clients, /clients/{client_id}）
+- 消息广播（/broadcast）
+- 流性能指标（/metrics）
 
 ## 功能点目的
 
-| 端点 | 方法 | 协议 | 功能目的 |
-|------|------|------|----------|
-| `/ws/pose` | WebSocket | WS | 实时姿态数据流，支持区域过滤和置信度阈值 |
-| `/ws/events` | WebSocket | WS | 实时事件流（跌倒检测、入侵等） |
-| `/status` | GET | HTTP | 获取流服务状态 |
-| `/start` | POST | HTTP | 启动流服务 |
-| `/stop` | POST | HTTP | 停止流服务并断开所有客户端 |
-| `/clients` | GET | HTTP | 获取已连接客户端列表 |
-| `/clients/{client_id}` | DELETE | HTTP | 强制断开指定客户端 |
-| `/broadcast` | POST | HTTP | 向客户端广播消息 |
-| `/metrics` | GET | HTTP | 获取流性能指标 |
+| 端点 | 方法 | 类型 | 认证 | 目的 |
+|------|------|------|------|------|
+| `/pose` | WebSocket | WS | 可选(token) | 实时姿态数据流 |
+| `/events` | WebSocket | WS | 可选(token) | 实时事件流 |
+| `/status` | GET | HTTP | 无 | 获取流服务状态 |
+| `/start` | POST | HTTP | 必需 | 启动流服务 |
+| `/stop` | POST | HTTP | 必需 | 停止流服务 |
+| `/clients` | GET | HTTP | 必需 | 获取已连接客户端列表 |
+| `/clients/{client_id}` | DELETE | HTTP | 必需 | 断开指定客户端 |
+| `/broadcast` | POST | HTTP | 必需 | 广播消息到客户端 |
+| `/metrics` | GET | HTTP | 无 | 获取流性能指标 |
 
 ## 具体技术实现
 
-### 关键数据结构
+### 关键流程
 
-#### 订阅请求模型
+#### 1. WebSocket 姿态数据流 (/pose)
 
 ```python
-class StreamSubscriptionRequest(BaseModel):
-    """流订阅请求模型"""
-    zone_ids: Optional[List[str]] = None    # 订阅区域（None=全部）
-    stream_types: List[str] = ["pose_data"] # 数据流类型
-    min_confidence: float = 0.5             # 最小置信度 (0.0-1.0)
-    max_fps: int = 30                       # 最大帧率 (1-60)
-    include_metadata: bool = True           # 是否包含元数据
-
-class StreamStatus(BaseModel):
-    """流状态模型"""
-    is_active: bool                         # 是否活跃
-    connected_clients: int                  # 连接客户端数
-    streams: List[Dict[str, Any]]           # 活跃流列表
-    uptime_seconds: float                   # 运行时长
+@router.websocket("/pose")
+async def websocket_pose_stream(
+    websocket: WebSocket,
+    zone_ids: Optional[str] = Query(None),  # 逗号分隔
+    min_confidence: float = Query(0.5, ge=0.0, le=1.0),
+    max_fps: int = Query(30, ge=1, le=60),
+    token: Optional[str] = Query(None)
+):
+    # 1. 接受 WebSocket 连接
+    await websocket.accept()
+    
+    # 2. 认证检查（如启用）
+    if settings.enable_authentication and not token:
+        await websocket.send_json({"type": "error", "message": "Authentication token required"})
+        await websocket.close(code=1008)
+        return
+    
+    # 3. 解析 zone_ids 参数
+    zone_list = [zone.strip() for zone in zone_ids.split(",") if zone.strip()]
+    
+    # 4. 注册到连接管理器
+    client_id = await connection_manager.connect(
+        websocket=websocket,
+        stream_type="pose",
+        zone_ids=zone_list,
+        min_confidence=min_confidence,
+        max_fps=max_fps
+    )
+    
+    # 5. 发送连接确认
+    await websocket.send_json({
+        "type": "connection_established",
+        "client_id": client_id,
+        "timestamp": datetime.utcnow().isoformat(),
+        "config": {...}
+    })
+    
+    # 6. 消息循环处理客户端消息
+    while True:
+        message = await websocket.receive_text()
+        data = json.loads(message)
+        await handle_websocket_message(client_id, data, websocket)
 ```
 
-### WebSocket 通信协议
-
-#### 客户端 → 服务器消息
-
-```json
-{
-    "type": "ping" | "update_config" | "get_status",
-    "config": {                              // update_config 时
-        "zone_ids": ["zone1", "zone2"],
-        "min_confidence": 0.7
-    }
-}
-```
-
-#### 服务器 → 客户端消息
-
-```json
-{
-    "type": "connection_established" | "pong" | "config_updated" | "status" | "error",
-    "client_id": "uuid-string",
-    "timestamp": "2024-01-01T00:00:00Z",
-    "config": {...},        // connection_established/config_updated 时
-    "status": {...},        // status 响应时
-    "message": "..."        // error 时
-}
-```
-
-### 核心流程
-
-#### 1. WebSocket 姿态流连接流程
-
-```
-WebSocket /ws/pose
-    │
-    ├── 连接建立
-    │   ├── await websocket.accept()
-    │   └── 检查认证（如果启用）
-    │
-    ├── 参数解析
-    │   ├── zone_ids: "zone1,zone2" → ["zone1", "zone2"]
-    │   ├── min_confidence: 0.5 (默认)
-    │   └── max_fps: 30 (默认)
-    │
-    ├── 注册客户端
-    │   └── connection_manager.connect(
-    │       websocket=websocket,
-    │       stream_type="pose",
-    │       zone_ids=zone_list,
-    │       min_confidence=min_confidence,
-    │       max_fps=max_fps
-    │   )
-    │
-    ├── 发送连接确认
-    │   └── {"type": "connection_established", "client_id": ..., "config": ...}
-    │
-    ├── 消息循环
-    │   ├── receive_text() → 解析 JSON
-    │   ├── handle_websocket_message()
-    │   │   ├── ping → pong
-    │   │   ├── update_config → 更新配置
-    │   │   └── get_status → 返回状态
-    │   └── 处理 WebSocketDisconnect
-    │
-    └── 清理
-        └── connection_manager.disconnect(client_id)
-```
-
-#### 2. 消息处理流程
+#### 2. WebSocket 消息处理
 
 ```python
 async def handle_websocket_message(client_id: str, data: Dict[str, Any], websocket: WebSocket):
@@ -127,391 +88,334 @@ async def handle_websocket_message(client_id: str, data: Dict[str, Any], websock
         await websocket.send_json({"type": "pong", "timestamp": ...})
     
     elif message_type == "update_config":
-        # 动态更新订阅配置
+        # 更新客户端配置
         config = data.get("config", {})
         await connection_manager.update_client_config(client_id, config)
-        await websocket.send_json({"type": "config_updated", "config": config})
+        await websocket.send_json({"type": "config_updated", ...})
     
     elif message_type == "get_status":
-        # 查询连接状态
+        # 获取当前状态
         status = await connection_manager.get_client_status(client_id)
-        await websocket.send_json({"type": "status", "status": status})
+        await websocket.send_json({"type": "status", ...})
+    
+    else:
+        await websocket.send_json({"type": "error", "message": "Unknown message type"})
 ```
 
-#### 3. HTTP 广播流程
+#### 3. 流服务管理
 
-```
-POST /broadcast
-    │
-    ├── 认证检查 (require_auth)
-    │
-    ├── 构建广播消息
-    │   └── broadcast_data = {
-    │       **message,                    # 用户消息
-    │       "broadcast_timestamp": ...,   # 服务器时间戳
-    │       "sender": current_user["id"]  # 发送者
-    │   }
-    │
-    ├── 调用 connection_manager.broadcast()
-    │   ├── stream_type: 过滤流类型
-    │   └── zone_ids: 过滤区域
-    │
-    └── 返回 {"recipients": sent_count}
+```python
+@router.post("/start")
+async def start_streaming(
+    stream_service: StreamService = Depends(get_stream_service),
+    current_user: Dict = Depends(require_auth)
+):
+    # 1. 检查是否已在运行
+    if await stream_service.is_active():
+        return {"message": "Streaming service is already active"}
+    
+    # 2. 启动服务
+    await stream_service.start()
+
+@router.post("/stop")
+async def stop_streaming(...):
+    # 1. 停止流服务
+    await stream_service.stop()
+    # 2. 断开所有 WebSocket 连接
+    await connection_manager.disconnect_all()
 ```
 
-### 连接管理架构
+#### 4. 消息广播
 
+```python
+@router.post("/broadcast")
+async def broadcast_message(
+    message: Dict[str, Any],
+    stream_type: Optional[str] = Query(None),
+    zone_ids: Optional[List[str]] = Query(None),
+    current_user: Dict = Depends(require_auth)
+):
+    # 添加元数据
+    broadcast_data = {
+        **message,
+        "broadcast_timestamp": datetime.utcnow().isoformat(),
+        "sender": current_user["id"]
+    }
+    
+    # 广播到匹配客户端
+    sent_count = await connection_manager.broadcast(
+        data=broadcast_data,
+        stream_type=stream_type,
+        zone_ids=zone_ids
+    )
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                    ConnectionManager                             │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  ┌─────────────────────────────────────────────────────────┐   │
-│  │  connections: Dict[str, WebSocketConnection]            │   │
-│  │  {                                                      │   │
-│  │    "client-uuid-1": WebSocketConnection(...),           │   │
-│  │    "client-uuid-2": WebSocketConnection(...)            │   │
-│  │  }                                                      │   │
-│  └─────────────────────────────────────────────────────────┘   │
-│                                                                  │
-│  ┌─────────────────────────────────────────────────────────┐   │
-│  │  connections_by_type: Dict[str, Set[str]]               │   │
-│  │  {                                                      │   │
-│  │    "pose": {"client-uuid-1", ...},                      │   │
-│  │    "events": {"client-uuid-2", ...}                     │   │
-│  │  }                                                      │   │
-│  └─────────────────────────────────────────────────────────┘   │
-│                                                                  │
-│  ┌─────────────────────────────────────────────────────────┐   │
-│  │  connections_by_zone: Dict[str, Set[str]]               │   │
-│  │  {                                                      │   │
-│  │    "zone1": {"client-uuid-1", "client-uuid-3"},         │   │
-│  │    "zone2": {"client-uuid-2"}                           │   │
-│  │  }                                                      │   │
-│  └─────────────────────────────────────────────────────────┘   │
-│                                                                  │
-└─────────────────────────────────────────────────────────────────┘
+
+### 数据结构
+
+#### StreamSubscriptionRequest (Pydantic Model)
+```python
+class StreamSubscriptionRequest(BaseModel):
+    zone_ids: Optional[List[str]] = None
+    stream_types: List[str] = ["pose_data"]
+    min_confidence: float = Field(0.5, ge=0.0, le=1.0)
+    max_fps: int = Field(30, ge=1, le=60)
+    include_metadata: bool = True
 ```
+
+#### StreamStatus (Pydantic Model)
+```python
+class StreamStatus(BaseModel):
+    is_active: bool
+    connected_clients: int
+    streams: List[Dict[str, Any]]
+    uptime_seconds: float
+```
+
+### WebSocket 消息协议
+
+**客户端 → 服务器：**
+```json
+{"type": "ping"}
+{"type": "update_config", "config": {"min_confidence": 0.8}}
+{"type": "get_status"}
+```
+
+**服务器 → 客户端：**
+```json
+{"type": "connection_established", "client_id": "...", "timestamp": "...", "config": {...}}
+{"type": "pong", "timestamp": "..."}
+{"type": "config_updated", "timestamp": "...", "config": {...}}
+{"type": "status", "timestamp": "...", "status": {...}}
+{"type": "error", "message": "..."}
+```
+
+### WebSocket 关闭码
+
+| 码 | 含义 | 使用场景 |
+|----|------|----------|
+| 1008 | Policy Violation | 认证失败 |
 
 ## 关键代码路径与文件引用
 
-### 内部依赖
+### 依赖注入
+
+```python
+from src.api.dependencies import (
+    get_stream_service,
+    get_pose_service,
+    get_current_user_ws,
+    require_auth
+)
+from src.api.websocket.connection_manager import connection_manager
+from src.services.stream_service import StreamService
+from src.services.pose_service import PoseService
+```
+
+### 调用关系图
 
 ```
 stream.py
-    ├── src.api.dependencies
-    │   ├── get_stream_service         # 获取流服务
-    │   ├── get_pose_service           # 获取姿态服务
-    │   ├── get_current_user_ws        # WebSocket 认证
-    │   └── require_auth               # HTTP 强制认证
-    ├── src.api.websocket.connection_manager
-    │   └── connection_manager         # 全局连接管理器实例
-    ├── src.services.stream_service
-    │   └── StreamService              # 流业务服务
-    └── src.services.pose_service
-        └── PoseService                # 姿态服务
+├── WebSocket /pose
+│   ├── connection_manager.connect()
+│   ├── connection_manager.update_client_config()
+│   ├── connection_manager.get_client_status()
+│   └── connection_manager.disconnect()
+├── WebSocket /events
+│   └── connection_manager.connect()
+├── HTTP /status
+│   ├── stream_service.get_status()
+│   └── connection_manager.get_connection_stats()
+├── HTTP /start
+│   └── stream_service.start()
+├── HTTP /stop
+│   ├── stream_service.stop()
+│   └── connection_manager.disconnect_all()
+├── HTTP /clients
+│   └── connection_manager.get_connected_clients()
+├── HTTP /clients/{client_id}
+│   └── connection_manager.disconnect()
+├── HTTP /broadcast
+│   └── connection_manager.broadcast()
+└── HTTP /metrics
+    └── connection_manager.get_metrics()
 ```
 
-### WebSocket 架构
+### ConnectionManager 交互
 
-```
-stream.py (Router Layer)
-    │
-    ├──▶ WebSocketConnection (连接层)
-    │       ├── send_json()            # 发送 JSON 消息
-    │       ├── send_text()            # 发送文本消息
-    │       ├── update_config()        # 更新配置
-    │       └── matches_filter()       # 过滤匹配
-    │
-    └──▶ ConnectionManager (管理层)
-            ├── connect()              # 注册连接
-            ├── disconnect()           # 断开连接
-            ├── broadcast()            # 广播消息
-            ├── update_client_config() # 更新配置
-            └── get_connection_stats() # 获取统计
+```python
+# 全局连接管理器实例
+from src.api.websocket.connection_manager import connection_manager
+
+# 主要方法
+await connection_manager.connect(websocket, stream_type, zone_ids, **config)
+await connection_manager.disconnect(client_id)
+await connection_manager.disconnect_all()
+await connection_manager.broadcast(data, stream_type, zone_ids)
+await connection_manager.update_client_config(client_id, config)
+await connection_manager.get_client_status(client_id)
+await connection_manager.get_connected_clients()
+await connection_manager.get_connection_stats()
+await connection_manager.get_metrics()
 ```
 
-### 被引用路径
+### 测试引用
 
-```
-v1/src/api/main.py
-    └── from src.api.routers import stream
-        └── app.include_router(
-            stream.router,
-            prefix=f"{settings.api_prefix}/stream",
-            tags=["Streaming"]
-        )
-
-v1/src/api/websocket/pose_stream.py
-    └── 使用 connection_manager 进行姿态数据广播
-```
+- `v1/tests/integration/test_websocket_streaming.py`: WebSocket 流测试
+- `v1/tests/integration/test_streaming_pipeline.py`: 流管道测试
 
 ## 依赖与外部交互
 
-### 第三方依赖
+### 外部库依赖
 
-| 依赖 | 用途 |
+| 库 | 用途 |
+|----|------|
+| `fastapi` | APIRouter、WebSocket、WebSocketDisconnect、Depends、HTTPException、Query |
+| `pydantic` | BaseModel、Field 用于请求验证 |
+
+### 项目内部依赖
+
+| 模块 | 用途 |
 |------|------|
-| fastapi | APIRouter, WebSocket, WebSocketDisconnect, Depends |
-| pydantic | BaseModel, Field 数据验证 |
-| json | JSON 序列化/反序列化 |
-| datetime | 时间戳处理 |
+| `src.api.dependencies` | 依赖注入（服务获取、认证） |
+| `src.api.websocket.connection_manager` | WebSocket 连接管理 |
+| `src.services.stream_service` | StreamService 类型提示 |
+| `src.services.pose_service` | PoseService 类型提示 |
 
-### 数据流
+### 服务依赖（运行时）
 
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│                           stream.py                                  │
-├─────────────────────────────────────────────────────────────────────┤
-│                                                                      │
-│  WebSocket Client                                                    │
-│      │                                                               │
-│      ▼                                                               │
-│  ┌─────────────┐    ┌─────────────────┐    ┌─────────────────────┐  │
-│  │  WebSocket  │───▶│  Connection     │───▶│  ConnectionManager  │  │
-│  │  Endpoint   │    │  Handler        │    │  (全局单例)          │  │
-│  └─────────────┘    └─────────────────┘    └─────────────────────┘  │
-│                                                       │              │
-│  HTTP Client                                          ▼              │
-│      │                                    ┌─────────────────────┐   │
-│      ▼                                    │   StreamService     │   │
-│  ┌─────────────┐                          │   PoseService       │   │
-│  │   HTTP      │                          └─────────────────────┘   │
-│  │  Endpoints  │                                                     │
-│  └─────────────┘                                                     │
-│                                                                      │
-└─────────────────────────────────────────────────────────────────────┘
-```
-
-### 认证流程
-
-```python
-# WebSocket 认证（查询参数传递 token）
-@router.websocket("/pose")
-async def websocket_pose_stream(
-    websocket: WebSocket,
-    token: Optional[str] = Query(None, description="Authentication token")
-):
-    settings = get_settings()
-    if settings.enable_authentication and not token:
-        await websocket.send_json({"type": "error", "message": "Authentication required"})
-        await websocket.close(code=1008)  # Policy Violation
-        return
-
-# HTTP 认证（使用依赖注入）
-@router.post("/broadcast")
-async def broadcast_message(
-    current_user: Dict = Depends(require_auth)  # 强制认证
-):
-    ...
-```
+- `StreamService`: 流服务状态管理
+- `PoseService`: 姿态数据获取（WebSocket 流推送时）
+- `ConnectionManager`: WebSocket 连接生命周期管理
 
 ## 风险、边界与改进建议
 
-### 潜在风险
+### 当前风险
 
-1. **WebSocket 认证安全风险**
-   - 问题：token 通过 URL 查询参数传递，可能被记录在日志中
-   - 位置：第 74 行
-   - 建议：使用 WebSocket 子协议或首次消息传递 token
+1. **WebSocket 认证绕过**: token 通过 Query 参数传递，可能出现在日志中
+   ```python
+   token: Optional[str] = Query(None)  # 可能泄露在 URL 中
+   ```
 
-2. **无连接保活机制**
-   - 问题：没有定期 ping/pong 检测死连接
-   - 建议：在 ConnectionManager 中添加心跳检测
+2. **无连接数限制**: 未限制最大并发 WebSocket 连接数
 
-3. **广播性能瓶颈**
-   - 问题：`broadcast()` 是顺序发送，客户端多时延迟高
-   - 位置：依赖 connection_manager.broadcast()
-   - 建议：使用 asyncio.gather 并行发送
+3. **消息大小无限制**: 未设置 WebSocket 消息大小限制
 
-4. **JSON 解析异常处理不完整**
-   - 问题：仅捕获 JSONDecodeError，其他异常处理较笼统
-   - 位置：第 134-144 行
-   - 建议：细化异常分类处理
+4. **广播性能问题**: 广播循环为串行执行，客户端多时延迟增加
+   ```python
+   for client_id in matching_clients:
+       await self.send_to_client(client_id, data)  # 串行
+   ```
 
-5. **无速率限制**
-   - 问题：客户端可高频发送消息，可能导致 DoS
-   - 建议：添加消息速率限制
+5. **zone_ids 解析重复**: 每个 WebSocket 连接都重新解析 zone_ids 字符串
 
-### 边界条件
+6. **无心跳超时**: 依赖客户端发送 ping，无服务端主动检测
 
-| 场景 | 处理行为 |
-|------|----------|
-| 认证失败 | 发送 error 消息后关闭连接 (code=1008) |
-| JSON 解析失败 | 返回 error 消息，保持连接 |
-| 未知消息类型 | 返回 error 消息，保持连接 |
-| 客户端断开 | 调用 disconnect() 清理资源 |
-| 服务停止 | 调用 disconnect_all() 断开所有客户端 |
-| 广播无匹配客户端 | 返回 recipients=0 |
+### 边界情况
+
+1. **重复启动**: /start 检查 `is_active()` 避免重复启动
+2. **客户端不存在**: /clients/{client_id} 返回 404
+3. **空广播**: 无匹配客户端时返回 sent_count=0
+4. **WebSocket 断开**: WebSocketDisconnect 异常处理连接清理
 
 ### 改进建议
 
-1. **安全认证增强**
+1. **安全认证改进**:
+   ```python
+   # 使用子协议传递 token
+   @router.websocket("/pose")
+   async def websocket_pose_stream(
+       websocket: WebSocket,
+       subprotocols: List[str] = Query(None)  # 从子协议解析 token
+   ):
+       token = extract_token_from_subprotocol(subprotocols)
+   ```
 
-```python
-@router.websocket("/pose")
-async def websocket_pose_stream(websocket: WebSocket):
-    await websocket.accept()
-    
-    # 首次消息获取 token
-    try:
-        auth_msg = await asyncio.wait_for(
-            websocket.receive_json(),
-            timeout=5.0
-        )
-        token = auth_msg.get("token")
-        user = await validate_token(token)
-        if not user:
-            await websocket.close(code=1008)
-            return
-    except asyncio.TimeoutError:
-        await websocket.close(code=1008)
-        return
-```
+2. **连接数限制**:
+   ```python
+   MAX_WS_CONNECTIONS = 1000
+   
+   async def connect(...):
+       if len(self.connections) >= MAX_WS_CONNECTIONS:
+           await websocket.close(code=1013)  # Try Again Later
+           return
+   ```
 
-2. **心跳保活机制**
+3. **并行广播**:
+   ```python
+   import asyncio
+   
+   async def broadcast_parallel(self, data, clients):
+       tasks = [
+           self.send_to_client(client_id, data)
+           for client_id in clients
+       ]
+       results = await asyncio.gather(*tasks, return_exceptions=True)
+       return sum(1 for r in results if r is True)
+   ```
 
-```python
-async def websocket_pose_stream(websocket: WebSocket, ...):
-    client_id = await connection_manager.connect(...)
-    
-    # 启动心跳检测任务
-    heartbeat_task = asyncio.create_task(
-        _heartbeat_checker(client_id, websocket)
-    )
-    
-    try:
-        while True:
-            message = await websocket.receive_text()
-            # 更新最后活跃时间
-            connection_manager.update_last_ping(client_id)
-            ...
-    finally:
-        heartbeat_task.cancel()
-        await connection_manager.disconnect(client_id)
+4. **服务端心跳**:
+   ```python
+   async def heartbeat_loop(self):
+       while True:
+           await asyncio.sleep(30)
+           await self.ping_clients()
+           # 检测超时客户端并断开
+   ```
 
-async def _heartbeat_checker(client_id: str, websocket: WebSocket):
-    """30 秒无响应则关闭连接"""
-    while True:
-        await asyncio.sleep(30)
-        if not connection_manager.is_alive(client_id):
-            await websocket.close()
-            break
-```
+5. **消息压缩**:
+   ```python
+   # 启用 WebSocket 压缩
+   await websocket.accept(
+       subprotocol=None,
+       headers=None,
+       compress=True  # 启用 per-message deflate
+   )
+   ```
 
-3. **并行广播优化**
+6. **流控机制**:
+   ```python
+   # 基于客户端 FPS 设置的自适应流控
+   async def send_with_throttling(self, client_id, data, target_fps):
+       min_interval = 1.0 / target_fps
+       # 记录上次发送时间，控制发送频率
+   ```
 
-```python
-async def broadcast_parallel(
-    self,
-    data: Dict[str, Any],
-    stream_type: Optional[str] = None,
-    zone_ids: Optional[List[str]] = None
-) -> int:
-    """并行广播消息"""
-    matching_clients = self._get_matching_clients(stream_type, zone_ids)
-    
-    # 并行发送
-    results = await asyncio.gather(
-        *[self._send_to_client_safe(cid, data) for cid in matching_clients],
-        return_exceptions=True
-    )
-    
-    # 清理失败连接
-    for client_id, result in zip(matching_clients, results):
-        if isinstance(result, Exception):
-            await self.disconnect(client_id)
-    
-    return sum(1 for r in results if not isinstance(r, Exception))
-```
+7. **连接分片**:
+   ```python
+   # 多实例部署时，使用 Redis Pub/Sub 实现跨实例广播
+   class DistributedConnectionManager:
+       async def broadcast(self, data, ...):
+           # 本地广播
+           await self.local_broadcast(data, ...)
+           # 发布到 Redis 通道
+           await redis.publish("ws:broadcast", json.dumps(data))
+   ```
 
-4. **消息速率限制**
+8. **监控增强**:
+   ```python
+   # 添加更多流指标
+   metrics = {
+       "bytes_sent": 0,
+       "bytes_received": 0,
+       "connection_duration_avg": 0.0,
+       "messages_dropped": 0,  # 因客户端缓冲区满丢弃
+   }
+   ```
 
-```python
-from collections import defaultdict
-import time
+9. **优雅关闭**:
+   ```python
+   @router.on_event("shutdown")
+   async def shutdown_event():
+       # 发送关闭通知给所有客户端
+       await connection_manager.broadcast(
+           {"type": "server_shutdown", "message": "Server is restarting"}
+       )
+       await connection_manager.disconnect_all()
+   ```
 
-class RateLimiter:
-    def __init__(self, max_messages: int = 60, window: int = 60):
-        self.max_messages = max_messages
-        self.window = window
-        self.clients: Dict[str, List[float]] = defaultdict(list)
-    
-    def is_allowed(self, client_id: str) -> bool:
-        now = time.time()
-        # 清理过期记录
-        self.clients[client_id] = [
-            t for t in self.clients[client_id]
-            if now - t < self.window
-        ]
-        # 检查限制
-        if len(self.clients[client_id]) >= self.max_messages:
-            return False
-        self.clients[client_id].append(now)
-        return True
-
-# 在消息处理中使用
-rate_limiter = RateLimiter()
-
-async def handle_websocket_message(client_id: str, data: Dict, websocket: WebSocket):
-    if not rate_limiter.is_allowed(client_id):
-        await websocket.send_json({
-            "type": "error",
-            "message": "Rate limit exceeded"
-        })
-        return
-    ...
-```
-
-5. **二进制数据支持**
-
-```python
-# 支持 Protobuf 或 MessagePack 减少带宽
-@router.websocket("/pose/binary")
-async def websocket_pose_binary(websocket: WebSocket):
-    await websocket.accept()
-    while True:
-        data = await websocket.receive_bytes()
-        # 解析 protobuf 消息
-        msg = PoseUpdate.FromString(data)
-        ...
-```
-
-6. **连接质量指标**
-
-```python
-class WebSocketConnection:
-    def __init__(self, ...):
-        ...
-        self.latency_history = deque(maxlen=100)
-        self.packet_loss = 0.0
-    
-    def record_latency(self, latency_ms: float):
-        self.latency_history.append(latency_ms)
-    
-    def get_quality_score(self) -> float:
-        """返回 0-1 的连接质量分数"""
-        if not self.latency_history:
-            return 1.0
-        avg_latency = sum(self.latency_history) / len(self.latency_history)
-        # 延迟越低分数越高
-        return max(0, 1 - avg_latency / 1000)
-```
-
-7. **优雅关闭**
-
-```python
-@router.on_event("shutdown")
-async def shutdown_event():
-    """应用关闭时优雅断开所有 WebSocket"""
-    # 发送关闭通知
-    await connection_manager.broadcast({
-        "type": "server_shutdown",
-        "message": "Server is shutting down"
-    })
-    # 等待客户端断开或超时
-    await asyncio.wait_for(
-        connection_manager.disconnect_all(),
-        timeout=5.0
-    )
-```
+10. **区域订阅优化**:
+    ```python
+    # 支持动态区域订阅变更
+    {"type": "subscribe_zones", "zone_ids": ["zone1", "zone2"]}
+    {"type": "unsubscribe_zones", "zone_ids": ["zone3"]}
+    ```

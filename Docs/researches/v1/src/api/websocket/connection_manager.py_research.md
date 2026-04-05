@@ -1,316 +1,357 @@
-# WebSocket Connection Manager - 研究文档
+# WebSocket Connection Manager (`connection_manager.py`) 研究文档
 
 ## 场景与职责
 
-`v1/src/api/websocket/connection_manager.py` 是 WiFi-DensePose API 的核心 WebSocket 连接管理模块。该模块负责管理所有 WebSocket 客户端连接的生命周期，包括连接的建立、维护、消息广播和清理。
+`v1/src/api/websocket/connection_manager.py` 是 WiFi-DensePose API 的 **WebSocket 连接管理核心模块**，负责管理所有客户端 WebSocket 连接的生命周期。该模块在实时姿态数据流架构中扮演**中央协调器**角色：
 
-**核心职责：**
-1. **连接生命周期管理**：处理客户端连接的建立、断开和清理
-2. **消息路由与广播**：支持按流类型、区域 ID 等条件进行定向广播
-3. **连接状态监控**：跟踪连接活跃度、发送心跳检测、清理僵尸连接
-4. **性能指标收集**：收集连接统计信息、消息吞吐量、错误率等指标
+- **连接管理**：接受、注册、断开客户端 WebSocket 连接
+- **消息路由**：根据流类型（stream_type）和区域（zone_ids）过滤并广播消息
+- **状态监控**：追踪连接健康状态、统计指标和活跃度
+- **资源清理**：自动清理失效连接，防止资源泄漏
 
-**应用场景：**
-- 实时姿态数据流推送给多个客户端
-- 系统事件（如跌倒检测、入侵警报）的实时通知
-- 多区域监控场景下的定向消息推送
-- 大规模并发连接的管理（支持数百个并发 WebSocket 连接）
+### 典型使用场景
+1. 前端可视化界面订阅特定区域的实时姿态数据
+2. 监控系统接收系统事件通知（如跌倒检测告警）
+3. 管理后台查询当前连接状态和统计信息
 
 ## 功能点目的
 
-### 1. WebSocketConnection 类
+### 1. WebSocketConnection 类（行 18-105）
+**目的**：封装单个 WebSocket 连接的元数据和操作
 
-封装单个 WebSocket 连接的状态和行为：
-- **连接元数据管理**：客户端 ID、流类型、订阅区域、连接时间等
-- **消息发送封装**：提供 `send_json()` 和 `send_text()` 方法
-- **配置动态更新**：支持运行时更新订阅区域和配置参数
-- **过滤匹配**：根据流类型、区域 ID 等条件判断是否接收消息
+| 功能 | 说明 |
+|------|------|
+| 连接元数据 | client_id, stream_type, zone_ids, connected_at, last_ping |
+| 消息发送 | `send_json()`, `send_text()` 带异常处理和状态标记 |
+| 配置更新 | `update_config()` 支持动态修改 zone_ids 等参数 |
+| 过滤匹配 | `matches_filter()` 用于广播时的客户端筛选 |
+| 状态查询 | `get_info()` 返回完整的连接信息字典 |
 
-### 2. ConnectionManager 类
+### 2. ConnectionManager 类（行 108-457）
+**目的**：集中管理所有 WebSocket 连接
 
-管理所有 WebSocket 连接：
-- **连接注册与注销**：`connect()` / `disconnect()` / `disconnect_all()`
-- **定向消息发送**：`send_to_client()` 单播，`broadcast()` 组播
-- **动态配置更新**：`update_client_config()` 支持运行时修改订阅
-- **连接状态查询**：`get_client_status()` / `get_connected_clients()` / `get_connection_stats()`
-- **性能指标**：`get_metrics()` 提供详细的连接和消息统计
-- **健康维护**：`ping_clients()` / `cleanup_inactive_connections()` 保持连接健康
+#### 核心功能矩阵
+
+| 功能类别 | 方法 | 说明 |
+|----------|------|------|
+| 连接生命周期 | `connect()` | 注册新连接，生成 UUID，建立索引 |
+| | `disconnect()` | 断开指定连接，清理索引 |
+| | `disconnect_all()` | 断开所有连接（用于服务关闭） |
+| 消息发送 | `send_to_client()` | 单播到指定客户端 |
+| | `broadcast()` | 按 stream_type/zone_ids 过滤广播 |
+| 配置管理 | `update_client_config()` | 更新客户端配置，同步 zone 索引 |
+| 状态查询 | `get_client_status()` | 获取单个客户端状态 |
+| | `get_connected_clients()` | 获取所有客户端列表 |
+| | `get_connection_stats()` | 获取连接统计（按类型/区域分组） |
+| | `get_metrics()` | 获取详细指标（含消息速率、错误率） |
+| 健康维护 | `ping_clients()` | 向所有客户端发送心跳 ping |
+| | `cleanup_inactive_connections()` | 清理 5 分钟无响应的连接 |
+| 生命周期 | `start()` / `shutdown()` | 启动/关闭管理器，启停后台任务 |
+
+### 3. 后台清理任务（行 423-442）
+**目的**：自动化连接健康维护
+
+```python
+async def cleanup_loop():
+    while True:
+        await asyncio.sleep(60)  # 每分钟执行
+        await self.cleanup_inactive_connections()
+        if datetime.utcnow().minute % 2 == 0:
+            await self.ping_clients()  # 每 2 分钟发送心跳
+```
 
 ## 具体技术实现
 
 ### 关键数据结构
 
+#### 1. 连接存储索引（行 111-114）
 ```python
-# 连接存储结构
-self.connections: Dict[str, WebSocketConnection] = {}
-# 键：client_id (UUID 字符串)
-# 值：WebSocketConnection 实例
+self.connections: Dict[str, WebSocketConnection] = {}  # client_id -> 连接对象
+self.connections_by_type: Dict[str, Set[str]] = defaultdict(set)  # stream_type -> client_ids
+self.connections_by_zone: Dict[str, Set[str]] = defaultdict(set)  # zone_id -> client_ids
+```
 
-# 按流类型索引
-self.connections_by_type: Dict[str, Set[str]] = defaultdict(set)
-# 键：stream_type ("pose", "events" 等)
-# 值：该类型下的 client_id 集合
+**设计意图**：
+- 主索引 `connections` 提供 O(1) 的客户端查找
+- 辅助索引 `connections_by_type` 和 `connections_by_zone` 加速广播时的过滤
+- 使用 `Set` 确保 O(1) 的成员检查和高效的交集/并集操作
 
-# 按区域索引
-self.connections_by_zone: Dict[str, Set[str]] = defaultdict(set)
-# 键：zone_id (区域标识符)
-# 值：订阅该区域的 client_id 集合
-
-# 性能指标
+#### 2. 指标统计（行 115-121）
+```python
 self.metrics = {
-    "total_connections": 0,      # 历史总连接数
+    "total_connections": 0,      # 累计连接数
     "active_connections": 0,     # 当前活跃连接数
-    "messages_sent": 0,          # 发送消息总数
-    "errors": 0,                 # 错误计数
-    "start_time": datetime       # 启动时间
+    "messages_sent": 0,          # 累计发送消息数
+    "errors": 0,                 # 累计错误数
+    "start_time": datetime.utcnow()  # 启动时间
 }
 ```
 
-### 核心流程
+### 关键流程
 
-#### 1. 连接建立流程
+#### 1. 连接注册流程（`connect()` 方法，行 125-164）
 ```
-connect(websocket, stream_type, zone_ids, **config)
-    ├── 生成 UUID 作为 client_id
-    ├── 创建 WebSocketConnection 实例
-    ├── 存储到 connections 字典
-    ├── 按 stream_type 索引到 connections_by_type
-    ├── 按 zone_id 索引到 connections_by_zone
-    └── 更新 metrics
-```
-
-#### 2. 广播流程
-```
-broadcast(data, stream_type=None, zone_ids=None, **filters)
-    ├── _get_matching_clients() 获取匹配客户端
-    │   ├── 按 stream_type 过滤 (使用 connections_by_type)
-    │   ├── 按 zone_ids 过滤 (使用 connections_by_zone)
-    │   └── 应用额外 filters
-    ├── 遍历匹配客户端发送消息
-    ├── 记录失败客户端
-    └── 清理失败连接
+1. 生成 UUID 作为 client_id
+2. 创建 WebSocketConnection 对象
+3. 存入 connections 字典
+4. 更新 connections_by_type 索引
+5. 更新 connections_by_zone 索引（如有指定 zone_ids）
+6. 更新 metrics
+7. 返回 client_id
 ```
 
-#### 3. 后台清理任务
+#### 2. 广播过滤流程（`_get_matching_clients()` 方法，行 332-368）
 ```
-_start_cleanup_task()
-    └── cleanup_loop() (每 60 秒执行)
-        ├── cleanup_inactive_connections()
-        │   └── 断开 5 分钟无响应的连接
-        └── ping_clients() (每 2 分钟)
-            └── 发送心跳检测
-```
-
-### 关键算法
-
-#### 区域匹配逻辑
-```python
-def matches_filter(self, stream_type=None, zone_ids=None, **filters) -> bool:
-    # 1. 检查流类型匹配
-    if stream_type and self.stream_type != stream_type:
-        return False
-    
-    # 2. 检查区域匹配
-    if zone_ids:
-        if not self.zone_ids:  # 连接监听所有区域
-            return True
-        if not any(zone in self.zone_ids for zone in zone_ids):
-            return False
-    
-    # 3. 检查额外过滤器
-    for key, value in filters.items():
-        if key in self.config and self.config[key] != value:
-            return False
-    
-    return True
+1. 从所有连接开始（candidates = all connections）
+2. 如有 stream_type 过滤，与 connections_by_type[stream_type] 取交集
+3. 如有 zone_ids 过滤：
+   a. 收集所有指定 zone 的连接
+   b. 添加监听所有 zone 的连接（zone_ids 为空列表）
+   c. 与 candidates 取交集
+4. 遍历 candidates，检查 connection.is_active 和 matches_filter()
+5. 返回匹配的 client_id 列表
 ```
 
-#### 僵尸连接检测
-```python
-async def cleanup_inactive_connections(self):
-    stale_threshold = timedelta(minutes=5)
-    
-    for client_id, connection in self.connections.items():
-        # 检查连接是否标记为不活跃
-        if not connection.is_active:
-            stale_clients.append(client_id)
-            continue
-        
-        # 检查是否超过 5 分钟无 ping 响应
-        if now - connection.last_ping > stale_threshold:
-            stale_clients.append(client_id)
+#### 3. 连接断开流程（`disconnect()` 方法，行 166-199）
+```
+1. 检查 client_id 是否存在
+2. 从 connections_by_type 移除
+3. 从 connections_by_zone 移除（遍历所有关联 zone）
+4. 关闭 WebSocket 连接（如仍活跃）
+5. 从 connections 字典删除
+6. 更新 metrics
+```
+
+### 协议与消息格式
+
+#### 心跳消息（`ping_clients()`）
+```json
+{
+    "type": "ping",
+    "timestamp": "2026-04-05T08:13:15.083855"
+}
+```
+
+#### 连接信息（`get_info()`）
+```json
+{
+    "client_id": "uuid-string",
+    "stream_type": "pose",
+    "zone_ids": ["zone_1", "zone_2"],
+    "config": {...},
+    "connected_at": "2026-04-05T08:00:00",
+    "last_ping": "2026-04-05T08:10:00",
+    "message_count": 150,
+    "is_active": true,
+    "uptime_seconds": 795
+}
 ```
 
 ## 关键代码路径与文件引用
 
-### 当前文件
-- **路径**: `v1/src/api/websocket/connection_manager.py`
-- **大小**: 15,951 bytes
-- **行数**: 461 行
-- **类**: `WebSocketConnection` (行 18-105), `ConnectionManager` (行 108-458)
+### 内部调用关系
 
-### 依赖文件
+```
+connection_manager.py
+├── WebSocketConnection
+│   ├── send_json() → FastAPI WebSocket.send_json()
+│   ├── send_text() → FastAPI WebSocket.send_text()
+│   ├── update_config() → 更新 zone_ids 触发索引重建
+│   └── matches_filter() → 用于广播过滤
+└── ConnectionManager
+    ├── connect() ← 被 stream.py websocket endpoints 调用
+    ├── disconnect() ← 被 stream.py 和 shutdown 调用
+    ├── broadcast() ← 被 pose_stream.py 调用
+    └── start/shutdown ← 被 main.py lifespan 调用
+```
 
-| 文件/模块 | 类型 | 说明 |
-|-----------|------|------|
-| `fastapi.WebSocket` | 外部库 | FastAPI WebSocket 类 |
-| `fastapi.WebSocketDisconnect` | 外部库 | WebSocket 断开异常 |
-| `asyncio` | 标准库 | 异步任务管理 |
-| `uuid` | 标准库 | 生成 client_id |
-| `datetime` | 标准库 | 时间戳管理 |
-| `collections.defaultdict` | 标准库 | 索引数据结构 |
+### 外部调用方
 
-### 调用方文件
+| 调用方文件 | 调用方法 | 用途 |
+|------------|----------|------|
+| `v1/src/api/routers/stream.py:101` | `connect()` | WebSocket 连接建立 |
+| `v1/src/api/routers/stream.py:152` | `disconnect()` | WebSocket 断开 |
+| `v1/src/api/routers/stream.py:243` | `update_client_config()` | 更新配置 |
+| `v1/src/api/routers/stream.py:253` | `get_client_status()` | 查询状态 |
+| `v1/src/api/routers/stream.py:275` | `get_connection_stats()` | 连接统计 |
+| `v1/src/api/routers/stream.py:341` | `disconnect_all()` | 停止流服务 |
+| `v1/src/api/routers/stream.py:429` | `broadcast()` | 广播消息 |
+| `v1/src/api/routers/stream.py:453` | `get_metrics()` | 性能指标 |
+| `v1/src/api/websocket/pose_stream.py:164` | `broadcast()` | 推送姿态数据 |
+| `v1/src/api/websocket/pose_stream.py:202` | `send_to_client()` | 发送订阅确认 |
+| `v1/src/api/main.py:122` | `shutdown()` | 应用关闭 |
+| `v1/src/api/main.py:343` | `get_connection_stats()` | API 状态查询 |
+| `v1/src/api/main.py:368` | `get_metrics()` | 指标查询 |
+| `v1/src/app.py:37` | `start()` | 应用启动 |
+| `v1/src/app.py:54` | `shutdown()` | 应用关闭 |
+| `v1/src/services/orchestrator.py:68` | 全局实例引用 | 服务注册 |
+| `v1/src/services/orchestrator.py:232` | `shutdown()` | 服务关闭 |
+| `v1/src/services/orchestrator.py:312` | `reset()` | 服务重置 |
+| `v1/src/services/metrics.py:211` | `get_connection_stats()` | 指标收集 |
 
-| 文件路径 | 使用方式 | 具体用途 |
-|----------|----------|----------|
-| `v1/src/api/main.py` | `from src.api.websocket.connection_manager import connection_manager` | 应用生命周期管理，启动/关闭时初始化和清理 |
-| `v1/src/api/routers/stream.py` | 同上 | WebSocket 端点处理，客户端连接/断开管理 |
-| `v1/src/services/orchestrator.py` | 同上 | 服务编排器，系统启动时注册连接管理器 |
-| `v1/src/api/websocket/pose_stream.py` | 通过构造函数注入 | PoseStreamHandler 使用其广播姿态数据 |
+### 全局实例（行 460-461）
+```python
+# Global connection manager instance
+connection_manager = ConnectionManager()
+```
 
-### 测试文件
-
-| 文件路径 | 测试内容 |
-|----------|----------|
-| `v1/tests/integration/test_websocket_streaming.py` | WebSocket 连接、广播、断开流程的集成测试 |
+**使用模式**：单例模式，整个应用共享同一个 ConnectionManager 实例
 
 ## 依赖与外部交互
 
-### 外部库依赖
+### 上游依赖
 
-```python
-from fastapi import WebSocket, WebSocketDisconnect
-```
+| 依赖 | 来源 | 用途 |
+|------|------|------|
+| `asyncio` | Python 标准库 | 异步任务管理 |
+| `json` | Python 标准库 | 消息序列化（间接） |
+| `logging` | Python 标准库 | 日志记录 |
+| `uuid` | Python 标准库 | 生成 client_id |
+| `datetime` | Python 标准库 | 时间戳管理 |
+| `collections.defaultdict` | Python 标准库 | 索引数据结构 |
+| `fastapi.WebSocket` / `WebSocketDisconnect` | FastAPI | WebSocket 基础功能 |
 
-- **FastAPI**: 提供 WebSocket 抽象和异常类型
-- **Pydantic**: 通过 FastAPI 间接依赖，用于数据验证
+### 下游依赖
 
-### 运行时交互
-
-```
-ConnectionManager
-├── WebSocket 客户端 (浏览器/移动端)
-│   ├── 接收: JSON 数据流
-│   └── 发送: ping, config_update, status_request
-├── PoseStreamHandler
-│   └── 调用: broadcast() 推送姿态数据
-├── Stream Router (stream.py)
-│   ├── 调用: connect() 注册新连接
-│   └── 调用: disconnect() 清理断开连接
-└── ServiceOrchestrator
-    ├── 调用: start() 启动后台任务
-    └── 调用: shutdown() 关闭所有连接
-```
-
-### 配置依赖
-
-通过 `src.config.settings` 获取以下配置：
-- `enable_websockets`: 是否启用 WebSocket 支持
-- `websocket_ping_interval`: 心跳间隔（默认 60 秒）
-- `websocket_timeout`: 连接超时时间（默认 300 秒）
+- `pose_stream.py`：依赖 ConnectionManager 广播姿态数据
+- `stream.py`：WebSocket 端点直接操作 ConnectionManager
+- `main.py` / `app.py`：应用生命周期管理
+- `orchestrator.py`：服务编排
+- `metrics.py`：指标收集
 
 ## 风险、边界与改进建议
 
 ### 当前风险
 
-#### 1. 内存泄漏风险
-- **问题**: `connections_by_zone` 索引在客户端断开时可能未完全清理
-- **代码位置**: 行 177-178，仅清理连接显式声明的 zone_ids
-- **影响**: 长期运行后可能积累僵尸索引条目
+#### 1. **并发安全问题**
+```python
+# 潜在问题：broadcast() 方法中
+for client_id in matching_clients:
+    success = await self.send_to_client(client_id, data)
+```
+- 虽然 Python asyncio 是单线程的，但在高并发场景下，连接可能在遍历过程中被断开
+- `send_to_client()` 内部的异常处理会标记连接为 inactive，但不会立即从字典移除
 
-#### 2. 并发安全问题
-- **问题**: `metrics` 字典的更新非原子操作
-- **代码位置**: 行 155-156, 219, 224
-- **场景**: 高并发广播时可能出现计数不一致
+#### 2. **内存泄漏风险**
+- `connections_by_zone` 索引使用 `defaultdict(set)`，当 zone 的所有客户端都断开时，空 set 不会自动清理
+- 长期运行可能导致 `connections_by_zone` 累积大量空 set
 
-#### 3. 异常处理不完善
-- **问题**: `send_json()` 异常时直接设置 `is_active = False`，但依赖调用方处理
-- **代码位置**: 行 44-46
-- **风险**: 异常被重新抛出后可能导致重复清理
+#### 3. **硬编码阈值**
+```python
+stale_threshold = timedelta(minutes=5)  # 5 minutes without ping
+```
+- 清理阈值硬编码，无法根据部署环境调整
+- 对于高频交易场景可能太长，对于低频场景可能太短
 
-#### 4. 全局单例问题
-- **问题**: 行 461 的全局 `connection_manager` 实例在测试中难以隔离
-- **影响**: 测试用例之间可能产生状态污染
+#### 4. **缺乏连接数限制**
+- `connect()` 方法没有最大连接数限制
+- 可能被恶意客户端耗尽资源
 
 ### 边界情况
 
-#### 1. 大规模并发
-- **场景**: 1000+ 并发连接
-- **瓶颈**: `_get_matching_clients()` 遍历所有连接（行 339-368）
-- **复杂度**: O(N*M)，N=连接数，M=过滤条件数
+#### 1. **Zone 过滤逻辑边界**
+```python
+if zone_ids:
+    if not self.zone_ids:  # Connection listens to all zones
+        return True
+```
+- 当连接未指定 zone_ids（空列表）时，视为监听所有 zone
+- 这与 `None` 的处理方式不同，可能导致混淆
 
-#### 2. 快速连接/断开
-- **场景**: 客户端频繁重连
-- **风险**: `uuid.uuid4()` 可能生成重复 ID（理论概率极低但非零）
-- **metrics 计数**: `total_connections` 可能溢出（Python int 无上限，但语义上不合理）
+#### 2. **异常处理边界**
+```python
+try:
+    await connection.websocket.close()
+except Exception:
+    pass  # Connection might already be closed
+```
+- 静默吞掉所有异常，可能隐藏真正的错误
 
-#### 3. 区域订阅动态变更
-- **场景**: 客户端运行时切换监控区域
-- **处理**: `update_client_config()` 行 266-288
-- **边界**: 新旧区域集合的差集计算正确，但无事务保证
+#### 3. **后台任务启动边界**
+```python
+try:
+    self._cleanup_task = asyncio.create_task(cleanup_loop())
+except RuntimeError:
+    # No event loop running, will start later
+    logger.debug("No event loop running, cleanup task will start later")
+```
+- 如果启动时无事件循环，清理任务永远不会自动启动
+- 依赖 `start()` 方法被调用时已有事件循环
 
 ### 改进建议
 
-#### 1. 并发安全优化
+#### 1. **添加连接数限制**
 ```python
-# 建议添加 asyncio.Lock 保护关键操作
-self._lock = asyncio.Lock()
-
-async def broadcast(self, ...):
-    async with self._lock:
-        # 受保护的计数更新
-        self.metrics["messages_sent"] += 1
+async def connect(self, ...):
+    if len(self.connections) >= self.max_connections:
+        raise ConnectionLimitExceeded(f"Max connections ({self.max_connections}) reached")
+    # ...
 ```
 
-#### 2. 索引清理验证
+#### 2. **可配置的清理阈值**
 ```python
-async def disconnect(self, client_id: str) -> bool:
-    # 添加验证：确保所有索引都被清理
-    for zone_id in list(self.connections_by_zone.keys()):
-        if client_id in self.connections_by_zone[zone_id]:
-            self.connections_by_zone[zone_id].discard(client_id)
+class ConnectionManager:
+    def __init__(self, stale_threshold_minutes: int = 5):
+        self.stale_threshold = timedelta(minutes=stale_threshold_minutes)
 ```
 
-#### 3. 性能优化
+#### 3. **定期清理空 zone 索引**
 ```python
-# 使用更高效的数据结构
-from sortedcontainers import SortedSet  # 或类似实现
-
-# 对热点区域使用缓存
-@functools.lru_cache(maxsize=128)
-def _get_cached_matching_clients(stream_type, zone_ids_tuple):
-    ...
+async def cleanup_inactive_connections(self):
+    # ... 现有清理逻辑 ...
+    
+    # 清理空的 zone 索引
+    empty_zones = [zone_id for zone_id, clients in self.connections_by_zone.items() if not clients]
+    for zone_id in empty_zones:
+        del self.connections_by_zone[zone_id]
 ```
 
-#### 4. 可观测性增强
+#### 4. **增强异常日志**
 ```python
-# 添加结构化日志和追踪
-import structlog
-
-logger = structlog.get_logger()
-
-async def broadcast(self, data, ...):
-    with tracer.start_as_current_span("websocket.broadcast"):
-        logger.info(
-            "broadcasting_message",
-            stream_type=stream_type,
-            zone_ids=zone_ids,
-            recipient_count=len(matching_clients)
-        )
+except Exception as e:
+    logger.warning(f"Failed to close WebSocket for client {client_id}: {e}")
 ```
 
-#### 5. 配置化阈值
+#### 5. **连接速率限制**
 ```python
-# 将硬编码阈值改为配置
-stale_threshold = timedelta(
-    seconds=getattr(settings, 'websocket_stale_timeout', 300)
-)
+from datetime import datetime, timedelta
+
+class ConnectionManager:
+    def __init__(self):
+        self._connection_attempts: Dict[str, List[datetime]] = {}  # IP -> 尝试时间列表
+    
+    async def connect(self, websocket, ...):
+        client_ip = websocket.client.host
+        if self._is_rate_limited(client_ip):
+            raise RateLimitExceeded("Too many connection attempts")
+        # ...
 ```
 
-### 测试覆盖建议
+### 代码质量评估
 
-1. **并发测试**: 模拟 100+ 并发连接同时广播
-2. **压力测试**: 持续运行 24 小时，监控内存使用
-3. **故障注入**: 模拟客户端异常断开、网络分区
-4. **边界测试**: 空 zone_ids、特殊字符 zone_id、超大配置参数
+| 维度 | 评分 | 说明 |
+|------|------|------|
+| 功能完整性 | ⭐⭐⭐⭐⭐ | 覆盖连接管理全生命周期 |
+| 代码可读性 | ⭐⭐⭐⭐⭐ | 结构清晰，命名规范 |
+| 异常处理 | ⭐⭐⭐ | 部分异常静默处理，不够细致 |
+| 可配置性 | ⭐⭐ | 多个阈值硬编码 |
+| 安全性 | ⭐⭐⭐ | 缺乏连接数限制和速率限制 |
+| 性能 | ⭐⭐⭐⭐ | 使用索引加速过滤，但广播仍是 O(n) |
+
+### 测试覆盖
+
+相关测试文件：`v1/tests/integration/test_websocket_streaming.py`
+
+测试内容：
+- WebSocket 连接建立和断开
+- 消息处理（ping、config update）
+- 并发连接测试
+- 消息吞吐量测试
+
+**注意**：测试文件使用了 Mock 对象，未测试真实的 ConnectionManager 实现
+
+---
+
+**研究完成时间**: 2026-04-05  
+**文件大小**: 15,951 bytes  
+**代码行数**: 461 行

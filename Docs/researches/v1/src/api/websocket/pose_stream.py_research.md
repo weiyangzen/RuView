@@ -1,418 +1,445 @@
-# Pose Stream Handler - 研究文档
+# Pose Stream Handler (`pose_stream.py`) 研究文档
 
 ## 场景与职责
 
-`v1/src/api/websocket/pose_stream.py` 是 WiFi-DensePose API 的姿态数据流处理模块。该模块负责从姿态估计服务获取实时数据，并通过 WebSocket 连接管理器将数据广播给订阅的客户端。
+`v1/src/api/websocket/pose_stream.py` 是 WiFi-DensePose API 的 **姿态数据流处理器**，负责将 PoseService 生成的姿态估计数据实时推送给 WebSocket 客户端。该模块在系统架构中扮演**数据流转换器**角色：
 
-**核心职责：**
-1. **实时数据流管理**：持续从 PoseService 获取姿态数据并推送给客户端
-2. **数据过滤与格式化**：根据客户端订阅配置过滤数据，格式化为标准消息格式
-3. **订阅管理**：管理客户端的订阅配置（区域、置信度阈值、帧率等）
-4. **历史数据查询**：支持按需查询和发送历史姿态数据
-5. **系统事件广播**：向所有客户端广播系统级事件（配置更新、服务状态等）
+- **数据获取**：从 PoseService 获取当前姿态数据
+- **数据处理**：格式化、过滤、增强姿态数据
+- **数据分发**：通过 ConnectionManager 将数据广播给订阅客户端
+- **订阅管理**：维护客户端订阅配置，支持个性化数据流
+- **历史数据**：提供历史数据查询和分块传输功能
 
-**应用场景：**
-- 实时监控大屏展示多区域人员姿态
-- 移动端应用接收实时姿态推送
-- 数据分析系统订阅特定区域的高置信度姿态数据
-- 历史数据回放和统计分析
+### 典型使用场景
+1. **实时监控**：前端界面显示当前区域内的人体姿态和位置
+2. **活动检测**：监控系统检测特定活动（如跌倒）并推送告警
+3. **数据分析**：客户端请求历史数据进行行为分析
+4. **区域统计**：获取特定区域的 occupancy 统计信息
 
 ## 功能点目的
 
-### 1. PoseStreamData 数据模型
+### 1. PoseStreamData 数据模型（行 21-29）
+**目的**：定义姿态数据流的标准数据结构
 
-Pydantic 模型定义姿态数据流的标准格式：
-- **timestamp**: 数据时间戳
-- **zone_id**: 区域标识符
-- **pose_data**: 姿态估计数据（关键点、边界框等）
-- **confidence**: 置信度分数（0.0-1.0）
-- **activity**: 检测到的活动类型（行走、站立等）
-- **metadata**: 附加元数据（帧 ID、处理时间等）
+```python
+class PoseStreamData(BaseModel):
+    timestamp: datetime      # 数据时间戳
+    zone_id: str            # 区域标识
+    pose_data: Dict         # 姿态估计数据（关键点、边界框等）
+    confidence: float       # 置信度分数 (0.0-1.0)
+    activity: Optional[str] # 检测到的活动类型
+    metadata: Optional[Dict] # 附加元数据
+```
 
-### 2. PoseStreamHandler 类
+**设计价值**：
+- 使用 Pydantic 进行运行时数据验证
+- 确保数据格式一致性，便于客户端解析
+- 支持 FastAPI 的自动文档生成
 
-核心处理器，实现以下功能：
+### 2. PoseStreamHandler 类（行 32-384）
+**目的**：管理姿态数据流的完整生命周期
 
-| 方法 | 功能 | 调用场景 |
-|------|------|----------|
-| `start_streaming()` | 启动数据流循环 | 应用启动、服务恢复 |
-| `stop_streaming()` | 停止数据流循环 | 应用关闭、配置变更 |
-| `_stream_loop()` | 主循环，定期获取和广播数据 | 后台任务 |
-| `_process_and_broadcast_pose_data()` | 处理原始数据并广播 | 每帧数据处理 |
-| `handle_client_subscription()` | 处理客户端订阅配置 | 客户端连接时 |
-| `send_historical_data()` | 发送历史数据（分块） | 客户端请求时 |
-| `broadcast_system_event()` | 广播系统事件 | 配置更新、异常等 |
+#### 核心功能矩阵
+
+| 功能类别 | 方法 | 说明 |
+|----------|------|------|
+| 流控制 | `start_streaming()` | 启动数据流循环 |
+| | `stop_streaming()` | 停止数据流循环 |
+| | `_stream_loop()` | 主循环：获取数据→处理→广播 |
+| 数据处理 | `_process_and_broadcast_pose_data()` | 按区域处理原始数据 |
+| | `_broadcast_pose_data()` | 格式化并广播单个区域数据 |
+| 订阅管理 | `handle_client_subscription()` | 处理客户端订阅配置 |
+| | `handle_client_disconnect()` | 清理断开客户端的订阅 |
+| 历史数据 | `send_historical_data()` | 分块发送历史数据 |
+| 统计查询 | `send_zone_statistics()` | 发送区域统计信息 |
+| 系统事件 | `broadcast_system_event()` | 广播系统级事件 |
+| 配置管理 | `update_stream_config()` | 更新流配置参数 |
+| 状态查询 | `get_stream_status()` | 获取流状态信息 |
+| | `get_performance_metrics()` | 获取性能指标 |
+| 生命周期 | `shutdown()` | 关闭处理器 |
+
+### 3. 流配置参数（行 47-52）
+```python
+self.stream_config = {
+    "fps": 30,              # 目标帧率
+    "min_confidence": 0.5,  # 最小置信度阈值
+    "include_metadata": True,  # 是否包含元数据
+    "buffer_size": 100      # 缓冲区大小
+}
+```
 
 ## 具体技术实现
 
 ### 关键数据结构
 
+#### 1. 订阅者字典（行 46）
 ```python
-# 流配置
-self.stream_config = {
-    "fps": 30,                    # 目标帧率
-    "min_confidence": 0.5,        # 最小置信度阈值
-    "include_metadata": True,     # 是否包含元数据
-    "buffer_size": 100            # 缓冲区大小
-}
-
-# 客户端订阅配置
-self.subscribers = {
-    client_id: {
-        "zone_ids": [],           # 订阅的区域列表
-        "min_confidence": 0.5,    # 客户端自定义置信度阈值
-        "max_fps": 30,            # 客户端最大帧率限制
-        "include_metadata": True, # 客户端元数据偏好
-        "stream_types": ["pose_data"],  # 订阅的流类型
-        "subscribed_at": datetime # 订阅时间
-    }
-}
+self.subscribers = {}  # client_id -> subscription_config
 ```
 
-### 核心流程
-
-#### 1. 数据流循环
-```
-_stream_loop()
-    ├── while is_streaming:
-    │   ├── pose_service.get_current_pose_data()  # 获取数据
-    │   ├── _process_and_broadcast_pose_data()    # 处理并广播
-    │   └── asyncio.sleep(1.0 / fps)              # 帧率控制
-    └── 异常处理：
-        ├── 取消异常：正常退出
-        └── 其他异常：日志记录，1秒后重试
-```
-
-#### 2. 数据处理与广播
-```
-_process_and_broadcast_pose_data(raw_pose_data)
-    ├── 遍历每个区域的数据
-    │   ├── 创建 PoseStreamData 实例
-    │   ├── 过滤：confidence < min_confidence 跳过
-    │   └── _broadcast_pose_data()  # 广播该区域数据
-    └── 异常捕获和日志记录
-```
-
-#### 3. 广播消息格式
+订阅配置结构：
 ```python
 {
-    "type": "pose_data",
-    "timestamp": "2024-01-15T10:30:00.000Z",
-    "zone_id": "zone_1",
-    "data": {
-        "pose": {
-            "persons": [...],
-            "count": 2
-        },
-        "confidence": 0.85,
-        "activity": "walking"
-    },
-    "metadata": {  # 可选
-        "frame_id": "frame_1234567890",
-        "processing_time_ms": 45.2
-    }
+    "zone_ids": ["zone_1"],           # 订阅的区域
+    "min_confidence": 0.5,            # 最小置信度
+    "max_fps": 30,                    # 最大帧率
+    "include_metadata": True,         # 是否包含元数据
+    "stream_types": ["pose_data"],    # 订阅的数据类型
+    "subscribed_at": datetime         # 订阅时间
 }
 ```
 
-### 关键算法
-
-#### 帧率控制
+#### 2. 流状态标志（行 44-45）
 ```python
-# 使用 asyncio.sleep 实现简单帧率控制
-await asyncio.sleep(1.0 / self.stream_config["fps"])
-
-# 注意：这是目标帧率，实际帧率受 pose_service 性能影响
+self.is_streaming = False    # 是否正在流式传输
+self.stream_task = None      # asyncio Task 对象
 ```
 
-#### 历史数据分块发送
+### 关键流程
+
+#### 1. 主循环流程（`_stream_loop()`，行 80-110）
 ```python
-chunk_size = 10
-for i in range(0, len(historical_data), chunk_size):
-    chunk = historical_data[i:i + chunk_size]
-    await connection_manager.send_to_client(client_id, message)
-    await asyncio.sleep(0.1)  # 避免客户端过载
+async def _stream_loop(self):
+    while self.is_streaming:
+        # 1. 获取当前姿态数据
+        pose_data = await self.pose_service.get_current_pose_data()
+        
+        # 2. 处理并广播数据
+        if pose_data:
+            await self._process_and_broadcast_pose_data(pose_data)
+        
+        # 3. 控制帧率
+        await asyncio.sleep(1.0 / self.stream_config["fps"])
 ```
 
-#### 配置验证与边界处理
-```python
-async def update_stream_config(self, config: Dict[str, Any]):
-    # FPS: 限制在 1-60 范围
-    fps = max(1, min(60, config["fps"]))
-    
-    # 置信度: 限制在 0.0-1.0 范围
-    confidence = max(0.0, min(1.0, config["min_confidence"]))
-    
-    # 缓冲区大小: 限制在 10-1000 范围
-    buffer_size = max(10, min(1000, config["buffer_size"]))
+**异常处理策略**：
+- 循环内异常：记录错误，暂停 1 秒后继续
+- 任务取消：正常退出，标记 `is_streaming = False`
+- 致命异常：记录错误，确保 `is_streaming = False`
+
+#### 2. 数据处理流程（`_process_and_broadcast_pose_data()`，行 112-138）
+```
+1. 遍历每个区域的原始数据
+2. 创建 PoseStreamData 对象（数据验证）
+3. 过滤低置信度数据（< min_confidence）
+4. 调用 _broadcast_pose_data() 广播数据
+```
+
+#### 3. 广播数据格式（`_broadcast_pose_data()`，行 140-173）
+```json
+{
+    "type": "pose_data",
+    "timestamp": "2026-04-05T08:13:15.083855",
+    "zone_id": "zone_1",
+    "data": {
+        "pose": {...},
+        "confidence": 0.85,
+        "activity": "standing"
+    },
+    "metadata": {...}  // 可选
+}
+```
+
+#### 4. 历史数据分块传输（`send_historical_data()`，行 213-270）
+```
+1. 从 pose_service 获取历史数据
+2. 将数据分块（chunk_size = 10）
+3. 逐块发送，每块间隔 0.1 秒
+4. 发送完成消息
+5. 错误时发送错误消息
+```
+
+### 协议与消息格式
+
+#### WebSocket 消息类型
+
+| 消息类型 | 方向 | 说明 |
+|----------|------|------|
+| `pose_data` | Server → Client | 实时姿态数据 |
+| `historical_data` | Server → Client | 历史数据分块 |
+| `historical_data_complete` | Server → Client | 历史数据发送完成 |
+| `zone_statistics` | Server → Client | 区域统计信息 |
+| `system_event` | Server → Client | 系统事件通知 |
+| `subscription_updated` | Server → Client | 订阅确认 |
+| `error` | Server → Client | 错误消息 |
+
+#### 订阅更新消息格式
+```json
+{
+    "type": "subscription_updated",
+    "client_id": "uuid-string",
+    "config": {
+        "zone_ids": ["zone_1"],
+        "min_confidence": 0.5,
+        "max_fps": 30,
+        "include_metadata": true,
+        "stream_types": ["pose_data"],
+        "subscribed_at": "2026-04-05T08:13:15.083855"
+    },
+    "timestamp": "2026-04-05T08:13:15.083855"
+}
 ```
 
 ## 关键代码路径与文件引用
 
-### 当前文件
-- **路径**: `v1/src/api/websocket/pose_stream.py`
-- **大小**: 14,841 bytes
-- **行数**: 384 行
-- **类**: `PoseStreamData` (行 21-29), `PoseStreamHandler` (行 32-384)
+### 内部调用关系
 
-### 依赖文件
+```
+pose_stream.py
+├── PoseStreamData (Pydantic Model)
+└── PoseStreamHandler
+    ├── __init__() ← 注入 ConnectionManager, PoseService, StreamService
+    ├── start_streaming() ← 被 main.py / orchestrator.py 调用
+    │   └── _stream_loop()
+    │       ├── pose_service.get_current_pose_data()
+    │       └── _process_and_broadcast_pose_data()
+    │           └── _broadcast_pose_data()
+    │               └── connection_manager.broadcast()
+    ├── handle_client_subscription() ← 被 stream.py 调用
+    ├── send_historical_data() ← 被 stream.py 调用
+    ├── send_zone_statistics() ← 被 stream.py 调用
+    ├── broadcast_system_event() ← 内部使用
+    ├── update_stream_config() ← 被管理接口调用
+    ├── get_stream_status() ← 被 main.py 调用
+    ├── get_performance_metrics() ← 被 main.py 调用
+    └── shutdown() ← 被 main.py / orchestrator.py 调用
+```
 
-| 文件/模块 | 类型 | 说明 |
-|-----------|------|------|
-| `fastapi.WebSocket` | 外部库 | WebSocket 类型提示 |
-| `pydantic.BaseModel` | 外部库 | 数据模型基类 |
-| `pydantic.Field` | 外部库 | 字段定义 |
-| `ConnectionManager` | 内部模块 | WebSocket 连接管理 |
-| `PoseService` | 内部服务 | 姿态数据获取 |
-| `StreamService` | 内部服务 | 流服务状态管理 |
+### 外部调用方
 
-### 调用方文件
+| 调用方文件 | 调用方法 | 用途 |
+|------------|----------|------|
+| `v1/src/api/main.py:75-79` | `__init__()` | 初始化 PoseStreamHandler |
+| `v1/src/api/main.py:104-105` | `start_streaming()` | 启动实时处理 |
+| `v1/src/api/main.py:119` | `shutdown()` | 应用关闭清理 |
+| `v1/src/api/main.py:342` | `get_stream_status()` | API 状态查询 |
+| `v1/src/api/main.py:369` | `get_performance_metrics()` | 指标查询 |
+| `v1/src/services/orchestrator.py:98-102` | `__init__()` | 服务初始化 |
+| `v1/src/services/orchestrator.py:175` | `start_streaming()` | 启动后台任务 |
+| `v1/src/services/orchestrator.py:229` | `shutdown()` | 服务关闭 |
 
-| 文件路径 | 使用方式 | 具体用途 |
-|----------|----------|----------|
-| `v1/src/api/main.py` | `PoseStreamHandler(connection_manager, pose_service, stream_service)` | FastAPI 应用初始化，存储在 app.state |
-| `v1/src/services/orchestrator.py` | 同上 | 服务编排器统一管理 |
-| `v1/src/api/routers/stream.py` | 间接通过 connection_manager | WebSocket 端点处理订阅 |
+### 依赖的服务
 
-### 被调用服务
-
-| 服务 | 方法 | 用途 |
-|------|------|------|
-| `PoseService` | `get_current_pose_data()` | 获取当前姿态数据 |
-| `PoseService` | `get_historical_data()` | 获取历史数据 |
-| `PoseService` | `get_zone_statistics()` | 获取区域统计 |
-| `PoseService` | `get_performance_metrics()` | 获取性能指标 |
-| `ConnectionManager` | `broadcast()` | 广播姿态数据 |
-| `ConnectionManager` | `send_to_client()` | 单播消息 |
-| `ConnectionManager` | `get_metrics()` | 获取连接指标 |
+```python
+from src.api.websocket.connection_manager import ConnectionManager
+from src.services.pose_service import PoseService
+from src.services.stream_service import StreamService
+```
 
 ## 依赖与外部交互
 
-### 外部库依赖
+### 上游依赖
 
-```python
-from fastapi import WebSocket
-from pydantic import BaseModel, Field
-```
+| 依赖 | 来源 | 用途 |
+|------|------|------|
+| `asyncio` | Python 标准库 | 异步任务管理 |
+| `json` | Python 标准库 | 数据处理 |
+| `logging` | Python 标准库 | 日志记录 |
+| `datetime` | Python 标准库 | 时间戳管理 |
+| `fastapi.WebSocket` | FastAPI | WebSocket 类型提示 |
+| `pydantic.BaseModel` | Pydantic | 数据模型定义 |
+| `ConnectionManager` | 内部模块 | WebSocket 连接管理 |
+| `PoseService` | 内部模块 | 姿态数据获取 |
+| `StreamService` | 内部模块 | 流服务状态查询 |
 
-### 运行时交互图
+### PoseService 交互接口
 
-```
-PoseStreamHandler
-├── PoseService
-│   ├── get_current_pose_data()  <-- 每帧调用
-│   ├── get_historical_data()    <-- 历史查询时
-│   └── get_performance_metrics() <-- 指标收集时
-├── ConnectionManager
-│   ├── broadcast()              <-- 数据广播
-│   └── send_to_client()         <-- 单播确认/错误
-├── StreamService
-│   └── (通过构造函数，但代码中未直接使用)
-└── WebSocket Clients
-    ├── 接收: pose_data, historical_data, system_event
-    └── 配置: zone_ids, min_confidence, max_fps
-```
+| 方法 | 用途 |
+|------|------|
+| `get_current_pose_data()` | 获取当前姿态数据（用于流式传输） |
+| `get_historical_data()` | 获取历史数据 |
+| `get_zone_statistics()` | 获取区域统计 |
+| `get_performance_metrics()` | 获取性能指标 |
 
-### 配置依赖
+### ConnectionManager 交互接口
 
-通过 `stream_config` 和订阅配置动态调整：
-- `fps`: 目标帧率（默认 30）
-- `min_confidence`: 全局置信度阈值（默认 0.5）
-- `include_metadata`: 是否包含元数据（默认 True）
-- `buffer_size`: 缓冲区大小（默认 100）
+| 方法 | 用途 |
+|------|------|
+| `broadcast(data, stream_type, zone_ids)` | 广播姿态数据 |
+| `send_to_client(client_id, data)` | 单播确认消息 |
 
 ## 风险、边界与改进建议
 
 ### 当前风险
 
-#### 1. 单点故障风险
-- **问题**: `_stream_loop()` 中的异常会导致整个流停止
-- **代码位置**: 行 80-110
-- **场景**: `pose_service.get_current_pose_data()` 持续失败
-- **影响**: 所有客户端都无法接收数据
+#### 1. **帧率控制精度问题**
+```python
+await asyncio.sleep(1.0 / self.stream_config["fps"])
+```
+- 使用 `asyncio.sleep()` 控制帧率，未考虑数据处理时间
+- 实际帧率 = sleep 时间 + 数据处理时间 + 广播时间
+- 30 FPS 目标下，若处理耗时 50ms，实际帧率约 22 FPS
 
-#### 2. 内存泄漏风险
-- **问题**: `subscribers` 字典在客户端断开时可能未清理
-- **代码位置**: 行 46，`handle_client_disconnect()` 需要被显式调用
-- **风险**: 如果连接管理器直接断开连接而不通知 handler，订阅数据残留
+#### 2. **无背压机制**
+- 当客户端处理速度慢于数据产生速度时，可能导致：
+  - 客户端消息队列堆积
+  - 内存持续增长
+  - 最终 OOM
 
-#### 3. 广播风暴风险
-- **问题**: 每个区域的数据都触发一次 `broadcast()` 调用
-- **代码位置**: 行 112-138
-- **场景**: 多区域（10+）同时有数据时，短时间内大量广播
-- **影响**: 连接管理器压力增大，可能丢消息
+#### 3. **订阅过滤在客户端侧**
+```python
+# 当前实现：所有数据都广播，客户端自行过滤
+await self.connection_manager.broadcast(
+    data=broadcast_data,
+    stream_type="pose",
+    zone_ids=[pose_data.zone_id]  # 仅按 zone 过滤
+)
+```
+- 未根据每个客户端的 `min_confidence` 和 `stream_types` 进行服务端过滤
+- 高并发场景下，大量无效数据被发送
 
-#### 4. 帧率漂移
-- **问题**: `asyncio.sleep(1.0 / fps)` 不考虑处理时间
-- **代码位置**: 行 98
-- **实际帧率**: `fps_actual = 1 / (sleep_time + processing_time)`
-- **示例**: 目标 30fps，处理耗时 20ms，实际约 24fps
+#### 4. **历史数据查询阻塞**
+```python
+historical_data = await self.pose_service.get_historical_data(...)
+```
+- 历史数据查询在主循环外，但仍是同步阻塞调用
+- 大数据量查询可能影响实时流性能
 
-#### 5. 历史数据查询阻塞
-- **问题**: `send_historical_data()` 是同步阻塞发送
-- **代码位置**: 行 213-270
-- **风险**: 大数据量时（limit=100）可能阻塞事件循环 10+ 秒
+#### 5. **配置更新竞态条件**
+```python
+async def update_stream_config(self, config: Dict[str, Any]):
+    # ... 更新 self.stream_config ...
+    await self.broadcast_system_event("stream_config_updated", ...)
+```
+- 配置更新和广播之间可能存在竞态
+- 客户端可能收到新配置前的旧数据
 
 ### 边界情况
 
-#### 1. 空数据场景
-- **场景**: `pose_data` 为 None 或空字典
-- **处理**: 行 91-95，记录 debug 日志后继续
-- **问题**: 连续空数据时，循环空转消耗 CPU
+#### 1. **Zone 数据为空**
+```python
+for zone_id, zone_data in raw_pose_data.items():
+    if not zone_data:
+        continue  # 跳过空数据
+```
+- 正确处理了空数据情况
 
-#### 2. 高置信度过滤
-- **场景**: `min_confidence` 设置过高（如 0.99）
-- **处理**: 行 131-132，过滤后 `continue`
-- **影响**: 客户端可能长时间收不到数据，误以为连接断开
+#### 2. **置信度计算**
+```python
+# 平均置信度计算
+zone_data[zone_id]["confidence"] = (current_confidence + person_confidence) / 2
+```
+- 使用简单平均，未考虑人数权重
+- 多人场景下置信度可能不够准确
 
-#### 3. 区域 ID 不匹配
-- **场景**: 客户端订阅的区域与实际数据区域不一致
-- **处理**: 依赖 `connection_manager.broadcast()` 的过滤
-- **问题**: 数据已处理但未广播，资源浪费
-
-#### 4. 快速配置变更
-- **场景**: 客户端频繁修改订阅配置
-- **处理**: `update_stream_config()` 行 311-338
-- **边界**: 无配置版本控制，可能应用部分更新
+#### 3. **历史数据分块边界**
+```python
+for i in range(0, len(historical_data), chunk_size):
+    chunk = historical_data[i:i + chunk_size]
+```
+- 正确处理了非整除情况
+- 但 `total_chunks` 计算使用了整数除法，可能差 1：
+  ```python
+  "total_chunks": (len(historical_data) + chunk_size - 1) // chunk_size  # 正确
+  ```
 
 ### 改进建议
 
-#### 1. 流循环健壮性
+#### 1. **精确帧率控制**
 ```python
+import time
+
 async def _stream_loop(self):
-    consecutive_errors = 0
-    max_consecutive_errors = 10
+    frame_interval = 1.0 / self.stream_config["fps"]
+    next_frame_time = time.monotonic()
     
     while self.is_streaming:
-        try:
-            start_time = asyncio.get_event_loop().time()
-            
-            pose_data = await self.pose_service.get_current_pose_data()
-            if pose_data:
-                await self._process_and_broadcast_pose_data(pose_data)
-                consecutive_errors = 0  # 重置错误计数
-            
-            # 精确帧率控制
-            elapsed = asyncio.get_event_loop().time() - start_time
-            sleep_time = max(0, 1.0 / self.stream_config["fps"] - elapsed)
+        # 处理帧
+        await self._process_frame()
+        
+        # 精确等待
+        next_frame_time += frame_interval
+        sleep_time = next_frame_time - time.monotonic()
+        if sleep_time > 0:
             await asyncio.sleep(sleep_time)
-            
-        except Exception as e:
-            consecutive_errors += 1
-            logger.error(f"Stream loop error ({consecutive_errors}): {e}")
-            
-            if consecutive_errors >= max_consecutive_errors:
-                logger.critical("Max consecutive errors reached, stopping stream")
-                await self.broadcast_system_event("stream_error", {"reason": "max_errors"})
-                break
-            
-            await asyncio.sleep(1.0)
 ```
 
-#### 2. 批量广播优化
+#### 2. **服务端订阅过滤**
 ```python
-async def _process_and_broadcast_pose_data(self, raw_pose_data: Dict[str, Any]):
-    """批量处理所有区域数据后统一广播"""
-    messages_by_zone = {}
-    
-    for zone_id, zone_data in raw_pose_data.items():
-        if not zone_data:
+async def _broadcast_pose_data(self, pose_data: PoseStreamData):
+    # 根据每个订阅者的配置进行过滤
+    for client_id, subscription in self.subscribers.items():
+        # 检查 zone_ids
+        if subscription["zone_ids"] and pose_data.zone_id not in subscription["zone_ids"]:
             continue
         
-        pose_stream_data = PoseStreamData(...)
-        if pose_stream_data.confidence < self.stream_config["min_confidence"]:
+        # 检查置信度
+        if pose_data.confidence < subscription["min_confidence"]:
             continue
         
-        messages_by_zone[zone_id] = self._create_broadcast_message(pose_stream_data)
-    
-    # 批量广播，减少连接管理器调用次数
-    if messages_by_zone:
-        await self.connection_manager.broadcast_batch(messages_by_zone)
+        # 检查 stream_types
+        if "pose_data" not in subscription["stream_types"]:
+            continue
+        
+        # 发送给该客户端
+        await self.connection_manager.send_to_client(client_id, broadcast_data)
 ```
 
-#### 3. 历史数据异步流式发送
+#### 3. **背压机制**
+```python
+async def _broadcast_pose_data(self, pose_data: PoseStreamData):
+    # 检查连接管理器的队列深度
+    conn_metrics = await self.connection_manager.get_metrics()
+    if conn_metrics.get("queue_depth", 0) > self.max_queue_depth:
+        logger.warning("Backpressure: skipping frame")
+        return
+    # ...
+```
+
+#### 4. **历史数据异步加载**
 ```python
 async def send_historical_data(self, ...):
-    """使用异步生成器避免阻塞"""
-    chunk_size = 10
+    # 使用生成器逐批加载，避免一次性加载大量数据
+    async for chunk in self.pose_service.get_historical_data_iter(...):
+        await self.connection_manager.send_to_client(client_id, chunk)
+```
+
+#### 5. **配置版本控制**
+```python
+class PoseStreamHandler:
+    def __init__(self, ...):
+        self.config_version = 0
     
-    async for chunk in self._get_historical_chunks(zone_id, start_time, end_time, chunk_size):
-        await self.connection_manager.send_to_client(client_id, {
-            "type": "historical_data_chunk",
-            "data": chunk,
-            "is_last": chunk.is_last
-        })
-        # 每块之间让出事件循环
-        await asyncio.sleep(0)
+    async def update_stream_config(self, config: Dict[str, Any]):
+        self.config_version += 1
+        # 在广播数据中包含配置版本
+        broadcast_data["config_version"] = self.config_version
 ```
 
-#### 4. 订阅自动清理机制
-```python
-def __init__(self, ...):
-    # 添加定期清理任务
-    self._cleanup_task = None
+### 代码质量评估
 
-async def start_streaming(self):
-    # ...
-    self._cleanup_task = asyncio.create_task(self._cleanup_subscribers_loop())
+| 维度 | 评分 | 说明 |
+|------|------|------|
+| 功能完整性 | ⭐⭐⭐⭐⭐ | 覆盖数据流全生命周期 |
+| 代码可读性 | ⭐⭐⭐⭐⭐ | 结构清晰，注释充分 |
+| 异常处理 | ⭐⭐⭐⭐ | 基本覆盖，但部分异常处理较简单 |
+| 性能优化 | ⭐⭐⭐ | 缺乏背压、精确帧率控制 |
+| 可配置性 | ⭐⭐⭐⭐ | 流参数可配置，但过滤逻辑不够灵活 |
+| 日志记录 | ⭐⭐⭐⭐⭐ | 详细的 emoji 日志，便于调试 |
 
-async def _cleanup_subscribers_loop(self):
-    """定期清理无效订阅"""
-    while self.is_streaming:
-        await asyncio.sleep(60)
-        
-        active_client_ids = set(self.connection_manager.connections.keys())
-        stale_subscribers = [
-            client_id for client_id in self.subscribers
-            if client_id not in active_client_ids
-        ]
-        
-        for client_id in stale_subscribers:
-            del self.subscribers[client_id]
-            logger.info(f"Cleaned up stale subscriber: {client_id}")
-```
+### 日志记录特点
 
-#### 5. 自适应帧率
-```python
-async def _stream_loop(self):
-    target_fps = self.stream_config["fps"]
-    
-    while self.is_streaming:
-        start_time = time.monotonic()
-        
-        # ... 获取和处理数据 ...
-        
-        elapsed = time.monotonic() - start_time
-        current_fps = 1.0 / elapsed if elapsed > 0 else float('inf')
-        
-        # 如果持续无法达到目标帧率，降低目标
-        if current_fps < target_fps * 0.8:
-            target_fps = max(5, int(current_fps))
-            logger.warning(f"Reducing target FPS to {target_fps}")
-        
-        sleep_time = max(0, 1.0 / target_fps - elapsed)
-        await asyncio.sleep(sleep_time)
-```
+代码中使用了丰富的 emoji 图标增强日志可读性：
+- `🚀` 启动/停止事件
+- `📡` 数据获取
+- `📊` 数据接收
+- `📤` 数据发送
+- `✅` 成功操作
+- `⚠️` 警告
+- `🛑` 停止事件
 
-#### 6. 结构化日志
-```python
-import structlog
+### 测试覆盖
 
-logger = structlog.get_logger()
+相关测试文件：`v1/tests/integration/test_websocket_streaming.py`
 
-async def _broadcast_pose_data(self, pose_data: PoseStreamData):
-    logger.info(
-        "broadcasting_pose_data",
-        zone_id=pose_data.zone_id,
-        confidence=pose_data.confidence,
-        person_count=len(pose_data.pose_data.get("persons", [])),
-        timestamp=pose_data.timestamp.isoformat()
-    )
-```
+**注意**：当前测试主要关注 WebSocket 连接层面，对 PoseStreamHandler 的业务逻辑覆盖有限。建议增加：
+- 数据流循环的单元测试
+- 订阅过滤逻辑的测试
+- 历史数据分块传输的测试
+- 性能压力测试
 
-### 测试覆盖建议
+---
 
-1. **流循环测试**: 模拟 pose_service 异常，验证重试和恢复机制
-2. **性能测试**: 100+ 区域同时广播，测量延迟和吞吐量
-3. **边界测试**: 空数据、超高置信度阈值、超大历史数据查询
-4. **并发测试**: 多个客户端同时订阅/取消订阅
-5. **故障注入**: 连接管理器广播失败时的错误处理
+**研究完成时间**: 2026-04-05  
+**文件大小**: 14,841 bytes  
+**代码行数**: 384 行

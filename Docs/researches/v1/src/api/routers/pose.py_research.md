@@ -2,397 +2,356 @@
 
 ## 场景与职责
 
-`pose.py` 是 WiFi-DensePose API 的姿态估计核心路由模块，提供基于 WiFi CSI (Channel State Information) 数据的人体姿态估计、区域占用分析、历史数据查询和系统校准功能。该模块是系统的核心业务接口，连接前端应用与底层姿态估计服务。
+该文件实现 WiFi-DensePose API 的姿态估计相关端点，提供基于 WiFi CSI（Channel State Information）数据的人体姿态检测、区域 occupancy 监控、历史数据查询和系统校准功能。
 
 **核心职责：**
-- 实时姿态估计（当前帧分析）
-- 自定义参数姿态分析
-- 区域占用监控（单区域/全区域）
-- 历史数据查询与聚合
-- 活动检测查询
-- 系统校准管理
-- 统计分析
+- 实时姿态估计（/current, /analyze）
+- 区域 occupancy 监控（/zones/{zone_id}/occupancy, /zones/summary）
+- 历史数据查询（/historical）
+- 活动检测（/activities）
+- 系统校准（/calibrate, /calibration/status）
+- 统计分析（/stats）
 
 ## 功能点目的
 
-| 端点 | 方法 | 认证 | 功能目的 |
-|------|------|------|----------|
+| 端点 | 方法 | 认证 | 目的 |
+|------|------|------|------|
 | `/current` | GET | 可选 | 获取当前姿态估计结果 |
-| `/analyze` | POST | 必需 | 使用自定义参数触发姿态分析 |
-| `/zones/{zone_id}/occupancy` | GET | 可选 | 获取指定区域的占用情况 |
-| `/zones/summary` | GET | 可选 | 获取所有区域的占用摘要 |
-| `/historical` | POST | 必需 | 查询历史姿态数据（支持聚合） |
+| `/analyze` | POST | 必需 | 触发自定义参数的姿态分析 |
+| `/zones/{zone_id}/occupancy` | GET | 可选 | 获取指定区域 occupancy |
+| `/zones/summary` | GET | 可选 | 获取所有区域 occupancy 汇总 |
+| `/historical` | POST | 必需 | 查询历史姿态数据（最多7天） |
 | `/activities` | GET | 可选 | 获取最近检测到的活动 |
 | `/calibrate` | POST | 必需 | 启动系统校准流程 |
 | `/calibration/status` | GET | 必需 | 获取校准状态 |
-| `/stats` | GET | 可选 | 获取姿态估计统计数据 |
+| `/stats` | GET | 可选 | 获取姿态估计统计信息 |
 
 ## 具体技术实现
 
-### 关键数据结构
+### 关键流程
 
-#### 请求模型
-
-```python
-class PoseEstimationRequest(BaseModel):
-    """姿态估计请求模型"""
-    zone_ids: Optional[List[str]] = None          # 指定分析区域
-    confidence_threshold: Optional[float] = None  # 置信度阈值 (0.0-1.0)
-    max_persons: Optional[int] = None             # 最大检测人数 (1-50)
-    include_keypoints: bool = True                # 是否包含关键点
-    include_segmentation: bool = False            # 是否包含分割掩码
-
-class HistoricalDataRequest(BaseModel):
-    """历史数据查询请求"""
-    start_time: datetime                          # 查询开始时间
-    end_time: datetime                            # 查询结束时间
-    zone_ids: Optional[List[str]] = None          # 区域过滤
-    aggregation_interval: int = 300               # 聚合间隔秒数 (60-3600)
-    include_raw_data: bool = False                # 是否包含原始数据
-```
-
-#### 响应模型
+#### 1. 姿态估计流程 (/current)
 
 ```python
-class PersonPose(BaseModel):
-    """单个人体姿态数据"""
-    person_id: str                                # 人员唯一标识
-    confidence: float                             # 检测置信度
-    bounding_box: Dict[str, float]                # 边界框 (x, y, width, height)
-    keypoints: Optional[List[Dict[str, Any]]]     # 关键点列表
-    segmentation: Optional[Dict[str, Any]]        # 分割数据
-    zone_id: Optional[str]                        # 所在区域
-    activity: Optional[str]                       # 检测到的活动
-    timestamp: datetime                           # 检测时间戳
-
-class PoseEstimationResponse(BaseModel):
-    """姿态估计响应"""
-    timestamp: datetime                           # 分析时间戳
-    frame_id: str                                 # 帧唯一标识
-    persons: List[PersonPose]                     # 检测到的人员列表
-    zone_summary: Dict[str, int]                  # 各区域人数统计
-    processing_time_ms: float                     # 处理耗时(毫秒)
-    metadata: Dict[str, Any]                      # 附加元数据
-```
-
-### 核心流程
-
-#### 1. 实时姿态估计流程
-
-```
-GET /current
-    │
-    ├── 依赖注入
-    │   ├── PoseEstimationRequest (查询参数)
-    │   ├── PoseService (服务实例)
-    │   └── current_user (可选认证)
-    │
-    ├── 调用 pose_service.estimate_poses()
-    │   ├── zone_ids: 指定区域过滤
-    │   ├── confidence_threshold: 置信度阈值
-    │   ├── max_persons: 最大人数限制
-    │   ├── include_keypoints: 是否包含关键点
-    │   └── include_segmentation: 是否包含分割
-    │
-    └── 返回 PoseEstimationResponse
-```
-
-#### 2. 自定义分析流程（支持后台任务）
-
-```
-POST /analyze
-    │
-    ├── 依赖注入
-    │   ├── PoseEstimationRequest (请求体)
-    │   ├── BackgroundTasks (后台任务)
-    │   ├── PoseService
-    │   └── require_auth (强制认证)
-    │
-    ├── 调用 pose_service.analyze_with_params()
-    │
-    ├── 条件触发后台处理
-    │   └── if include_segmentation:
-    │       └── background_tasks.add_task(
-    │           pose_service.process_segmentation_data, frame_id)
-    │
-    └── 返回 PoseEstimationResponse
-```
-
-#### 3. 历史数据查询流程
-
-```
-POST /historical
-    │
-    ├── 输入验证
-    │   ├── end_time > start_time (400 错误)
-    │   └── 时间范围 <= 7 天 (400 错误)
-    │
-    ├── 调用 pose_service.get_historical_data()
-    │   ├── 时间范围过滤
-    │   ├── 区域过滤
-    │   ├── 按 interval 聚合
-    │   └── 可选原始数据
-    │
-    └── 返回结构化历史数据
-```
-
-#### 4. 校准流程
-
-```
-POST /calibrate
-    │
-    ├── 检查校准状态
-    │   └── if is_calibrating(): 返回 409 Conflict
-    │
-    ├── 启动校准
-    │   ├── calibration_id = await pose_service.start_calibration()
-    │   └── background_tasks.add_task(pose_service.run_calibration, calibration_id)
-    │
-    └── 返回 calibration_id 和预计耗时
-```
-
-### 依赖注入机制
-
-```python
-# 服务依赖（带缓存）
-from src.api.dependencies import get_pose_service, get_hardware_service
-
-# 认证依赖
-from src.api.dependencies import get_current_user, require_auth
-
-# 端点示例
 @router.get("/current", response_model=PoseEstimationResponse)
 async def get_current_pose_estimation(
-    request: PoseEstimationRequest = Depends(),           # 自动解析查询参数
-    pose_service: PoseService = Depends(get_pose_service), # 单例服务
-    current_user: Optional[Dict] = Depends(get_current_user)  # 可选认证
+    request: PoseEstimationRequest = Depends(),
+    pose_service: PoseService = Depends(get_pose_service),
+    current_user: Optional[Dict] = Depends(get_current_user)
 ):
-    ...
+    # 1. 解析请求参数（zone_ids, confidence_threshold, max_persons 等）
+    # 2. 调用 pose_service.estimate_poses()
+    # 3. 返回 PoseEstimationResponse
+```
+
+**PoseEstimationRequest 参数：**
+- `zone_ids`: 指定分析区域（可选，默认所有区域）
+- `confidence_threshold`: 置信度阈值 0.0-1.0（可选）
+- `max_persons`: 最大检测人数 1-50（可选）
+- `include_keypoints`: 是否包含关键点数据（默认 True）
+- `include_segmentation`: 是否包含 DensePose 分割掩码（默认 False）
+
+#### 2. 自定义分析流程 (/analyze)
+
+```python
+@router.post("/analyze", response_model=PoseEstimationResponse)
+async def analyze_pose_data(
+    request: PoseEstimationRequest,
+    background_tasks: BackgroundTasks,
+    pose_service: PoseService = Depends(get_pose_service),
+    current_user: Dict = Depends(require_auth)
+):
+    # 1. 验证用户认证
+    # 2. 调用 pose_service.analyze_with_params()
+    # 3. 如需要分割，添加后台任务处理
+    if request.include_segmentation:
+        background_tasks.add_task(
+            pose_service.process_segmentation_data,
+            result["frame_id"]
+        )
+```
+
+#### 3. 历史数据查询流程 (/historical)
+
+```python
+@router.post("/historical")
+async def get_historical_data(
+    request: HistoricalDataRequest,
+    pose_service: PoseService = Depends(get_pose_service),
+    current_user: Dict = Depends(require_auth)
+):
+    # 1. 验证时间范围
+    if request.end_time <= request.start_time:
+        raise HTTPException(400, "End time must be after start time")
+    
+    # 2. 限制查询范围（最多7天）
+    max_range = timedelta(days=7)
+    if request.end_time - request.start_time > max_range:
+        raise HTTPException(400, "Query range cannot exceed 7 days")
+    
+    # 3. 调用 pose_service.get_historical_data()
+```
+
+**HistoricalDataRequest 参数：**
+- `start_time`: 查询开始时间（必需）
+- `end_time`: 查询结束时间（必需）
+- `zone_ids`: 区域过滤（可选）
+- `aggregation_interval`: 聚合间隔秒数 60-3600（默认 300）
+- `include_raw_data`: 是否包含原始数据（默认 False）
+
+#### 4. 校准流程 (/calibrate)
+
+```python
+@router.post("/calibrate")
+async def calibrate_pose_system(
+    background_tasks: BackgroundTasks,
+    pose_service: PoseService = Depends(get_pose_service),
+    hardware_service: HardwareService = Depends(get_hardware_service),
+    current_user: Dict = Depends(require_auth)
+):
+    # 1. 检查是否已在校准中
+    if await pose_service.is_calibrating():
+        raise HTTPException(409, "Calibration already in progress")
+    
+    # 2. 启动校准
+    calibration_id = await pose_service.start_calibration()
+    
+    # 3. 后台执行校准任务
+    background_tasks.add_task(
+        pose_service.run_calibration,
+        calibration_id
+    )
+```
+
+### 数据结构
+
+#### PoseEstimationRequest (Pydantic Model)
+```python
+class PoseEstimationRequest(BaseModel):
+    zone_ids: Optional[List[str]] = None
+    confidence_threshold: Optional[float] = Field(None, ge=0.0, le=1.0)
+    max_persons: Optional[int] = Field(None, ge=1, le=50)
+    include_keypoints: bool = True
+    include_segmentation: bool = False
+```
+
+#### PersonPose (Pydantic Model)
+```python
+class PersonPose(BaseModel):
+    person_id: str
+    confidence: float
+    bounding_box: Dict[str, float]  # {x, y, width, height}
+    keypoints: Optional[List[Dict[str, Any]]]  # [{name, x, y, confidence}]
+    segmentation: Optional[Dict[str, Any]]
+    zone_id: Optional[str]
+    activity: Optional[str]  # walking, standing, sitting, lying, unknown
+    timestamp: datetime
+```
+
+#### PoseEstimationResponse (Pydantic Model)
+```python
+class PoseEstimationResponse(BaseModel):
+    timestamp: datetime
+    frame_id: str
+    persons: List[PersonPose]
+    zone_summary: Dict[str, int]  # {zone_id: person_count}
+    processing_time_ms: float
+    metadata: Dict[str, Any]
+```
+
+#### HistoricalDataRequest (Pydantic Model)
+```python
+class HistoricalDataRequest(BaseModel):
+    start_time: datetime
+    end_time: datetime
+    zone_ids: Optional[List[str]] = None
+    aggregation_interval: Optional[int] = Field(300, ge=60, le=3600)
+    include_raw_data: bool = False
+```
+
+### 关键人体关键点定义
+
+```python
+keypoint_names = [
+    "nose", "left_eye", "right_eye", "left_ear", "right_ear",
+    "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
+    "left_wrist", "right_wrist", "left_hip", "right_hip",
+    "left_knee", "right_knee", "left_ankle", "right_ankle",
+]  # 共 17 个关键点（COCO 格式）
 ```
 
 ## 关键代码路径与文件引用
 
-### 内部依赖
+### 依赖注入
+
+```python
+from src.api.dependencies import (
+    get_pose_service,
+    get_hardware_service,
+    get_current_user,
+    require_auth
+)
+from src.services.pose_service import PoseService
+from src.services.hardware_service import HardwareService
+from src.config.settings import get_settings
+```
+
+### 服务调用关系
 
 ```
 pose.py
-    ├── src.api.dependencies
-    │   ├── get_pose_service         # 获取姿态服务实例
-    │   ├── get_hardware_service     # 获取硬件服务实例
-    │   ├── get_current_user         # 可选认证
-    │   └── require_auth             # 强制认证
-    ├── src.services.pose_service
-    │   └── PoseService              # 姿态估计服务类
-    ├── src.services.hardware_service
-    │   └── HardwareService          # 硬件服务类
-    └── src.config.settings
-        └── get_settings             # 配置获取
+├── /current
+│   └── pose_service.estimate_poses()
+├── /analyze
+│   ├── pose_service.analyze_with_params()
+│   └── pose_service.process_segmentation_data() [后台任务]
+├── /zones/{zone_id}/occupancy
+│   └── pose_service.get_zone_occupancy()
+├── /zones/summary
+│   └── pose_service.get_zones_summary()
+├── /historical
+│   └── pose_service.get_historical_data()
+├── /activities
+│   └── pose_service.get_recent_activities()
+├── /calibrate
+│   ├── pose_service.is_calibrating()
+│   ├── pose_service.start_calibration()
+│   └── pose_service.run_calibration() [后台任务]
+├── /calibration/status
+│   └── pose_service.get_calibration_status()
+└── /stats
+    └── pose_service.get_statistics()
 ```
 
-### 服务层交互
+### 测试引用
 
-```
-pose.py (Router Layer)
-    │
-    ├──▶ PoseService (Service Layer)
-    │       ├── estimate_poses()           # 实时估计
-    │       ├── analyze_with_params()      # 自定义分析
-    │       ├── get_zone_occupancy()       # 区域占用
-    │       ├── get_zones_summary()        # 区域摘要
-    │       ├── get_historical_data()      # 历史数据
-    │       ├── get_recent_activities()    # 活动检测
-    │       ├── start_calibration()        # 启动校准
-    │       ├── get_calibration_status()   # 校准状态
-    │       └── get_statistics()           # 统计分析
-    │
-    └──▶ HardwareService (Service Layer)
-            └── 校准时的硬件交互
-```
-
-### 被引用路径
-
-```
-v1/src/api/main.py
-    └── from src.api.routers import pose
-        └── app.include_router(
-            pose.router,
-            prefix=f"{settings.api_prefix}/pose",
-            tags=["Pose Estimation"]
-        )
-```
+- `v1/tests/integration/test_api_endpoints.py`: API 端点集成测试
+- `v1/tests/integration/test_pose_pipeline.py`: 姿态估计管道测试
 
 ## 依赖与外部交互
 
-### 第三方依赖
+### 外部库依赖
 
-| 依赖 | 用途 |
+| 库 | 用途 |
+|----|------|
+| `fastapi` | APIRouter、HTTPException、Depends、BackgroundTasks、Query |
+| `pydantic` | BaseModel、Field 用于请求/响应验证 |
+
+### 项目内部依赖
+
+| 模块 | 用途 |
 |------|------|
-| fastapi | APIRouter, Depends, HTTPException, Query, BackgroundTasks |
-| pydantic | BaseModel, Field 数据验证 |
-| typing | 类型注解支持 |
-| datetime | 时间处理 |
+| `src.api.dependencies` | 依赖注入（服务获取、认证） |
+| `src.services.pose_service` | PoseService 类型提示 |
+| `src.services.hardware_service` | HardwareService 类型提示 |
+| `src.config.settings` | 配置获取 |
 
-### 数据流
+### 服务依赖（运行时）
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                         pose.py                                  │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  HTTP Request                                                    │
-│      │                                                           │
-│      ▼                                                           │
-│  ┌─────────────┐    ┌─────────────┐    ┌─────────────────────┐  │
-│  │   Request   │───▶│   Pydantic  │───▶│   PoseEstimation    │  │
-│  │   Parsing   │    │  Validation │    │      Request        │  │
-│  └─────────────┘    └─────────────┘    └─────────────────────┘  │
-│                                                   │               │
-│  ┌─────────────┐    ┌─────────────┐              ▼               │
-│  │   Response  │◀───│   Format    │◀──┌─────────────────────┐  │
-│  │  (JSON)     │    │   Output    │   │   PoseService       │  │
-│  └─────────────┘    └─────────────┘   │   estimate_poses()  │  │
-│                                       └─────────────────────┘  │
-│                                                   │               │
-│                                                   ▼               │
-│                                       ┌─────────────────────┐    │
-│                                       │   CSI Processor     │    │
-│                                       │   DensePose Model   │    │
-│                                       │   Modality Trans.   │    │
-│                                       └─────────────────────┘    │
-│                                                                  │
-└─────────────────────────────────────────────────────────────────┘
-```
+- `PoseService`: 处理姿态估计核心业务逻辑
+- `HardwareService`: 校准流程中可能用到硬件接口
 
 ## 风险、边界与改进建议
 
-### 潜在风险
+### 当前风险
 
-1. **后台任务无状态跟踪**
-   - 问题：`/analyze` 的分割处理后台任务提交后无法查询状态
-   - 位置：第 165-169 行
-   - 建议：返回任务 ID，支持任务状态查询
+1. **无 CSI 数据输入验证**: /current 端点未验证 CSI 数据是否存在
+   ```python
+   # 当前实现依赖服务层处理，路由层无验证
+   result = await pose_service.estimate_poses(...)
+   ```
 
-2. **校准并发控制**
-   - 问题：虽然检查了 `is_calibrating()`，但非原子操作，存在竞态条件
-   - 位置：第 332-336 行
-   - 建议：使用分布式锁或原子操作
+2. **后台任务无状态追踪**: 分割处理和校准任务启动后无进度追踪机制
 
-3. **历史数据查询范围限制**
-   - 问题：7 天限制为硬编码
-   - 位置：第 255-260 行
-   - 建议：移至配置文件
+3. **硬编码活动类型**: 活动分类（walking, standing 等）硬编码在模型中
 
-4. **区域 ID 处理不一致**
-   - 问题：部分端点使用路径参数，部分使用查询参数
-   - 建议：统一参数传递方式
+4. **历史数据查询限制**: 7天限制为硬编码，无法配置
+   ```python
+   max_range = timedelta(days=7)  # 硬编码
+   ```
 
-### 边界条件
+5. **无速率限制**: 姿态估计端点可能被频繁调用导致资源耗尽
 
-| 场景 | 处理行为 |
-|------|----------|
-| 区域不存在 | 返回 404 Not Found |
-| 时间范围无效 | 返回 400 Bad Request |
-| 校准进行中 | 返回 409 Conflict |
-| 服务未就绪 | 抛出 500 Internal Server Error |
-| 无权限访问 | 401/403 由依赖层处理 |
+6. **zone_id 注入风险**: URL 参数 zone_id 直接传递，需确保服务层有验证
+
+### 边界情况
+
+1. **空区域**: zone_ids 为空时默认处理所有区域
+2. **时间范围无效**: end_time <= start_time 返回 400 错误
+3. **校准冲突**: 重复请求校准返回 409 Conflict
+4. **区域不存在**: get_zone_occupancy 返回 404
 
 ### 改进建议
 
-1. **任务状态跟踪**
+1. **输入验证增强**:
+   ```python
+   # 添加 CSI 数据存在性检查
+   async def get_current_pose_estimation(
+       csi_data: Optional[bytes] = None,  # 从请求体接收
+       ...
+   ):
+       if not csi_data and not settings.mock_pose_data:
+           raise HTTPException(400, "CSI data required")
+   ```
 
-```python
-# 添加后台任务管理
-from typing import Dict
-_task_status: Dict[str, Dict] = {}
+2. **后台任务状态追踪**:
+   ```python
+   # 使用任务队列（如 Celery）替代 BackgroundTasks
+   task_id = await task_queue.submit(
+       pose_service.run_calibration,
+       calibration_id
+   )
+   return {"calibration_id": calibration_id, "task_id": task_id}
+   ```
 
-@router.post("/analyze")
-async def analyze_pose_data(...):
-    task_id = str(uuid.uuid4())
-    _task_status[task_id] = {"status": "pending", "frame_id": result["frame_id"]}
-    
-    background_tasks.add_task(
-        _process_with_tracking,
-        task_id,
-        pose_service,
-        result["frame_id"]
-    )
-    
-    return {"task_id": task_id, **result}
+3. **可配置查询限制**:
+   ```python
+   # 添加到 Settings
+   max_historical_query_days: int = 7
+   max_historical_points: int = 10000
+   ```
 
-@router.get("/tasks/{task_id}")
-async def get_task_status(task_id: str):
-    return _task_status.get(task_id, {"status": "not_found"})
-```
+4. **速率限制**:
+   ```python
+   from fastapi_limiter import RateLimiter
+   
+   @router.get("/current", dependencies=[RateLimiter(times=10, seconds=1)])
+   async def get_current_pose_estimation(...):
+       ...
+   ```
 
-2. **批量区域查询优化**
+5. **批量查询优化**:
+   ```python
+   # 支持批量区域查询
+   @router.post("/zones/batch")
+   async def get_zones_batch_occupancy(
+       zone_ids: List[str],
+       ...
+   ):
+       # 并行查询多个区域
+   ```
 
-```python
-# 当前逐个查询改为批量查询
-@router.post("/zones/batch")
-async def get_zones_batch(
-    zone_ids: List[str],
-    pose_service: PoseService = Depends(get_pose_service)
-):
-    """批量获取多个区域数据"""
-    results = await asyncio.gather(
-        *[pose_service.get_zone_occupancy(zid) for zid in zone_ids],
-        return_exceptions=True
-    )
-    return {"zones": {zid: result for zid, result in zip(zone_ids, results)}}
-```
+6. **缓存机制**:
+   ```python
+   # 对频繁查询的当前状态添加缓存
+   @cache(expire=1)  # 1秒缓存
+   async def get_current_pose_estimation(...):
+       ...
+   ```
 
-3. **响应缓存**
+7. **WebSocket 实时推送**:
+   ```python
+   # 与 stream.py 集成，支持姿态数据实时推送
+   # 避免客户端频繁轮询 /current 端点
+   ```
 
-```python
-from fastapi_cache.decorator import cache
-
-@router.get("/current")
-@cache(expire=1)  # 缓存 1 秒，避免高频请求压垮服务
-async def get_current_pose_estimation(...):
-    ...
-```
-
-4. **WebSocket 实时推送**
-
-```python
-# 添加 WebSocket 端点用于实时姿态推送
-@router.websocket("/ws/realtime")
-async def websocket_pose_stream(websocket: WebSocket):
-    await websocket.accept()
-    try:
-        while True:
-            result = await pose_service.estimate_poses()
-            await websocket.send_json(result)
-            await asyncio.sleep(0.033)  # 30 FPS
-    except WebSocketDisconnect:
-        pass
-```
-
-5. **请求限流细化**
-
-```python
-from fastapi_limiter.depends import RateLimiter
-
-@router.post("/historical")
-async def get_historical_data(
-    ...,
-    rate_limit: bool = Depends(RateLimiter(times=10, seconds=60))
-):
-    """历史数据查询限流：每分钟 10 次"""
-    ...
-```
-
-6. **OpenAPI 增强**
-
-```python
-@router.get(
-    "/current",
-    response_model=PoseEstimationResponse,
-    summary="获取当前姿态估计",
-    description="基于 WiFi CSI 数据获取当前检测到的人体姿态",
-    responses={
-        200: {"description": "成功返回姿态数据"},
-        500: {"description": "姿态估计服务异常"}
-    }
-)
-```
+8. **数据导出功能**:
+   ```python
+   # 支持历史数据导出为 CSV/JSON
+   @router.post("/historical/export")
+   async def export_historical_data(
+       request: HistoricalDataRequest,
+       format: Literal["json", "csv"] = "json"
+   ):
+       ...
+   ```

@@ -2,16 +2,16 @@
 
 ## 场景与职责
 
-`__init__.py` 是 FastAPI 中间件包的入口模块，负责统一暴露该包下的公共 API。它遵循 Python 包的标准组织模式，将内部实现细节封装，对外提供简洁的接口。
+该文件是 WiFi-DensePose API 的 FastAPI 中间件包的入口模块，负责统一暴露中间件组件。作为包的 `__init__.py`，它遵循 Python 包规范，将内部实现细节封装，对外提供简洁的接口。
 
 **核心职责：**
-- 作为 `src.api.middleware` 包的入口点
-- 暴露 `AuthMiddleware` 和 `RateLimitMiddleware` 两个主要中间件类
-- 控制包的公共接口，隐藏内部实现细节
+- 聚合 `auth.py` 和 `rate_limit.py` 中的中间件类
+- 提供统一的中间件导入入口
+- 控制包的公开 API（通过 `__all__`）
 
 ## 功能点目的
 
-### 1. 包初始化与接口暴露
+### 1. 模块聚合与命名空间管理
 
 ```python
 from .auth import AuthMiddleware
@@ -20,194 +20,118 @@ from .rate_limit import RateLimitMiddleware
 __all__ = ["AuthMiddleware", "RateLimitMiddleware"]
 ```
 
-**设计意图：**
-- 通过 `__all__` 显式定义公共接口，限制 `from src.api.middleware import *` 的行为
-- 将内部模块组织成统一的包结构，便于外部调用
-- 提供清晰的导入路径：`from src.api.middleware import AuthMiddleware, RateLimitMiddleware`
+**目的：**
+- 简化调用方导入：`from src.api.middleware import AuthMiddleware`
+- 避免调用方直接依赖内部文件结构
+- 通过 `__all__` 明确声明公开接口，防止 IDE 自动导入私有成员
 
 ## 具体技术实现
 
-### 模块导出机制
+### 关键数据结构
 
-| 导出名称 | 来源模块 | 功能描述 |
-|---------|---------|---------|
-| `AuthMiddleware` | `.auth` | JWT 认证中间件，处理请求的身份验证 |
-| `RateLimitMiddleware` | `.rate_limit` | 速率限制中间件，控制请求频率 |
+| 名称 | 类型 | 说明 |
+|------|------|------|
+| `__all__` | `list[str]` | 包公开接口白名单 |
 
-### 包结构组织
+### 导入映射关系
 
-```
-src/api/middleware/
-├── __init__.py          # 包入口，暴露公共接口
-├── auth.py              # 认证中间件实现
-└── rate_limit.py        # 限流中间件实现
-```
+| 内部路径 | 公开名称 | 用途 |
+|----------|----------|------|
+| `.auth.AuthMiddleware` | `AuthMiddleware` | JWT 认证中间件 |
+| `.rate_limit.RateLimitMiddleware` | `RateLimitMiddleware` | 速率限制中间件 |
 
 ## 关键代码路径与文件引用
 
-### 导入关系图
+### 被调用方（谁在使用这个包）
 
 ```
-src/api/middleware/__init__.py
-    ├── from .auth import AuthMiddleware
-    │   └── src/api/middleware/auth.py (303 lines)
-    │       ├── class AuthMiddleware(BaseHTTPMiddleware)
-    │       ├── class TokenBlacklist
-    │       ├── class SecurityHeaders
-    │       └── class APIKeyAuth
-    └── from .rate_limit import RateLimitMiddleware
-        └── src/api/middleware/rate_limit.py (325 lines)
-            └── class RateLimitMiddleware(BaseHTTPMiddleware)
+v1/src/api/main.py (行21-22)
+├── from src.api.middleware.auth import AuthMiddleware
+└── from src.api.middleware.rate_limit import RateLimitMiddleware
 ```
 
-### 调用方引用
+注意：`main.py` 实际是直接导入子模块，而非通过 `__init__.py`。这是项目中存在两种中间件实现（`src/middleware/` 和 `src/api/middleware/`）导致的混乱。
 
-**主应用入口：**
-- `src/api/main.py` (line 21-22): 
-  ```python
-  from src.api.middleware.auth import AuthMiddleware
-  from src.api.middleware.rate_limit import RateLimitMiddleware
-  ```
+### 同目录文件依赖
 
-**中间件注册：**
-- `src/api/main.py` (line 152-156):
-  ```python
-  if settings.enable_rate_limiting:
-      app.add_middleware(RateLimitMiddleware)
-  
-  if settings.enable_authentication:
-      app.add_middleware(AuthMiddleware)
-  ```
-
-**应用工厂模式：**
-- `src/app.py` (line 18-19):
-  ```python
-  from src.middleware.auth import AuthenticationMiddleware
-  from src.middleware.rate_limit import RateLimitMiddleware
-  ```
-  > 注意：这里引用的是 `src/middleware/` 目录下的中间件，与 `src/api/middleware/` 是不同实现
+```
+v1/src/api/middleware/
+├── __init__.py          # 本文件（简单聚合）
+├── auth.py              # AuthMiddleware 实现 (303行)
+└── rate_limit.py        # RateLimitMiddleware 实现 (325行)
+```
 
 ## 依赖与外部交互
 
-### 内部依赖
+### 导入依赖
 
-| 依赖模块 | 路径 | 说明 |
-|---------|------|------|
-| auth.py | `./auth` | JWT 认证中间件实现 |
-| rate_limit.py | `./rate_limit` | 速率限制中间件实现 |
-
-### 外部依赖（通过子模块间接依赖）
-
-| 依赖库 | 用途 | 配置位置 |
-|-------|------|---------|
-| `python-jose` | JWT 令牌编码/解码 | `pyproject.toml` line 84 |
-| `fastapi` | BaseHTTPMiddleware 基类 | `pyproject.toml` line 79 |
-| `starlette` | ASGI 中间件基础 | 随 FastAPI 安装 |
+| 依赖 | 来源 | 用途 |
+|------|------|------|
+| `AuthMiddleware` | `.auth` | JWT 认证功能 |
+| `RateLimitMiddleware` | `.rate_limit` | 速率限制功能 |
 
 ### 配置依赖
 
-中间件行为受 `src/config/settings.py` 控制：
-
-```python
-# 认证相关配置 (line 29-31)
-secret_key: str = Field(..., description="Secret key for JWT tokens")
-jwt_algorithm: str = Field(default="HS256", description="JWT algorithm")
-jwt_expire_hours: int = Field(default=24, description="JWT token expiration in hours")
-
-# 限流相关配置 (line 36-38)
-rate_limit_requests: int = Field(default=100, description="Rate limit requests per window")
-rate_limit_authenticated_requests: int = Field(default=1000, description="Rate limit for authenticated users")
-rate_limit_window: int = Field(default=3600, description="Rate limit window in seconds")
-
-# 功能开关 (line 137-138)
-enable_authentication: bool = Field(default=True, description="Enable authentication")
-enable_rate_limiting: bool = Field(default=True, description="Enable rate limiting")
-```
+本文件本身不直接读取配置，但暴露的中间件类依赖：
+- `src.config.settings.get_settings()` - 获取应用配置
 
 ## 风险、边界与改进建议
 
 ### 当前风险
 
-1. **代码重复风险**
-   - 项目存在两套中间件实现：`src/api/middleware/` 和 `src/middleware/`
-   - 两套实现功能相似但代码不同，增加维护成本
-   - 可能导致配置混淆和运行时行为不一致
+1. **导入路径不一致**
+   - `main.py` 直接导入子模块，绕过 `__init__.py`
+   - 存在两个平行的中间件目录：`src/middleware/` 和 `src/api/middleware/`
+   - 这导致代码重复和维护困难
 
-2. **导入路径不一致**
-   - `src/api/main.py` 直接导入子模块而非通过 `__init__.py`
-   - 削弱了 `__init__.py` 作为包入口的作用
+2. **中间件重复实现**
+   - `src/middleware/auth.py` (457行) 与 `src/api/middleware/auth.py` (303行) 功能重叠
+   - `src/middleware/rate_limit.py` (465行) 与 `src/api/middleware/rate_limit.py` (325行) 功能重叠
+   - 两者都实现了 `AuthenticationMiddleware` / `AuthMiddleware` 和 `RateLimitMiddleware`
 
 ### 边界情况
 
-1. **空包风险**
-   - `__init__.py` 仅做导出，无实际逻辑
-   - 若子模块缺失，导入时将抛出 `ImportError`
-
-2. **循环导入风险**
-   - 当前实现简单，无循环导入问题
-   - 若未来增加复杂初始化逻辑需注意
+- 本文件仅做聚合，无运行时逻辑，无边界处理需求
+- 如果子模块导入失败，会在包加载时抛出 `ImportError`
 
 ### 改进建议
 
 1. **统一中间件实现**
    ```python
-   # 建议：在 __init__.py 中增加版本标识和弃用警告
-   import warnings
-   
-   # 如果检测到重复实现，发出警告
-   try:
-       import src.middleware.auth as legacy_auth
-       warnings.warn(
-           "Detected duplicate middleware implementation in src.middleware. "
-           "Please use src.api.middleware for new code.",
-           DeprecationWarning
-       )
-   except ImportError:
-       pass
+   # 建议：废弃 src/api/middleware/，统一使用 src/middleware/
+   # 或反之，根据架构设计选择一个作为唯一实现
    ```
 
-2. **增加中间件注册辅助函数**
+2. **完善 `__init__.py` 功能**
    ```python
-   # 建议：提供统一的中间件注册接口
-   from fastapi import FastAPI
-   from src.config.settings import Settings
+   # 可添加版本信息
+   __version__ = "1.0.0"
    
-   def setup_middleware(app: FastAPI, settings: Settings) -> None:
-       """Setup all middleware for the application."""
+   # 可添加中间件注册辅助函数
+   def setup_middleware(app: FastAPI, settings: Settings):
+       """统一配置所有中间件"""
        if settings.enable_rate_limiting:
            app.add_middleware(RateLimitMiddleware)
-       
        if settings.enable_authentication:
            app.add_middleware(AuthMiddleware)
    ```
 
-3. **增加中间件健康检查**
+3. **文档字符串完善**
    ```python
-   # 建议：提供中间件状态检查功能
-   async def check_middleware_health() -> dict:
-       """Check middleware health status."""
-       return {
-           "auth_middleware": "available",
-           "rate_limit_middleware": "available"
-       }
+   """
+   FastAPI middleware package for WiFi-DensePose API
+   
+   Available middleware:
+   - AuthMiddleware: JWT-based authentication
+   - RateLimitMiddleware: Sliding window rate limiting
+   
+   Usage:
+       from src.api.middleware import AuthMiddleware, RateLimitMiddleware
+   """
    ```
 
-4. **文档完善**
-   - 在 `__init__.py` 中添加更详细的模块文档字符串
-   - 说明两套中间件实现的关系和选用建议
-
-### 测试覆盖
-
-当前测试文件：
-- `v1/tests/integration/test_authentication.py` - 认证功能测试
-- `v1/tests/integration/test_rate_limiting.py` - 限流功能测试
-
-**测试缺口：**
-- 无针对 `__init__.py` 本身的导入测试
-- 无包级别接口一致性测试
-
-### 相关文档
-
-- `v1/docs/security-features.md` - 安全特性文档
-- `v1/docs/api_reference.md` - API 参考文档
-- `v1/docs/developer/architecture-overview.md` - 架构概览
+4. **架构决策**
+   需要明确选择中间件实现位置：
+   - 方案 A：保留 `src/middleware/`（更完整的实现，含 TokenBucket、SlidingWindowCounter 等高级功能）
+   - 方案 B：保留 `src/api/middleware/`（更简洁的实现，专注于 API 层）
+   - 推荐方案 A，因其功能更完整，包含 `TokenBucket`、`SlidingWindowCounter`、背景清理任务等

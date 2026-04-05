@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:13:15 +0800
+Generated at: 2026-04-05 08:18:06 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1110,7 +1110,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/services/websocket.service.js
 - [x] [FILE] ui/start-ui.sh
 - [x] [FILE] ui/tests/test-runner.js
-- [ ] [FILE] ui/utils/backend-detector.js
+- [x] [FILE] ui/utils/backend-detector.js
 - [x] [FILE] ui/utils/mock-server.js
 - [x] [FILE] ui/utils/pose-renderer.js
 - [x] [FILE] v1/__init__.py
@@ -1145,21 +1145,21 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/src/api/websocket/pose_stream.py
 - [ ] [FILE] v1/src/app.py
 - [ ] [FILE] v1/src/cli.py
-- [ ] [FILE] v1/src/commands/start.py
-- [ ] [FILE] v1/src/commands/status.py
-- [ ] [FILE] v1/src/commands/stop.py
+- [x] [FILE] v1/src/commands/start.py
+- [x] [FILE] v1/src/commands/status.py
+- [x] [FILE] v1/src/commands/stop.py
 - [ ] [FILE] v1/src/config.py
-- [ ] [FILE] v1/src/config/__init__.py
-- [ ] [FILE] v1/src/config/domains.py
-- [ ] [FILE] v1/src/config/settings.py
-- [ ] [FILE] v1/src/core/__init__.py
-- [ ] [FILE] v1/src/core/csi_processor.py
-- [ ] [FILE] v1/src/core/phase_sanitizer.py
+- [x] [FILE] v1/src/config/__init__.py
+- [x] [FILE] v1/src/config/domains.py
+- [x] [FILE] v1/src/config/settings.py
+- [x] [FILE] v1/src/core/__init__.py
+- [x] [FILE] v1/src/core/csi_processor.py
+- [x] [FILE] v1/src/core/phase_sanitizer.py
 - [ ] [FILE] v1/src/core/router_interface.py
-- [ ] [FILE] v1/src/database/connection.py
+- [x] [FILE] v1/src/database/connection.py
 - [ ] [FILE] v1/src/database/migrations/001_initial.py
 - [ ] [FILE] v1/src/database/migrations/env.py
-- [ ] [FILE] v1/src/database/model_types.py
+- [x] [FILE] v1/src/database/model_types.py
 - [ ] [FILE] v1/src/database/models.py
 - [ ] [FILE] v1/src/hardware/__init__.py
 - [ ] [FILE] v1/src/hardware/csi_extractor.py

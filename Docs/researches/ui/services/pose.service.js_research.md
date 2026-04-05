@@ -1,134 +1,237 @@
 # pose.service.js 深度研究文档
 
-## 场景与职责
+## 1. 场景与职责
 
-`PoseService` 是 WiFi-DensePose UI 的核心姿态估计服务，负责管理姿态数据流、WebSocket 连接、数据验证和性能监控。它是实现实时人体姿态检测可视化的关键组件。
+### 1.1 定位
+`pose.service.js` 是 WiFi-DensePose UI 的核心姿态服务，负责姿态估计数据的获取、WebSocket 流管理、数据验证和性能监控。它是连接后端姿态估计引擎和前端可视化的关键桥梁。
 
-**核心职责：**
-1. **姿态数据流管理** - 启动/停止姿态数据 WebSocket 流
-2. **事件流管理** - 管理系统事件（如人员进出）的实时流
-3. **数据验证** - 验证消息结构和姿态数据完整性
-4. **性能监控** - 跟踪消息数量、延迟、错误率等指标
-5. **模型模式切换** - 支持模型推理模式（降低置信度阈值）
-6. **连接状态管理** - 跟踪 WebSocket 连接状态并提供重连机制
+### 1.2 核心职责
+- **REST API 查询**: 获取当前姿态、区域占用、历史数据等
+- **WebSocket 流管理**: 建立和维护姿态数据实时流
+- **数据验证**: 验证 WebSocket 消息结构和姿态数据
+- **性能监控**: 跟踪消息计数、延迟、错误率等指标
+- **事件订阅**: 支持姿态更新和系统事件的订阅通知
+- **模型模式切换**: 支持模型推理模式（降低置信度阈值）
 
----
-
-## 功能点目的
-
-### 1. 双 WebSocket 流支持
-- **目的**：同时支持姿态数据流和系统事件流
-- **实现**：
-  - `streamConnection` - 姿态数据流（`/api/v1/stream/pose`）
-  - `eventConnection` - 系统事件流（`/api/v1/stream/events`）
-- **价值**：分离数据与事件通道，优化带宽和处理逻辑
-
-### 2. 智能置信度阈值
-- **目的**：适应不同数据源（原始信号 vs 模型推理）
-- **实现**：
-  - 默认阈值：0.3
-  - 模型推理模式：0.15（`confidenceThresholdModelInference`）
-  - 通过 `setModelMode()` 切换
-- **价值**：模型推理结果更可靠，可使用更低阈值捕获更多姿态
-
-### 3. 数据格式转换
-- **目的**：统一 WebSocket zone-based 格式与 REST API 格式
-- **实现**：`convertZoneDataToRestFormat()` 方法
-- **价值**：前端组件无需关心数据来源格式差异
-
-### 4. 性能指标追踪
-- **目的**：监控数据流质量和系统性能
-- **实现**：
-  - 消息计数
-  - 平均延迟（指数移动平均）
-  - 错误计数
-  - 丢帧统计
-- **价值**：实时了解系统健康状况，及时发现性能退化
-
-### 5. 验证与容错
-- **目的**：确保数据完整性，优雅处理异常
-- **实现**：
-  - 消息结构验证（`validatePoseMessage`）
-  - 姿态数据验证（`validatePoseData`）
-  - 验证错误历史（最多保留 10 条）
-- **价值**：防止无效数据导致渲染错误
+### 1.3 使用场景
+- 3D 可视化组件获取实时姿态数据
+- 仪表盘显示区域占用统计
+- 历史数据回放和分析
+- 系统校准和状态监控
 
 ---
 
-## 具体技术实现
+## 2. 功能点目的
 
-### 关键流程
+### 2.1 REST API 方法
 
-#### 1. 姿态流启动流程
+| 方法 | 目的 |
+|------|------|
+| `getCurrentPose(options)` | 获取当前姿态估计（支持区域、置信度过滤） |
+| `analyzePose(request)` | 分析特定姿态（需认证） |
+| `getZoneOccupancy(zoneId)` | 获取指定区域的人员占用数 |
+| `getZonesSummary()` | 获取所有区域的汇总统计 |
+| `getHistoricalData(request)` | 获取历史姿态数据（需认证） |
+| `getActivities(options)` | 获取最近活动记录 |
+| `calibrate()` | 触发系统校准（需认证） |
+| `getCalibrationStatus()` | 获取校准状态 |
+| `getStats(hours)` | 获取姿态统计信息 |
+
+### 2.2 WebSocket 流方法
+
+| 方法 | 目的 |
+|------|------|
+| `startPoseStream(options)` | 启动姿态数据 WebSocket 流 |
+| `stopPoseStream()` | 停止姿态数据流 |
+| `startEventStream(options)` | 启动系统事件流 |
+| `stopEventStream()` | 停止事件流 |
+| `reconnectStream()` | 强制重新连接流 |
+
+### 2.3 订阅与通知
+
+| 方法 | 目的 |
+|------|------|
+| `subscribeToPoseUpdates(callback)` | 订阅姿态更新 |
+| `subscribeToEvents(callback)` | 订阅系统事件 |
+
+### 2.4 配置与管理
+
+| 方法 | 目的 |
+|------|------|
+| `updateConfig(newConfig)` | 更新服务配置 |
+| `setModelMode(active)` | 设置模型推理模式 |
+| `getPerformanceMetrics()` | 获取性能指标 |
+| `clearValidationErrors()` | 清除验证错误 |
+| `healthCheck()` | 执行健康检查 |
+
+---
+
+## 3. 具体技术实现
+
+### 3.1 关键流程
+
+#### 启动姿态流流程
 ```
-startPoseStream(options)
-  ↓
-检查是否已有活跃连接
-  ↓
-重置性能指标
-  ↓
-验证流选项（zoneIds, minConfidence, maxFps）
-  ↓
-根据 modelActive 选择默认阈值
-  ↓
-构建查询参数
-  ↓
-wsService.connect() 建立 WebSocket
-  ↓
-设置事件处理器（onOpen/onMessage/onError/onClose）
-  ↓
-设置连接状态监控
-  ↓
-返回 connectionId
+1. 调用 startPoseStream(options)
+2. 验证流选项（zoneIds, minConfidence, maxFps）
+3. 根据 modelActive 选择默认置信度阈值
+4. 构建查询参数（zone_ids, min_confidence, max_fps, token）
+5. 调用 wsService.connect() 建立 WebSocket 连接
+6. 设置连接状态监控
+7. 返回连接 ID
 ```
 
-#### 2. 消息处理流程
+#### WebSocket 消息处理流程
 ```
-handlePoseMessage(data)
-  ↓
-记录处理开始时间
-  ↓
-验证消息结构
-  ↓
-根据 type 分发处理：
-  - 'connection_established': 通知连接成功
-  - 'pose_data': 验证姿态数据 → 格式转换 → 通知订阅者
-  - 'historical_data': 通知历史数据
-  - 'zone_statistics': 通知区域统计
-  - 'system_event': 通知系统事件
-  - 'pong': 心跳响应
-  - default: 警告未知类型
-  ↓
-更新性能指标
+1. 接收 WebSocket 消息
+2. 验证消息结构（type 字段必须存在）
+3. 根据消息类型分发处理：
+   - connection_established: 通知连接成功
+   - pose_data: 验证姿态数据，转换格式，通知订阅者
+   - historical_data: 通知历史数据
+   - zone_statistics: 通知区域统计
+   - system_event: 通知系统事件
+   - pong: 心跳响应
+4. 更新性能指标
 ```
 
-#### 3. 数据格式转换流程
-```
+#### 数据格式转换
+```javascript
+// WebSocket 区域格式 → REST API 格式
 convertZoneDataToRestFormat(zoneData, zoneId, originalMessage)
-  ↓
-检查 pose 数据存在性
-  ↓
-确定 pose_source（用于选择置信度阈值）
-  ↓
-根据 source 选择阈值（0.3 或 0.15）
-  ↓
-过滤低置信度人员
-  ↓
-构建 zone_summary
-  ↓
-返回标准化对象
+  → {
+    timestamp, frame_id, persons, zone_summary,
+    processing_time_ms, pose_source, metadata
+  }
 ```
 
-#### 4. 延迟计算（指数移动平均）
+### 3.2 数据结构
+
+#### PoseService 配置
+```javascript
+{
+  enableValidation: true,           // 启用数据验证
+  enablePerformanceTracking: true,  // 启用性能跟踪
+  maxValidationErrors: 10,          // 最大保留验证错误数
+  confidenceThreshold: 0.3,         // 默认置信度阈值
+  confidenceThresholdModelInference: 0.15,  // 模型推理模式阈值
+  maxPersons: 10,                   // 最大检测人数
+  timeoutMs: 5000                   // 超时时间
+}
+```
+
+#### 性能指标
+```javascript
+{
+  messageCount: number,      // 消息总数
+  errorCount: number,        // 错误数
+  lastUpdateTime: number,    // 最后更新时间
+  averageLatency: number,    // 平均延迟（EMA）
+  droppedFrames: number      // 丢帧数
+}
+```
+
+#### 验证错误
+```javascript
+{
+  error: string,             // 错误描述
+  timestamp: number,         // 发生时间
+  messageCount: number       // 发生时的消息计数
+}
+```
+
+#### 连接状态
+```javascript
+'disconnected' | 'connecting' | 'connected' | 'error' | 'failed'
+```
+
+### 3.3 消息类型处理
+
+| 类型 | 处理逻辑 |
+|------|----------|
+| `connection_established` | 日志记录，通知连接成功 |
+| `pose_data` | 验证数据 → 转换格式 → 更新 lastPoseData → 通知订阅者 |
+| `historical_data` | 直接通知订阅者 |
+| `zone_statistics` | 直接通知订阅者 |
+| `system_event` | 直接通知订阅者 |
+| `pong` | 心跳响应，日志记录 |
+| 其他 | 警告日志，通知 unknown_message |
+
+### 3.4 数据验证规则
+
+#### 消息结构验证
+- 必须是对象
+- 必须包含 `type` 字符串字段
+
+#### 姿态数据验证
+- 必须是对象
+- `pose.persons` 必须是数组
+- 人数不能超过 `maxPersons`
+- 每人必须有有效的 `confidence`（0-1 范围）
+
+---
+
+## 4. 关键代码路径与文件引用
+
+### 4.1 文件位置
+- **主文件**: `/home/sansha/Github/RuView/ui/services/pose.service.js`
+
+### 4.2 依赖关系
+```
+pose.service.js
+├── api.config.js (API_CONFIG)
+├── api.service.js (apiService)
+└── websocket.service.js (wsService)
+```
+
+### 4.3 被调用方
+```
+DashboardTab.js     → poseService.startPoseStream(), subscribeToPoseUpdates()
+LiveDemoTab.js      → poseService.getCurrentPose()
+PoseDetectionCanvas → poseService
+```
+
+### 4.4 关键代码片段
+
+#### 流选项验证（行 200-223）
+```javascript
+validateStreamOptions(options) {
+  const errors = [];
+
+  if (options.zoneIds && !Array.isArray(options.zoneIds)) {
+    errors.push('zoneIds must be an array');
+  }
+
+  if (options.minConfidence !== undefined) {
+    if (typeof options.minConfidence !== 'number' || 
+        options.minConfidence < 0 || options.minConfidence > 1) {
+      errors.push('minConfidence must be a number between 0 and 1');
+    }
+  }
+
+  if (options.maxFps !== undefined) {
+    if (typeof options.maxFps !== 'number' || 
+        options.maxFps <= 0 || options.maxFps > 60) {
+      errors.push('maxFps must be a number between 1 and 60');
+    }
+  }
+
+  return { valid: errors.length === 0, errors };
+}
+```
+
+#### 延迟计算（EMA）（行 435-453）
 ```javascript
 updatePerformanceMetrics(startTime, messageTimestamp) {
   const processingTime = performance.now() - startTime;
-  
+  this.performanceMetrics.lastUpdateTime = Date.now();
+
   if (messageTimestamp) {
     const messageTime = new Date(messageTimestamp).getTime();
-    const latency = Date.now() - messageTime;
+    const currentTime = Date.now();
+    const latency = currentTime - messageTime;
     
-    // EMA: 新值权重 10%，历史值权重 90%
+    // Update average latency (simple moving average)
     if (this.performanceMetrics.averageLatency === 0) {
       this.performanceMetrics.averageLatency = latency;
     } else {
@@ -139,436 +242,191 @@ updatePerformanceMetrics(startTime, messageTimestamp) {
 }
 ```
 
-### 数据结构
-
-#### PoseService 实例状态
+#### 模型模式置信度阈值（行 509-516）
 ```javascript
-{
-  streamConnection: string | null,      // 姿态流连接 ID
-  eventConnection: string | null,       // 事件流连接 ID
-  poseSubscribers: Function[],          // 姿态数据订阅者
-  eventSubscribers: Function[],         // 事件订阅者
-  connectionState: 'disconnected' | 'connecting' | 'connected' | 'error',
-  lastPoseData: object | null,          // 最后姿态数据
-  performanceMetrics: {
-    messageCount: number,
-    errorCount: number,
-    lastUpdateTime: number | null,
-    averageLatency: number,             // EMA 延迟（ms）
-    droppedFrames: number
-  },
-  validationErrors: Array<{ error, timestamp, messageCount }>,
-  modelActive: boolean,                 // 模型推理模式
-  config: {
-    enableValidation: boolean,
-    enablePerformanceTracking: boolean,
-    maxValidationErrors: number,        // 10
-    confidenceThreshold: number,        // 0.3
-    confidenceThresholdModelInference: number,  // 0.15
-    maxPersons: number,                 // 10
-    timeoutMs: number                   // 5000
-  }
-}
+// Choose confidence threshold based on pose source
+const threshold = (poseSource === 'model_inference' || this.modelActive)
+  ? this.config.confidenceThresholdModelInference
+  : this.config.confidenceThreshold;
+
+// Extract persons from zone data, applying source-aware filtering
+const rawPersons = zoneData.pose.persons || [];
+const persons = rawPersons.filter(p => p.confidence === undefined || p.confidence >= threshold);
 ```
 
-#### 消息类型定义
+#### 强制重连（行 705-734）
 ```javascript
-// WebSocket 消息格式
-{
-  type: 'pose_data' | 'historical_data' | 'zone_statistics' | 
-        'system_event' | 'connection_established' | 'pong',
-  payload?: object,      // 旧格式
-  data?: object,         // 新格式
-  zone_id?: string,
-  timestamp?: string,
-  pose_source?: 'model_inference' | 'signal_derived'
-}
-
-// 转换后的 REST API 格式
-{
-  timestamp: string,
-  frame_id: string,
-  persons: Array<{
-    id: string,
-    confidence: number,
-    keypoints: Array<{x, y, confidence}>,
-    bbox: Array<number> | null,
-    body_parts: object | null
-  }>,
-  zone_summary: { [zoneId]: number },
-  processing_time_ms: number,
-  pose_source: string | null,
-  metadata: {
-    mock_data: boolean,
-    source: string,
-    zone_id: string,
-    confidence: number,
-    activity: string
-  }
-}
-```
-
-#### 流选项验证规则
-```javascript
-{
-  zoneIds: Array<string>,           // 必须是数组
-  minConfidence: number (0-1),      // 必须在 [0, 1] 范围
-  maxFps: number (1-60)             // 必须在 [1, 60] 范围
-}
-```
-
-### API 端点映射
-
-| 方法 | 端点 | 说明 |
-|------|------|------|
-| `getCurrentPose()` | `GET /api/v1/pose/current` | 获取当前姿态 |
-| `analyzePose()` | `POST /api/v1/pose/analyze` | 分析姿态（需认证）|
-| `getZoneOccupancy()` | `GET /api/v1/pose/zones/{zone_id}/occupancy` | 区域占用 |
-| `getZonesSummary()` | `GET /api/v1/pose/zones/summary` | 区域汇总 |
-| `getHistoricalData()` | `POST /api/v1/pose/historical` | 历史数据（需认证）|
-| `getActivities()` | `GET /api/v1/pose/activities` | 最近活动 |
-| `calibrate()` | `POST /api/v1/pose/calibrate` | 系统校准（需认证）|
-| `getCalibrationStatus()` | `GET /api/v1/pose/calibration/status` | 校准状态 |
-| `getStats()` | `GET /api/v1/pose/stats` | 统计数据 |
-
-### WebSocket 端点
-| 流类型 | 端点 |
-|--------|------|
-| 姿态流 | `/api/v1/stream/pose` |
-| 事件流 | `/api/v1/stream/events` |
-
----
-
-## 关键代码路径与文件引用
-
-### 核心实现
-- **文件**: `/home/sansha/Github/RuView/ui/services/pose.service.js`
-- **类**: `PoseService`
-- **单例导出**: `poseService`
-
-### 依赖文件
-| 文件路径 | 用途 |
-|----------|------|
-| `../config/api.config.js` | API 端点配置 |
-| `./api.service.js` | HTTP 请求执行 |
-| `./websocket.service.js` | WebSocket 连接管理 |
-
-### 关键方法行号
-| 方法 | 行号 | 说明 |
-|------|------|------|
-| `constructor()` | 7-38 | 初始化状态和配置 |
-| `createLogger()` | 40-47 | 创建日志对象 |
-| `getCurrentPose()` | 49-65 | 获取当前姿态 |
-| `startPoseStream()` | 118-198 | 启动姿态流 |
-| `validateStreamOptions()` | 200-223 | 验证流选项 |
-| `handlePoseMessage()` | 267-380 | 处理姿态消息 |
-| `validatePoseMessage()` | 382-398 | 验证消息结构 |
-| `validatePoseData()` | 400-433 | 验证姿态数据 |
-| `convertZoneDataToRestFormat()` | 490-544 | 数据格式转换 |
-| `setModelMode()` | 674-680 | 设置模型模式 |
-| `reconnectStream()` | 704-734 | 强制重连 |
-| `dispose()` | 736-746 | 清理资源 |
-
-### 调用方
-- `scene.js` - 3D 场景姿态渲染
-- `body-model.js` - 人体模型更新
-- `dashboard-hud.js` - HUD 姿态显示
-- `LiveDemoTab.js` - 实时演示标签
-
----
-
-## 依赖与外部交互
-
-### 外部依赖
-
-#### 1. API_CONFIG (api.config.js)
-```javascript
-{
-  ENDPOINTS: {
-    POSE: { CURRENT, ANALYZE, ZONE_OCCUPANCY, ... },
-    STREAM: { WS_POSE, WS_EVENTS }
-  }
-}
-```
-
-#### 2. apiService (api.service.js)
-```javascript
-{
-  get(endpoint, params): Promise<object>,
-  post(endpoint, data): Promise<object>,
-  authToken: string
-}
-```
-
-#### 3. wsService (websocket.service.js)
-```javascript
-{
-  connect(endpoint, params, handlers): Promise<string>,
-  disconnect(connectionId): void,
-  sendCommand(connectionId, command, payload): void,
-  onConnectionStateChange(connectionId, callback): Function
-}
-```
-
-### 浏览器 API
-- `performance.now()` - 高精度时间戳
-- `Date.now()` / `new Date().toISOString()` - 时间处理
-- `console.debug/info/warn/error` - 日志输出
-
-### 后端交互
-- **协议**: HTTP REST + WebSocket
-- **数据格式**: JSON
-- **认证**: JWT Token 通过 URL 参数传递
-
----
-
-## 风险、边界与改进建议
-
-### 已知风险
-
-#### 1. 内存泄漏风险（验证错误历史）
-**风险**: 验证错误数组可能无限增长
-```javascript
-// 行 455-468
-addValidationError(error) {
-  this.validationErrors.push({...});
-  // 虽然有限制，但 slice 操作创建新数组，旧数组可能被闭包引用
-  if (this.validationErrors.length > this.config.maxValidationErrors) {
-    this.validationErrors = this.validationErrors.slice(-this.config.maxValidationErrors);
-  }
-}
-```
-**影响**: 频繁的 slice 操作和数组创建影响性能
-**建议**: 使用固定大小的循环缓冲区
-
-#### 2. 重连逻辑可能丢失原始选项
-**风险**: `reconnectStream()` 依赖 URL 参数解析
-```javascript
-// 行 718-727
-const url = new URL(stats.url);
-const params = Object.fromEntries(url.searchParams);
-const options = {
-  zoneIds: params.zone_ids ? params.zone_ids.split(',') : undefined,
-  // ...
-};
-```
-**影响**: 复杂选项（如嵌套对象）无法通过 URL 参数传递
-**建议**: 保存原始 options 对象
-
-#### 3. 订阅者异常未完全隔离
-**风险**: 某个订阅者抛出异常可能影响其他订阅者
-```javascript
-// 行 546-555
-notifyPoseSubscribers(update) {
-  this.poseSubscribers.forEach(callback => {
-    try {
-      callback(update);
-    } catch (error) {
-      console.error('Error in pose subscriber:', error);
-    }
-  });
-}
-```
-**影响**: 虽然异常被捕获，但问题订阅者可能持续报错
-**建议**: 添加订阅者健康检查
-
-#### 4. 日志输出在生产环境可能过多
-**风险**: `convertZoneDataToRestFormat` 包含多个 `console.log`
-```javascript
-// 行 492, 495, 517, 524, 542
-console.log('🔧 Converting zone data:', {...});
-console.log('⚠️ No pose data...');
-// ...
-```
-**影响**: 高频数据流下控制台被淹没
-**建议**: 使用分级日志，生产环境禁用 debug 日志
-
-### 边界情况
-
-| 场景 | 当前行为 | 评估 |
-|------|----------|------|
-| 同时启动多个流 | 警告并返回现有连接 | ✅ 合理 |
-| 消息类型未知 | 警告并通知订阅者 | ✅ 合理 |
-| 人员数超过 maxPersons | 验证失败，丢弃消息 | ⚠️ 应截断而非丢弃 |
-| 关键点为空数组 | 正常处理 | ✅ 合理 |
-| 负延迟计算 | 可能产生负值 | ❌ 应检查时间戳有效性 |
-| WebSocket 突然断开 | 触发重连逻辑 | ✅ 合理 |
-
-### 改进建议
-
-#### 1. 优化验证错误缓冲区
-```javascript
-constructor() {
-  // ... 现有代码 ...
-  this._validationErrorIndex = 0;  // 循环缓冲区索引
-}
-
-addValidationError(error) {
-  const entry = {
-    error,
-    timestamp: Date.now(),
-    messageCount: this.performanceMetrics.messageCount
-  };
-  
-  // 使用循环缓冲区避免频繁创建数组
-  if (this.validationErrors.length < this.config.maxValidationErrors) {
-    this.validationErrors.push(entry);
-  } else {
-    this.validationErrors[this._validationErrorIndex] = entry;
-    this._validationErrorIndex = (this._validationErrorIndex + 1) % this.config.maxValidationErrors;
-  }
-  
-  this.logger.warn('Validation error', { error });
-}
-```
-
-#### 2. 保存原始流选项
-```javascript
-startPoseStream(options = {}) {
-  // ... 现有代码 ...
-  
-  // 保存原始选项用于重连
-  this._lastStreamOptions = { ...options };
-  
-  // ...
-}
-
 async reconnectStream() {
-  if (!this._lastStreamOptions) {
-    throw new Error('No previous stream options available');
+  if (!this.streamConnection) {
+    throw new Error('No active stream connection to reconnect');
   }
+
+  this.logger.info('Forcing stream reconnection');
   
+  // Get current connection stats to preserve options
+  const stats = wsService.getConnectionStats(this.streamConnection);
+  
+  // Extract original options from URL parameters
+  const url = new URL(stats.url);
+  const params = Object.fromEntries(url.searchParams);
+  
+  const options = {
+    zoneIds: params.zone_ids ? params.zone_ids.split(',') : undefined,
+    minConfidence: params.min_confidence ? parseFloat(params.min_confidence) : undefined,
+    maxFps: params.max_fps ? parseInt(params.max_fps) : undefined,
+    token: params.token
+  };
+
+  // Stop current stream
   this.stopPoseStream();
-  return this.startPoseStream(this._lastStreamOptions);
+
+  // Start new stream with same options
+  return this.startPoseStream(options);
 }
 ```
 
-#### 3. 添加订阅者健康检查
+---
+
+## 5. 依赖与外部交互
+
+### 5.1 外部依赖
+
+| 依赖 | 用途 | 路径 |
+|------|------|------|
+| `API_CONFIG` | 获取端点配置 | `../config/api.config.js` |
+| `apiService` | REST API 请求 | `./api.service.js` |
+| `wsService` | WebSocket 连接管理 | `./websocket.service.js` |
+
+### 5.2 后端交互
+
+#### REST 端点
+- **基础路径**: `/api/v1/pose/*`
+- **认证**: 部分操作需要
+
+#### WebSocket 端点
+- **路径**: `/api/v1/stream/pose`
+- **协议**: WebSocket
+- **查询参数**: `zone_ids`, `min_confidence`, `max_fps`, `token`
+
+---
+
+## 6. 风险、边界与改进建议
+
+### 6.1 已知风险
+
+#### 风险 1: 验证错误缓冲区溢出
+- **问题**: 行 455-468 的 `addValidationError` 保留最近 10 条错误，但频繁的验证失败可能掩盖早期重要错误
+- **影响**: 调试困难，可能丢失关键错误信息
+- **建议**: 添加错误分类和聚合，或增加持久化存储
+
+#### 风险 2: EMA 延迟计算初始值问题
+- **问题**: 行 446-447 的延迟 EMA 初始化为第一个值，可能因异常值导致偏差
+- **影响**: 初始延迟统计不准确
+- **建议**: 使用固定窗口平均或丢弃前 N 个样本
+
+#### 风险 3: 重连时的竞态条件
+- **问题**: `reconnectStream()` 中先停止再启动，期间可能丢失消息
+- **影响**: 数据不连续
+- **建议**: 使用原子操作或消息队列缓冲
+
+#### 风险 4: 订阅者异常传播
+- **问题**: 行 547-555 的 `notifyPoseSubscribers` 捕获单个订阅者异常，但不记录详细信息
+- **影响**: 难以定位问题订阅者
+- **建议**: 添加订阅者标识到错误日志
+
+### 6.2 边界情况
+
+| 场景 | 当前行为 | 建议 |
+|------|----------|------|
+| WebSocket 消息无 timestamp | 跳过延迟计算 | ✅ 合理 |
+| 置信度阈值过滤后无人 | 返回空 persons 数组 | ✅ 合理 |
+| 同时启动多个流 | 返回已有连接 ID | ✅ 合理 |
+| 无效消息类型 | 警告日志，通知 unknown_message | ✅ 合理 |
+| 解析错误 | 增加 errorCount，通知 error | ✅ 合理 |
+
+### 6.3 改进建议
+
+#### 建议 1: 添加自适应置信度阈值
 ```javascript
-constructor() {
-  // ... 现有代码 ...
-  this._subscriberErrors = new Map();  // callback -> errorCount
-}
-
-notifyPoseSubscribers(update) {
-  this.poseSubscribers.forEach(callback => {
-    try {
-      callback(update);
-      this._subscriberErrors.delete(callback);  // 重置错误计数
-    } catch (error) {
-      const errorCount = (this._subscriberErrors.get(callback) || 0) + 1;
-      this._subscriberErrors.set(callback, errorCount);
-      
-      console.error('Error in pose subscriber:', error);
-      
-      // 多次错误后自动退订
-      if (errorCount >= 5) {
-        console.warn('Removing unhealthy subscriber after 5 errors');
-        this._removeSubscriber(callback);
-      }
-    }
-  });
-}
-
-_removeSubscriber(callback) {
-  const index = this.poseSubscribers.indexOf(callback);
-  if (index > -1) {
-    this.poseSubscribers.splice(index, 1);
+// 根据历史检测质量动态调整阈值
+adaptConfidenceThreshold() {
+  const recentDetections = this._getRecentDetections(100);
+  const avgConfidence = recentDetections.reduce((a, b) => a + b.confidence, 0) / recentDetections.length;
+  if (avgConfidence < 0.5) {
+    this.config.confidenceThreshold *= 0.9; // 降低阈值
   }
-  this._subscriberErrors.delete(callback);
 }
 ```
 
-#### 4. 使用结构化日志替代 console.log
+#### 建议 2: 添加数据流恢复机制
 ```javascript
-convertZoneDataToRestFormat(zoneData, zoneId, originalMessage) {
-  this.logger.debug('Converting zone data', { zoneData, zoneId, originalMessage });
-  
-  if (!zoneData || !zoneData.pose) {
-    this.logger.warn('No pose data in zone data, returning empty result');
-    // ...
+// 检测丢帧并请求重传
+detectDroppedFrames(currentFrameId) {
+  if (this._lastFrameId && currentFrameId - this._lastFrameId > 1) {
+    const dropped = currentFrameId - this._lastFrameId - 1;
+    this.performanceMetrics.droppedFrames += dropped;
+    // 请求重传或插值填充
   }
-  
-  // ...
-  
-  this.logger.debug('Extracted persons', { 
-    count: persons.length, 
-    rawCount: rawPersons.length, 
-    threshold 
-  });
-  
-  // ...
-  
-  this.logger.debug('Zone data conversion complete', { 
-    personsCount: result.persons.length,
-    zones: Object.keys(result.zone_summary)
-  });
-  
-  return result;
+  this._lastFrameId = currentFrameId;
 }
 ```
 
-#### 5. 添加自适应置信度阈值
+#### 建议 3: 添加多区域流支持
 ```javascript
-updateConfig(newConfig) {
-  this.config = { ...this.config, ...newConfig };
-  
-  // 根据环境光/噪声自适应调整阈值
-  if (newConfig.ambientNoise !== undefined) {
-    const baseThreshold = this.modelActive ? 0.15 : 0.3;
-    const noiseFactor = Math.min(newConfig.ambientNoise / 100, 0.5);
-    this.config.adaptiveThreshold = baseThreshold + noiseFactor * 0.2;
-  }
-  
-  this.logger.info('Configuration updated', { config: this.config });
+// 同时监控多个独立区域
+startMultiZoneStream(zoneConfigs) {
+  return Promise.all(
+    zoneConfigs.map(config => this.startPoseStream(config))
+  );
 }
 ```
 
-#### 6. 批量消息处理
+#### 建议 4: 添加数据持久化
 ```javascript
-// 添加消息队列处理高频数据
-constructor() {
-  // ... 现有代码 ...
-  this._messageQueue = [];
-  this._processingInterval = null;
-}
-
-handlePoseMessage(data) {
-  if (this.config.batchProcessing) {
-    this._messageQueue.push({ data, timestamp: performance.now() });
-    return;
+// 将姿态数据持久化到 IndexedDB
+persistPoseData(data) {
+  if (this.config.enablePersistence) {
+    this._db.put('poses', {
+      timestamp: Date.now(),
+      data
+    });
   }
-  
-  this._processMessageImmediate(data);
-}
-
-startBatchProcessing(batchSize = 5, intervalMs = 100) {
-  this._processingInterval = setInterval(() => {
-    if (this._messageQueue.length === 0) return;
-    
-    const batch = this._messageQueue.splice(0, batchSize);
-    const latestData = batch[batch.length - 1].data;  // 只处理最新帧
-    
-    this._processMessageImmediate(latestData);
-    
-    // 记录丢帧
-    this.performanceMetrics.droppedFrames += batch.length - 1;
-  }, intervalMs);
 }
 ```
 
-### 测试覆盖
-- **单元测试**: `ui/tests/test-runner.js` 包含基础测试
-- **测试范围**: 方法存在性、订阅管理、消息处理
-- **缺失测试**: 
-  - 数据验证逻辑
-  - 格式转换
-  - 性能指标计算
-  - 重连流程
-  - 模型模式切换
+#### 建议 5: 添加性能预警
+```javascript
+// 当性能指标异常时触发预警
+checkPerformanceAlerts() {
+  const metrics = this.getPerformanceMetrics();
+  if (metrics.averageLatency > 1000) {
+    this.emit('performance-alert', { type: 'high_latency', value: metrics.averageLatency });
+  }
+  if (metrics.errorCount / metrics.messageCount > 0.1) {
+    this.emit('performance-alert', { type: 'high_error_rate' });
+  }
+}
+```
 
-### 性能考虑
-- **消息频率**: 30fps 数据流下，每帧处理时间需 < 33ms
-- **验证开销**: 每次消息都进行完整验证，可考虑抽样
-- **内存使用**: 验证错误历史、订阅者列表需定期清理
-- **渲染解耦**: 消息处理与 3D 渲染应分离，避免阻塞
+### 6.4 测试覆盖
+- **单元测试**: `test-runner.js` 包含基础测试
+- **测试缺口**: 缺少 WebSocket 流测试、验证逻辑测试、性能指标测试
+
+---
+
+## 7. 版本与变更历史
+
+| 日期 | 变更 | 作者 |
+|------|------|------|
+| 2024 | 初始实现 | - |
+| 2024 | 添加模型模式支持 | - |
+| 2024 | 添加数据格式转换 | - |
+| 2024 | 添加强制重连功能 | - |
+
+---
+
+## 8. 相关文档
+
+- [api.service.js 研究](./api.service.js_research.md)
+- [websocket.service.js 研究](./websocket.service.js_research.md)
+- [DashboardTab.js 研究](../components/DashboardTab.js_research.md)

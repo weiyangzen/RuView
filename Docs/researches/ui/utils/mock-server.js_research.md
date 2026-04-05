@@ -1,399 +1,372 @@
 # mock-server.js 深度研究文档
 
-## 场景与职责
+## 1. 场景与职责
 
-`mock-server.js` 是 WiFi-DensePose UI 的 Mock 服务器实现，用于在开发、测试或演示环境中模拟后端 API 和 WebSocket 服务。该模块通过拦截浏览器的 `fetch` 和 `WebSocket` 原生 API，提供与真实后端一致的接口响应，使前端开发可以独立于后端进行。
+### 1.1 核心定位
+`mock-server.js` 是 WiFi-DensePose UI 的**前端 Mock 服务器实现**，通过拦截浏览器的 `fetch` 和 `WebSocket` API，在纯前端环境中模拟完整的后端服务行为，支持无后端依赖的开发和测试。
 
-### 核心职责
+### 1.2 使用场景
+- **前端独立开发**：后端 API 未完成时，前端可独立开发和调试
+- **UI 测试**：自动化测试时提供可预测的数据响应
+- **演示环境**：无后端部署的演示场景
+- **故障模拟**：模拟网络错误、慢响应等边界情况
 
-1. **API Mock**：拦截 HTTP 请求，返回预定义的模拟数据
-2. **WebSocket Mock**：模拟实时数据流（姿态检测、事件推送）
-3. **测试支持**：提供错误模拟、延迟模拟等测试辅助功能
-4. **开发体验**：支持热切换，无需重启即可启用/禁用 Mock
+### 1.3 架构位置
+```
+浏览器环境
+    ↓
+MockServer (mock-server.js) ← 拦截 fetch/WebSocket
+    ↓ 模拟响应
+UI 组件 (无感知地获取模拟数据)
+    ↓
+真实后端 (可选，Mock 关闭时)
+```
 
-### 使用场景
+## 2. 功能点目的
 
-- **本地开发**：后端服务未启动时，使用 Mock 数据继续 UI 开发
-- **集成测试**：`integration-test.html` 中使用 Mock 进行自动化测试
-- **演示环境**：在没有真实硬件的情况下展示系统功能
-- **故障模拟**：模拟网络错误、服务不可用等边界情况
+### 2.1 HTTP API Mock (`interceptFetch`)
+**目的**：拦截所有 `fetch` 请求，根据预定义的端点配置返回模拟数据
 
-## 功能点目的
+**支持的 HTTP 方法**：GET, POST, PUT, DELETE
 
-### 1. 默认端点配置 (`setupDefaultEndpoints`)
+**默认端点覆盖**：
+- Health 端点：`/health/health`, `/health/ready`, `/health/live`, `/health/version`
+- API 信息：`/`, `/api/v1/info`, `/api/v1/status`
+- Pose 数据：`/api/v1/pose/current`, `/api/v1/pose/zones/summary`, `/api/v1/pose/stats`
+- Stream 控制：`/api/v1/stream/status`, `/api/v1/stream/start`, `/api/v1/stream/stop`
 
-模拟完整的 WiFi-DensePose API 端点集：
+### 2.2 WebSocket Mock (`interceptWebSocket`)
+**目的**：拦截 `WebSocket` 构造函数，模拟实时数据流
 
-| 端点类别 | 端点路径 | 功能 |
-|---------|---------|------|
-| 健康检查 | `/health/health` | 返回系统健康状态和模拟指标 |
-| | `/health/ready` | 返回服务就绪状态 |
-| | `/health/live` | 返回存活状态（backend-detector 使用） |
-| | `/health/version` | 返回 API 版本信息 |
-| API 信息 | `/` | 返回 API 根信息和功能列表 |
-| | `/api/v1/info` | 返回区域、路由器配置 |
-| | `/api/v1/status` | 返回服务运行状态 |
-| 姿态检测 | `/api/v1/pose/current` | 返回当前检测到的姿态数据 |
-| | `/api/v1/pose/zones/summary` | 返回各区域人员统计 |
-| | `/api/v1/pose/stats` | 返回检测统计信息 |
-| 流服务 | `/api/v1/stream/status` | 返回流服务状态 |
-| | `/api/v1/stream/start` | 启动流服务 |
-| | `/api/v1/stream/stop` | 停止流服务 |
+**支持的流类型**：
+- Pose 流 (`/stream/pose`)：每秒发送模拟人体姿态数据
+- Event 流 (`/stream/events`)：每 2 秒发送随机系统事件
 
-### 2. Mock 数据生成
+**模拟行为**：
+- 连接建立延迟（100ms）
+- 周期性数据推送
+- Ping/Pong 心跳响应
+- 连接关闭模拟
 
-#### 姿态数据生成 (`generateMockPersons`)
-- 随机生成 0-2 个人物
-- 每个人物包含：ID、置信度、边界框、关键点
-- 关键点使用 COCO 格式（17 个关键点）
+### 2.3 模拟数据生成
+**目的**：生成符合 COCO 格式的人体姿态数据
 
-#### 关键点生成 (`generateMockKeypoints`)
-- 基于人体结构定义相对偏移量
-- 添加随机抖动模拟真实检测的不确定性
-- 17 个关键点：鼻子、双眼、双耳、双肩、双肘、双腕、双髋、双膝、双踝
+**数据组成**：
+- 17 个关键点（鼻子、眼睛、耳朵、肩膀、手肘、手腕、臀部、膝盖、脚踝）
+- 边界框（bbox）
+- 置信度分数
+- 人员 ID 和区域 ID
 
-### 3. 请求拦截 (`interceptFetch`)
+### 2.4 测试辅助功能
+**目的**：支持各种测试场景
 
-- 保存原始 `window.fetch` 引用
-- 替换为自定义处理函数
-- 匹配端点 → 延迟模拟 → 执行处理器 → 返回 Response 对象
-- 未匹配端点 → 回退到原始 fetch
+**功能**：
+- `addEndpoint()`: 动态添加自定义端点
+- `addCustomResponse()`: 添加固定响应
+- `simulateError()`: 模拟服务器错误
+- `addSlowEndpoint()`: 模拟慢响应
 
-### 4. WebSocket 模拟 (`interceptWebSocket`)
+## 3. 具体技术实现
 
-- 创建 `MockWebSocket` 类继承 `EventTarget`
-- 模拟连接生命周期：CONNECTING → OPEN → CLOSING → CLOSED
-- 支持两种数据流：
-  - `/stream/pose`：每秒发送姿态数据
-  - `/stream/events`：每 2 秒随机发送系统事件
-- 支持 ping/pong 心跳机制
-
-### 5. 测试辅助功能
-
-- `addCustomResponse`：添加自定义响应
-- `simulateError`：模拟服务器错误（500）
-- `addSlowEndpoint`：模拟慢响应（延迟可配置）
-
-## 具体技术实现
-
-### 关键数据结构
-
+### 3.1 类结构设计
 ```javascript
-class MockServer {
+export class MockServer {
   constructor() {
-    this.endpoints = new Map();      // 存储端点处理器: "METHOD /path" -> handler
-    this.websockets = new Set();     // 跟踪活跃的 WebSocket 连接
-    this.isRunning = false;          // 运行状态标志
+    this.endpoints = new Map();      // 端点处理器映射
+    this.websockets = new Set();     // WebSocket 连接集合
+    this.isRunning = false;          // 运行状态
     this.originalFetch = null;       // 原始 fetch 引用
     this.originalWebSocket = null;   // 原始 WebSocket 引用
   }
 }
 ```
 
-### 端点注册与匹配
-
+### 3.2 端点注册机制
 ```javascript
-// 注册端点（行 209-212）
 addEndpoint(method, path, handler) {
   const key = `${method.toUpperCase()} ${path}`;
   this.endpoints.set(key, handler);
 }
-
-// 请求处理（行 238-269）
-window.fetch = async (url, options = {}) => {
-  const method = options.method || 'GET';
-  const path = new URL(url, window.location.origin).pathname;
-  const key = `${method.toUpperCase()} ${path}`;
-  
-  if (this.endpoints.has(key)) {
-    const handler = this.endpoints.get(key);
-    const delay = Math.random() * 100 + 50; // 50-150ms 延迟
-    await new Promise(resolve => setTimeout(resolve, delay));
-    
-    const data = handler(options);
-    return new Response(JSON.stringify(data), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' }
-    });
-  }
-  
-  // 未匹配，回退到原始 fetch
-  return this.originalFetch(url, options);
-};
 ```
 
-### WebSocket 模拟实现
+**存储格式**：`"GET /api/v1/pose/current" → handlerFunction`
 
+### 3.3 Fetch 拦截实现
 ```javascript
-// MockWebSocket 类（行 283-396）
-class MockWebSocket extends EventTarget {
-  constructor(url, protocols) {
-    super();
-    this.url = url;
-    this.readyState = WebSocket.CONNECTING;
+interceptFetch() {
+  this.originalFetch = window.fetch;
+  
+  window.fetch = async (url, options = {}) => {
+    if (!this.isRunning) return this.originalFetch(url, options);
     
-    // 模拟异步连接
-    setTimeout(() => {
-      this.readyState = WebSocket.OPEN;
-      this.dispatchEvent(new Event('open'));
-      this.startMockData(); // 启动数据推送
-    }, 100);
-  }
-  
-  send(data) {
-    // 处理 ping 消息
-    if (message.type === 'ping') {
-      this.dispatchEvent(new MessageEvent('message', {
-        data: JSON.stringify({ type: 'pong' })
-      }));
-    }
-  }
-  
-  startMockData() {
-    // 姿态数据流
-    if (this.url.includes('/stream/pose')) {
-      this.poseInterval = setInterval(() => {
-        // 每 1000ms 发送 pose_data 消息
-      }, 1000);
+    const method = options.method || 'GET';
+    const path = new URL(url, window.location.origin).pathname;
+    const key = `${method.toUpperCase()} ${path}`;
+    
+    if (this.endpoints.has(key)) {
+      // 模拟网络延迟 50-150ms
+      await new Promise(resolve => setTimeout(resolve, Math.random() * 100 + 50));
+      
+      const handler = this.endpoints.get(key);
+      const data = handler(options);
+      
+      return new Response(JSON.stringify(data), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
     }
     
-    // 事件流
-    if (this.url.includes('/stream/events')) {
-      this.eventInterval = setInterval(() => {
-        // 每 2000ms 随机发送 system_event
-      }, 2000);
-    }
-  }
+    // 未匹配的请求透传给原始 fetch
+    return this.originalFetch(url, options);
+  };
 }
 ```
 
-### 姿态数据结构
-
+### 3.4 WebSocket 拦截实现
 ```javascript
-// generateMockPersons 返回的数据结构
-{
-  person_id: `person_${i}`,
-  confidence: 0.7-1.0,  // 随机置信度
-  bbox: {
-    x: number,      // 随机位置
-    y: number,
-    width: 50-150,  // 随机尺寸
-    height: 100-250
-  },
-  keypoints: [      // 17 个 COCO 格式关键点
-    { x, y, confidence },
-    // ...
-  ],
-  zone_id: `zone${1-3}`
-}
-
-// WebSocket pose_data 消息格式
-{
-  type: 'pose_data',
-  timestamp: '2025-01-07T...',
-  zone_id: 'zone_1',
-  data: {
-    pose: { persons: [...] },
-    confidence: 0.7-1.0,
-    activity: 'standing' | 'walking'
-  },
-  metadata: {
-    frame_id: `frame_${timestamp}`,
-    processing_time_ms: 5-25
-  }
+interceptWebSocket() {
+  this.originalWebSocket = window.WebSocket;
+  
+  window.WebSocket = class MockWebSocket extends EventTarget {
+    constructor(url, protocols) {
+      super();
+      this.url = url;
+      this.readyState = WebSocket.CONNECTING;
+      
+      // 模拟连接建立
+      setTimeout(() => {
+        this.readyState = WebSocket.OPEN;
+        this.dispatchEvent(new Event('open'));
+        this.startMockData();
+      }, 100);
+    }
+    
+    // 实现 send, close 方法
+    // 实现 startMockData 周期性推送
+  };
+  
+  // 复制静态属性
+  window.WebSocket.CONNECTING = 0;
+  window.WebSocket.OPEN = 1;
+  window.WebSocket.CLOSING = 2;
+  window.WebSocket.CLOSED = 3;
 }
 ```
 
-## 关键代码路径与文件引用
+### 3.5 模拟人体姿态数据生成
 
-### 核心文件
-
-**文件位置**：`/home/sansha/Github/RuView/ui/utils/mock-server.js`
-
-| 行号范围 | 功能 |
-|---------|------|
-| 12-146 | `setupDefaultEndpoints()` - 配置所有默认 Mock 端点 |
-| 148-206 | 数据生成方法 - `generateMockPersons`, `generateMockKeypoints` |
-| 208-277 | HTTP 拦截 - `addEndpoint`, `interceptFetch`, `restoreFetch` |
-| 279-403 | WebSocket 拦截 - `interceptWebSocket`, `restoreWebSocket`, `MockWebSocket` 类 |
-| 405-423 | 测试辅助 - `addCustomResponse`, `simulateError`, `addSlowEndpoint` |
-
-### 关键点偏移量定义（行 178-196）
-
+**关键点偏移表**（COCO 格式，0-16 索引）：
 ```javascript
-// COCO 关键点相对中心点的偏移
 const offsets = [
-  [0, -80],     // nose (鼻子)
-  [-10, -90],   // left_eye (左眼)
-  [10, -90],    // right_eye (右眼)
-  [-20, -85],   // left_ear (左耳)
-  [20, -85],    // right_ear (右耳)
-  [-40, -40],   // left_shoulder (左肩)
-  [40, -40],    // right_shoulder (右肩)
-  [-60, 10],    // left_elbow (左肘)
-  [60, 10],     // right_elbow (右肘)
-  [-65, 60],    // left_wrist (左腕)
-  [65, 60],     // right_wrist (右腕)
-  [-20, 60],    // left_hip (左髋)
-  [20, 60],     // right_hip (右髋)
-  [-25, 120],   // left_knee (左膝)
-  [25, 120],    // right_knee (右膝)
-  [-25, 180],   // left_ankle (左踝)
-  [25, 180]     // right_ankle (右踝)
+  [0, -80],     // 0: nose
+  [-10, -90],   // 1: left_eye
+  [10, -90],    // 2: right_eye
+  [-20, -85],   // 3: left_ear
+  [20, -85],    // 4: right_ear
+  [-40, -40],   // 5: left_shoulder
+  [40, -40],    // 6: right_shoulder
+  [-60, 10],    // 7: left_elbow
+  [60, 10],     // 8: right_elbow
+  [-65, 60],    // 9: left_wrist
+  [65, 60],     // 10: right_wrist
+  [-20, 60],    // 11: left_hip
+  [20, 60],     // 12: right_hip
+  [-25, 120],   // 13: left_knee
+  [25, 120],    // 14: right_knee
+  [-25, 180],   // 15: left_ankle
+  [25, 180]     // 16: right_ankle
 ];
 ```
 
-## 依赖与外部交互
+**数据生成流程**：
+1. 随机生成中心点坐标 (centerX, centerY)
+2. 根据偏移表计算各关键点位置
+3. 添加随机抖动 (±5px)
+4. 生成置信度分数 (0.7-1.0)
 
-### 导出接口
-
+### 3.6 Pose 流数据格式
 ```javascript
-// 单例导出（行 426-427）
-export const mockServer = new MockServer();
-```
-
-### 被调用方
-
-| 调用方 | 路径 | 调用方式 | 用途 |
-|--------|------|---------|------|
-| WiFiDensePoseApp | `../app.js` | 动态导入 `import('./utils/mock-server.js')` | 初始化时启动 Mock 服务器 |
-| integration-test.html | `../tests/integration-test.html` | 静态导入 | 测试页面启用 Mock 模式 |
-
-### 调用示例
-
-```javascript
-// app.js 中的使用（行 62-64）
-const { mockServer } = await import('./utils/mock-server.js');
-mockServer.start();
-
-// integration-test.html 中的使用（行 377, 395-399）
-import { mockServer } from '../utils/mock-server.js';
-// ...
-if (API_CONFIG.MOCK_SERVER.ENABLED) {
-    mockServer.start();
-} else {
-    mockServer.stop();
+{
+  type: 'pose_data',
+  timestamp: '2025-01-07T10:30:00.000Z',
+  zone_id: 'zone_1',
+  data: {
+    pose: {
+      persons: [/* 生成的模拟人员数据 */]
+    },
+    confidence: 0.85,
+    activity: 'standing' | 'walking'
+  },
+  metadata: {
+    frame_id: 'frame_1234567890',
+    processing_time_ms: 15.5
+  }
 }
 ```
 
-## 风险、边界与改进建议
+## 4. 关键代码路径与文件引用
 
-### 当前风险
+### 4.1 内部方法调用关系
+```
+constructor()
+    ↓
+setupDefaultEndpoints()
+    ├── addEndpoint('GET', '/health/health', handler)
+    ├── addEndpoint('GET', '/api/v1/pose/current', handler)
+    └── ... 更多端点
 
-1. **全局状态污染**：
-   - 直接修改 `window.fetch` 和 `window.WebSocket`
-   - 如果 Mock 服务器异常停止，可能无法正确恢复原始 API
-   - 与其他使用相同技术的库可能产生冲突
+start()
+    ↓
+interceptFetch()      interceptWebSocket()
+    ↓                      ↓
+保存 originalFetch    保存 originalWebSocket
+重写 window.fetch     重写 window.WebSocket
 
-2. **数据真实性问题**：
-   - 生成的姿态数据是随机的，不符合人体运动学规律
-   - 关键点之间没有物理约束（如肢体长度固定）
-   - 时间序列数据缺乏连续性
+stop()
+    ↓
+restoreFetch()        restoreWebSocket()
+    ↓                      ↓
+恢复 originalFetch    恢复 originalWebSocket
+```
 
-3. **性能问题**：
-   - WebSocket 数据推送使用 `setInterval`，在标签页不可见时仍运行
-   - 大量姿态数据生成可能导致内存泄漏（`poseInterval` 未清理）
+### 4.2 被调用方（消费者）
+| 文件路径 | 使用方式 | 使用场景 |
+|---------|---------|---------|
+| `ui/app.js` | `mockServer.start()` | 应用初始化时根据配置启动 |
+| `ui/tests/integration-test.html` | `mockServer.start/stop/simulateError` | 集成测试 |
 
-4. **并发问题**：
-   - `start()` 和 `stop()` 没有并发保护
-   - 快速连续调用可能导致状态不一致
+### 4.3 调用时序
+```
+应用启动 (app.js)
+    ↓
+backendDetector.shouldUseMockServer() === true
+    ↓
+动态导入 mock-server.js
+    ↓
+mockServer.start()
+    ↓
+interceptFetch() + interceptWebSocket()
+    ↓
+后续所有 fetch/WebSocket 被拦截
+```
 
-### 边界情况
+## 5. 依赖与外部交互
 
-1. **URL 匹配**：
-   - 当前使用简单字符串匹配，不支持通配符或正则
-   - 查询参数会影响匹配结果（`?key=value` 不会被正确处理）
+### 5.1 外部依赖
+| 依赖项 | 类型 | 说明 |
+|-------|------|------|
+| `window.fetch` | 浏览器原生 | 被拦截的目标 API |
+| `window.WebSocket` | 浏览器原生 | 被拦截的目标 API |
+| `EventTarget` | 浏览器原生 | MockWebSocket 继承基类 |
+| `URL` | 浏览器原生 | 解析请求路径 |
+| `Response` | 浏览器原生 | 构造模拟响应 |
 
-2. **WebSocket 状态**：
-   - `bufferedAmount` 始终为 0，与真实行为不符
-   - 没有模拟网络拥塞或背压
+### 5.2 浏览器兼容性
+- 所有现代浏览器均支持
+- 依赖 ES6 Class 语法
+- 依赖原生 EventTarget
 
-3. **错误处理**：
-   - `simulateError` 抛出异常会导致 500 响应，但无法模拟其他 HTTP 状态码
-   - 没有模拟网络断开、超时等传输层错误
+### 5.3 无外部库依赖
+本模块为纯原生 JavaScript 实现，不依赖任何第三方库。
 
-### 改进建议
+## 6. 风险、边界与改进建议
 
-1. **增强数据真实性**：
+### 6.1 已知风险
+
+#### 风险 1: 全局状态污染
+**问题**：直接修改 `window.fetch` 和 `window.WebSocket`
+**影响**：可能影响其他库或脚本的正常功能
+**缓解**：
+- 提供 `stop()` 方法恢复原始实现
+- 仅在 `isRunning = true` 时拦截
+
+#### 风险 2: 并发启动/停止
+**问题**：无锁机制，快速调用 start/stop 可能导致状态混乱
+**影响**：原始引用可能丢失
+**建议**：添加状态锁
 ```javascript
-// 添加基于物理约束的姿态生成
-class PoseGenerator {
-  // 定义肢体长度约束
-  limbConstraints = {
-    upperArm: { min: 40, max: 60 },
-    lowerArm: { min: 35, max: 55 },
-    // ...
+start() {
+  if (this.isRunning || this.isTransitioning) return;
+  this.isTransitioning = true;
+  // ... 执行启动
+  this.isTransitioning = false;
+}
+```
+
+#### 风险 3: 内存泄漏
+**问题**：WebSocket 定时器可能未正确清理
+**影响**：长时间运行后内存占用增加
+**位置**：`poseInterval` 和 `eventInterval` 在连接关闭时可能未清除
+
+### 6.2 边界情况
+
+| 场景 | 当前行为 | 评估 |
+|-----|---------|------|
+| 未匹配的请求 | 透传给原始 fetch | ✅ 正确 |
+| 多次调用 start() | 直接返回（if 检查） | ✅ 正确 |
+| 多次调用 stop() | 直接返回（if 检查） | ✅ 正确 |
+| 请求处理异常 | 返回 500 错误响应 | ✅ 正确 |
+| WebSocket 发送非 JSON | 静默忽略 | ⚠️ 可优化 |
+
+### 6.3 改进建议
+
+#### 建议 1: 请求日志记录
+```javascript
+interceptFetch() {
+  window.fetch = async (url, options) => {
+    console.log(`[Mock] ${options.method || 'GET'} ${url}`);
+    // ... 原有逻辑
   };
-  
-  generateConstrainedKeypoints() {
-    // 使用逆向运动学（IK）生成符合人体结构的姿态
-    // 或基于预定义动作库插值
-  }
 }
 ```
 
-2. **URL 匹配增强**：
+#### 建议 2: 响应延迟可配置
 ```javascript
-// 支持路径参数和通配符
-addEndpoint('GET', '/api/v1/pose/zones/{zone_id}/occupancy', handler);
-addEndpoint('GET', '/api/v1/**', fallbackHandler);
+constructor(options = {}) {
+  this.minDelay = options.minDelay || 50;
+  this.maxDelay = options.maxDelay || 150;
+}
 ```
 
-3. **性能优化**：
+#### 建议 3: 支持路由参数
 ```javascript
-// 使用 requestAnimationFrame 替代 setInterval
-// 在标签页不可见时暂停数据生成
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    this.pauseDataGeneration();
-  } else {
-    this.resumeDataGeneration();
-  }
+// 当前：精确匹配路径
+// 建议：支持 /api/v1/pose/zones/{zone_id}/occupancy
+addEndpoint('GET', '/api/v1/pose/zones/:zoneId/occupancy', (options, params) => {
+  // params.zoneId 可用
 });
 ```
 
-4. **状态管理增强**：
+#### 建议 4: WebSocket 内存管理
 ```javascript
-// 添加状态锁防止并发问题
-async start() {
-  if (this._starting || this.isRunning) return;
-  this._starting = true;
-  try {
-    // ... 启动逻辑
-  } finally {
-    this._starting = false;
-  }
+// 当前问题：interval 可能在 close 后仍在运行
+close(code = 1000, reason = '') {
+  // 添加清理逻辑
+  if (this.poseInterval) clearInterval(this.poseInterval);
+  if (this.eventInterval) clearInterval(this.eventInterval);
+  // ... 原有逻辑
 }
 ```
 
-5. **错误模拟增强**：
+#### 建议 5: 支持异步 Handler
 ```javascript
-// 支持更多错误类型
-simulateNetworkError(method, path, type = 'timeout'); // 'timeout' | 'disconnect' | 'reset'
-simulateHttpError(method, path, status = 500, message = 'Error');
-simulateRateLimit(method, path, retryAfter = 60);
+// 当前：handler 必须是同步函数
+// 建议：支持 async handler
+const data = await handler(options);
 ```
 
-6. **数据持久化**：
+#### 建议 6: Mock 数据可定制
 ```javascript
-// 支持录制和回放真实后端响应
-startRecording();
-stopRecording().then(data => saveToFile(data));
-loadRecording(file).then(() => replay());
+// 建议添加配置
+mockServer.configure({
+  personCount: { min: 0, max: 5 },
+  confidenceRange: [0.5, 1.0],
+  zones: ['zone1', 'zone2', 'zone3']
+});
 ```
 
-### 测试建议
-
-1. **单元测试**：
-   - 测试端点注册和匹配逻辑
-   - 验证 WebSocket 生命周期事件
-   - 测试 `start()`/`stop()` 的幂等性
-
-2. **集成测试**：
-   - 验证与 backend-detector 的集成
-   - 测试与 pose-renderer 的数据格式兼容性
-   - 长时间运行测试（检查内存泄漏）
-
-3. **兼容性测试**：
-   - 测试与其他 fetch 拦截库的共存
-   - 验证在不同浏览器中的行为一致性
+### 6.4 测试建议
+- 单元测试：验证各端点返回格式正确性
+- 集成测试：验证与 UI 组件的集成
+- 性能测试：高频率请求下的响应时间
+- 边界测试：异常输入的处理
