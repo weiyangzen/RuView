@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:19:48 +0800
+Generated at: 2026-04-05 08:19:53 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1160,7 +1160,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] v1/src/database/migrations/001_initial.py
 - [ ] [FILE] v1/src/database/migrations/env.py
 - [x] [FILE] v1/src/database/model_types.py
-- [ ] [FILE] v1/src/database/models.py
+- [x] [FILE] v1/src/database/models.py
 - [ ] [FILE] v1/src/hardware/__init__.py
 - [ ] [FILE] v1/src/hardware/csi_extractor.py
 - [ ] [FILE] v1/src/hardware/router_interface.py
@@ -1170,7 +1170,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] v1/src/middleware/cors.py
 - [ ] [FILE] v1/src/middleware/error_handler.py
 - [ ] [FILE] v1/src/middleware/rate_limit.py
-- [ ] [FILE] v1/src/models/__init__.py
+- [x] [FILE] v1/src/models/__init__.py
 - [ ] [FILE] v1/src/models/densepose_head.py
 - [ ] [FILE] v1/src/models/modality_translation.py
 - [ ] [FILE] v1/src/sensing/__init__.py
