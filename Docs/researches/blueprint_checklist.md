@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:01:21 +0800
+Generated at: 2026-04-05 08:05:16 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1063,7 +1063,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/types/mat.ts
 - [x] [FILE] ui/mobile/src/types/navigation.ts
 - [x] [FILE] ui/mobile/src/types/react-native-wifi-reborn.d.ts
-- [ ] [FILE] ui/mobile/src/types/sensing.ts
+- [x] [FILE] ui/mobile/src/types/sensing.ts
 - [x] [FILE] ui/mobile/src/utils/colorMap.ts
 - [x] [FILE] ui/mobile/src/utils/formatters.ts
 - [x] [FILE] ui/mobile/src/utils/ringBuffer.ts
