@@ -1,236 +1,423 @@
-# cleanup.py 深度研究文档
+# cleanup.py 深度研究报告
 
-## 1. 场景与职责
+## 文件基本信息
 
-### 1.1 定位
-`cleanup.py` 是 WiFi-DensePose API 的**数据清理任务模块**，负责系统数据的周期性清理和存储空间管理。作为后台任务体系的核心组件，它与 `backup.py`（备份任务）和 `monitoring.py`（监控任务）协同工作，确保系统长期稳定运行。
-
-### 1.2 核心职责
-- **过期数据清理**：按保留策略清理超期的 CSI 数据、姿态检测结果、系统指标和审计日志
-- **孤立会话清理**：删除已完成但无关联数据的会话记录
-- **无效数据清理**：识别并清理损坏或不符合约束的数据记录
-- **存储空间管理**：通过批量删除控制存储增长，防止磁盘耗尽
-
-### 1.3 业务价值
-- **存储成本控制**：自动清理过期数据，控制存储成本
-- **性能优化**：减少大表数据量，提升查询性能
-- **合规性**：支持 GDPR 等法规的数据保留要求
-- **数据质量**：清理无效数据，提高数据质量
+- **文件路径**: `v1/src/tasks/cleanup.py`
+- **文件大小**: 598 行
+- **所属模块**: WiFi-DensePose API 后台任务系统
+- **核心职责**: 数据清理与存储管理
 
 ---
 
-## 2. 功能点目的
+## 一、场景与职责
 
-### 2.1 清理任务对比
+### 1.1 业务场景
 
-| 清理任务 | 类名 | 清理目标 | 触发条件 | 批次处理 |
-|---------|------|---------|---------|---------|
-| CSI 数据清理 | `OldCSIDataCleanup` | 超期 CSI 数据记录 | `created_at < cutoff_date` | ✅ 批次删除 |
-| 姿态检测清理 | `OldPoseDetectionCleanup` | 超期姿态检测结果 | `created_at < cutoff_date` | ✅ 批次删除 |
-| 系统指标清理 | `OldMetricsCleanup` | 超期系统监控指标 | `created_at < cutoff_date` | ✅ 批次删除 |
-| 审计日志清理 | `OldAuditLogCleanup` | 超期审计日志 | `created_at < cutoff_date` | ✅ 批次删除 |
-| 孤立会话清理 | `OrphanedSessionCleanup` | 无关联数据的会话 | 状态为 completed/failed/cancelled 且无 CSI/姿态数据 | ❌ 一次性删除 |
-| 无效数据清理 | `InvalidDataCleanup` | 不符合约束的数据 | `is_valid=False` 或字段越界 | ❌ 分类删除 |
+cleanup.py 是 WiFi-DensePose API 的数据生命周期管理组件，负责维护系统存储健康和性能。该模块应对以下业务需求：
+
+1. **存储成本控制**: 自动清理过期数据，控制存储成本
+2. **性能优化**: 删除无用数据以提升查询性能
+3. **合规性要求**: 按法规要求保留和清理数据
+4. **数据质量**: 清理无效或损坏的数据记录
+5. **会话管理**: 清理孤立会话，维护数据完整性
+
+### 1.2 核心职责
+
+| 职责领域 | 具体描述 |
+|---------|---------|
+| 过期数据清理 | 按保留策略清理 CSI 数据、姿态检测结果 |
+| 指标数据清理 | 清理过期的系统监控指标 |
+| 审计日志清理 | 按合规要求清理审计日志 |
+| 孤立数据清理 | 清理无关联的会话和数据 |
+| 无效数据清理 | 清理损坏或不符合规范的数据 |
+
+### 1.3 在架构中的位置
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                    WiFi-DensePose API                    │
+├─────────────────────────────────────────────────────────┤
+│                                                          │
+│   Data Flow:                                             │
+│   ┌─────────┐    ┌─────────┐    ┌─────────┐             │
+│   │ Devices │───►│ Sessions│───►│CSI Data │             │
+│   └─────────┘    └────┬────┘    └────┬────┘             │
+│                       │              │                   │
+│                       ▼              ▼                   │
+│                  ┌─────────────────────┐                 │
+│                  │   Pose Detections   │                 │
+│                  └─────────────────────┘                 │
+│                           │                              │
+│                           ▼                              │
+│                  ┌─────────────────────┐                 │
+│                  │   Cleanup Tasks     │                 │
+│                  │   (cleanup.py)      │                 │
+│                  └─────────────────────┘                 │
+│                           │                              │
+│                           ▼                              │
+│                  ┌─────────────────────┐                 │
+│                  │   Expired/Orphaned  │                 │
+│                  │   Data Removed      │                 │
+│                  └─────────────────────┘                 │
+│                                                          │
+└─────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 二、功能点目的
+
+### 2.1 功能模块概览
+
+| 功能模块 | 类名 | 目的 |
+|---------|------|------|
+| 基础清理框架 | `CleanupTask` | 提供所有清理任务的抽象基类 |
+| CSI 数据清理 | `OldCSIDataCleanup` | 清理过期的 CSI 原始数据 |
+| 姿态检测清理 | `OldPoseDetectionCleanup` | 清理过期的检测结果 |
+| 指标清理 | `OldMetricsCleanup` | 清理过期的系统指标 |
+| 审计日志清理 | `OldAuditLogCleanup` | 清理过期的审计日志 |
+| 孤立会话清理 | `OrphanedSessionCleanup` | 清理无数据的孤立会话 |
+| 无效数据清理 | `InvalidDataCleanup` | 清理损坏的数据记录 |
+| 清理管理 | `CleanupManager` | 协调所有清理任务的执行 |
 
 ### 2.2 各功能点详细说明
 
-#### 2.2.1 OldCSIDataCleanup（CSI 数据过期清理）
-- **目的**：清理超过保留期的 CSI（Channel State Information）原始数据
-- **数据特点**：高频采集，数据量大，是存储主要消耗者
-- **策略**：基于 `csi_data_retention_days` 配置，默认 30 天
-- **批次处理**：使用 `cleanup_batch_size`（默认 1000）分批删除，避免长事务
+#### 2.2.1 CleanupTask 基类
 
-#### 2.2.2 OldPoseDetectionCleanup（姿态检测结果清理）
-- **目的**：清理超过保留期的姿态检测结果数据
-- **数据特点**：关联会话，包含关键点坐标等结构化数据
-- **策略**：基于 `pose_detection_retention_days` 配置，默认 30 天
+**目的**: 定义清理任务的标准接口和通用行为
 
-#### 2.2.3 OldMetricsCleanup（系统指标清理）
-- **目的**：清理过期的系统监控指标数据
-- **数据特点**：高频写入，用于监控图表展示
-- **策略**：基于 `metrics_retention_days` 配置，默认 7 天（较短）
+**核心功能**:
+- 统一的清理执行接口 (`execute`)
+- 错误处理和统计追踪
+- 执行结果标准化
 
-#### 2.2.4 OldAuditLogCleanup（审计日志清理）
-- **目的**：清理过期的审计日志记录
-- **数据特点**：合规性要求高，需要较长保留期
-- **策略**：基于 `audit_log_retention_days` 配置，默认 90 天
+**设计模式**: 模板方法模式 (Template Method Pattern)
 
-#### 2.2.5 OrphanedSessionCleanup（孤立会话清理）
-- **目的**：删除已完成但无实际数据关联的会话记录
-- **识别逻辑**：
-  ```sql
-  status IN ('completed', 'failed', 'cancelled')
+#### 2.2.2 OldCSIDataCleanup
+
+**目的**: 清理超过保留期限的 CSI 原始数据
+
+**特点**:
+- 分批删除避免长事务
+- 可配置的保留天数和批大小
+- 支持禁用清理 (retention_days <= 0)
+
+**数据量考虑**: CSI 数据是系统中数据量最大的表，需要特别注意删除性能
+
+#### 2.2.3 OldPoseDetectionCleanup
+
+**目的**: 清理过期的姿态检测结果
+
+**与 CSI 清理的区别**:
+- 姿态检测数据量相对较小
+- 可能包含重要的分析结果，保留策略可能不同
+
+#### 2.2.4 OldMetricsCleanup
+
+**目的**: 清理过期的系统监控指标
+
+**特点**:
+- 指标数据通常保留时间较短 (默认 7 天)
+- 数据量增长快，需要频繁清理
+
+#### 2.2.5 OldAuditLogCleanup
+
+**目的**: 按合规要求清理审计日志
+
+**合规考虑**:
+- 审计日志通常需要保留更长时间 (默认 90 天)
+- 可能受法规约束，不可随意缩短保留期
+
+#### 2.2.6 OrphanedSessionCleanup
+
+**目的**: 清理没有关联数据的孤立会话
+
+**孤立会话定义**:
+- 会话状态为 completed/failed/cancelled
+- 没有关联的 CSI 数据
+- 没有关联的姿态检测结果
+- 超过孤立阈值天数 (默认 7 天)
+
+**SQL 逻辑**:
+```sql
+SELECT session_id FROM sessions
+WHERE status IN ('completed', 'failed', 'cancelled')
+  AND created_at < cutoff_date
   AND session_id NOT IN (SELECT session_id FROM csi_data)
   AND session_id NOT IN (SELECT session_id FROM pose_detections)
-  AND created_at < cutoff_date
-  ```
-- **阈值**：`orphaned_session_threshold_days`，默认 7 天
+```
 
-#### 2.2.6 InvalidDataCleanup（无效数据清理）
-- **目的**：清理损坏或不符合业务约束的数据
-- **CSI 数据无效条件**：
-  - `is_valid == False`
-  - `amplitude IS NULL` 或 `phase IS NULL`
-  - `frequency <= 0`
-  - `bandwidth <= 0`
-  - `num_subcarriers <= 0`
-- **姿态检测无效条件**：
-  - `is_valid == False`
-  - `person_count < 0`
-  - `detection_confidence < 0 OR > 1`
+#### 2.2.7 InvalidDataCleanup
+
+**目的**: 清理损坏或不符合规范的数据
+
+**无效 CSI 数据判定**:
+- `is_valid = False`
+- `amplitude IS NULL`
+- `phase IS NULL`
+- `frequency <= 0`
+- `bandwidth <= 0`
+- `num_subcarriers <= 0`
+
+**无效姿态检测判定**:
+- `is_valid = False`
+- `person_count < 0`
+- `detection_confidence < 0 OR > 1`
+
+#### 2.2.8 CleanupManager
+
+**目的**: 统一管理所有清理任务
+
+**核心功能**:
+- 任务初始化和调度
+- 防止并发执行
+- 启用/禁用特定任务
+- 统计信息收集
 
 ---
 
-## 3. 具体技术实现
+## 三、具体技术实现
 
-### 3.1 类层次结构
+### 3.1 关键流程
+
+#### 3.1.1 清理执行流程
 
 ```
-CleanupTask (抽象基类)
-├── OldCSIDataCleanup
-├── OldPoseDetectionCleanup
-├── OldMetricsCleanup
-├── OldAuditLogCleanup
-├── OrphanedSessionCleanup
-└── InvalidDataCleanup
-
-CleanupManager (任务管理器)
+┌─────────────────────────────────────────────────────────────┐
+│                    Cleanup Task Execution                    │
+├─────────────────────────────────────────────────────────────┤
+│                                                              │
+│  ┌──────────────┐                                           │
+│  │   run()      │ ◄─────────────────────────────────────┐   │
+│  └──────┬───────┘                                     │   │
+│         │                                             │   │
+│         ▼                                             │   │
+│  ┌─────────────────┐                                  │   │
+│  │ Record start    │                                  │   │
+│  │ time            │                                  │   │
+│  └────────┬────────┘                                  │   │
+│           │                                           │   │
+│           ▼                                           │   │
+│  ┌─────────────────┐    ┌─────────────┐              │   │
+│  │ execute()       │───►│   Error     │──────────────┘   │
+│  │ (abstract)      │    └─────────────┘                  │
+│  └────────┬────────┘                                    │
+│           │ Success                                      │
+│           ▼                                              │
+│  ┌─────────────────┐                                     │
+│  │ Update stats    │                                     │
+│  │ (total_cleaned) │                                     │
+│  └────────┬────────┘                                     │
+│           │                                              │
+│           ▼                                              │
+│  ┌─────────────────┐                                     │
+│  │ Return result   │                                     │
+│  │ with count      │                                     │
+│  └─────────────────┘                                     │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
 ```
 
-### 3.2 核心数据结构与状态
+#### 3.1.2 分批删除流程 (OldCSIDataCleanup)
 
-#### 3.2.1 CleanupTask 基类状态
+```
+┌─────────────────────────────────────────────────────────────┐
+│              Batch Delete Process (OldCSIDataCleanup)        │
+├─────────────────────────────────────────────────────────────┤
+│                                                              │
+│  ┌─────────────────┐                                        │
+│  │ Check retention │────Yes───► Return "disabled"           │
+│  │ days > 0        │                                        │
+│  └────────┬────────┘                                        │
+│           │ No                                               │
+│           ▼                                                  │
+│  ┌─────────────────┐                                         │
+│  │ Calculate       │                                         │
+│  │ cutoff_date     │                                         │
+│  └────────┬────────┘                                         │
+│           │                                                  │
+│           ▼                                                  │
+│  ┌─────────────────┐                                         │
+│  │ Count records   │                                         │
+│  │ to delete       │                                         │
+│  └────────┬────────┘                                         │
+│           │                                                  │
+│           ▼                                                  │
+│  ┌─────────────────┐    ┌──────────────┐                    │
+│  │ While cleaned   │───►│ Select batch │                    │
+│  │ < total_count   │    │ of IDs       │                    │
+│  └─────────────────┘    └──────┬───────┘                    │
+│           ▲                    │                             │
+│           │                    ▼                             │
+│           │         ┌─────────────────┐                      │
+│           │         │ DELETE WHERE    │                      │
+│           │         │ id IN (batch)   │                      │
+│           │         └────────┬────────┘                      │
+│           │                  │                               │
+│           │                  ▼                               │
+│           │         ┌─────────────────┐                      │
+│           │         │ COMMIT          │                      │
+│           │         └────────┬────────┘                      │
+│           │                  │                               │
+│           │                  ▼                               │
+│           │         ┌─────────────────┐                      │
+│           └─────────┤ Sleep 0.1s      │                      │
+│                     │ (throttle)      │                      │
+│                     └─────────────────┘                      │
+│                                                              │
+└──────────────────────────────────────────────────────────────┘
+```
+
+#### 3.1.3 CleanupManager 调度流程
+
+```
+┌────────────────────────────────────────────────────────────┐
+│                  CleanupManager.run_all_tasks()             │
+├────────────────────────────────────────────────────────────┤
+│                                                             │
+│  ┌─────────────────┐                                        │
+│  │ Check if        │────Yes───► Return "already_running"    │
+│  │ already running │                                        │
+│  └────────┬────────┘                                        │
+│           │ No                                              │
+│           ▼                                                 │
+│  ┌─────────────────┐                                        │
+│  │ Set running=True│                                        │
+│  │ Record start    │                                        │
+│  └────────┬────────┘                                        │
+│           │                                                 │
+│           ▼                                                 │
+│  ┌─────────────────┐                                        │
+│  │ Get DB session  │                                        │
+│  │ (context mgr)   │                                        │
+│  └────────┬────────┘                                        │
+│           │                                                 │
+│           ▼                                                 │
+│  ┌─────────────────┐     ┌──────────────┐                  │
+│  │ For each task:  │────►│ task.run()   │                  │
+│  │ if enabled      │     │ (async)      │                  │
+│  └─────────────────┘     └──────┬───────┘                  │
+│                                 │                           │
+│                                 ▼                           │
+│                        ┌─────────────────┐                  │
+│                        │ Collect results │                  │
+│                        │ Sum cleaned     │                  │
+│                        └────────┬────────┘                  │
+│                                 │                           │
+│           ┌─────────────────────┘                           │
+│           │                                                 │
+│           ▼                                                 │
+│  ┌─────────────────┐                                        │
+│  │ Update manager  │                                        │
+│  │ stats           │                                        │
+│  └────────┬────────┘                                        │
+│           │                                                 │
+│           ▼                                                 │
+│  ┌─────────────────┐                                        │
+│  │ Log completion  │                                        │
+│  │ Return results  │                                        │
+│  └─────────────────┘                                        │
+│                                                             │
+│  [Finally block: Set running=False]                         │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### 3.2 数据结构
+
+#### 3.2.1 CleanupTask 统计结构
+
 ```python
 {
-    "name": str,                    # 任务名称
-    "enabled": bool,                # 是否启用（默认可通过配置控制）
-    "last_run": datetime | None,    # 上次运行时间
-    "run_count": int,               # 运行次数
-    "error_count": int,             # 错误次数
-    "total_cleaned": int            # 累计清理记录数
+    "name": str,              # 任务名称
+    "enabled": bool,          # 是否启用
+    "last_run": str | None,   # ISO 格式时间戳
+    "run_count": int,         # 总执行次数
+    "error_count": int,       # 错误次数
+    "total_cleaned": int,     # 累计清理记录数
 }
 ```
 
-#### 3.2.2 执行结果结构
+#### 3.2.2 清理结果结构
+
 ```python
+# 成功结果
 {
-    "task": str,                    # 任务名称
-    "status": "success" | "error",  # 执行状态
-    "start_time": str (ISO8601),    # 开始时间
-    "duration_ms": float,           # 执行耗时（毫秒）
-    "cleaned_count": int,           # 本次清理记录数
+    "task": str,              # 任务名称
+    "status": "success",
+    "start_time": str,        # ISO 格式
+    "duration_ms": float,
+    "cleaned_count": int,     # 本次清理记录数
     # 任务特定字段...
+    "retention_days": int,
+    "cutoff_date": str,
+}
+
+# 失败结果
+{
+    "task": str,
+    "status": "error",
+    "start_time": str,
+    "duration_ms": float,
+    "error": str,
+    "cleaned_count": 0,
 }
 ```
 
-### 3.3 关键流程
+#### 3.2.3 CleanupManager 统计结构
 
-#### 3.3.1 通用清理流程（批次删除模式）
-```
-execute(session)
-├── 检查 retention_days > 0（否则跳过）
-├── 计算 cutoff_date = now - retention_days
-├── 统计待清理记录总数
-│   └── SELECT COUNT(*) WHERE created_at < cutoff_date
-├── 如果总数为 0，返回 "无数据可清理"
-├── 循环批次删除：
-│   ├── 查询批次 ID：SELECT id WHERE created_at < cutoff_date LIMIT batch_size
-│   ├── 如果无 ID，跳出循环
-│   ├── 执行删除：DELETE WHERE id IN (batch_ids)
-│   ├── 提交事务：await session.commit()
-│   ├── 累计计数
-│   └── 延迟 0.1 秒（避免数据库过载）
-└── 返回清理统计
-```
-
-#### 3.3.2 孤立会话清理流程
-```
-OrphanedSessionCleanup.execute()
-├── 检查 orphan_threshold_days > 0
-├── 计算 cutoff_date
-├── 查询孤立会话 ID：
-│   SELECT id FROM sessions
-│   WHERE created_at < cutoff_date
-│     AND status IN ('completed', 'failed', 'cancelled')
-│     AND id NOT IN (SELECT session_id FROM csi_data WHERE session_id IS NOT NULL)
-│     AND id NOT IN (SELECT session_id FROM pose_detections)
-├── 如果无孤立会话，返回
-├── 执行删除：DELETE WHERE id IN (orphaned_ids)
-├── 提交事务
-└── 返回清理统计
-```
-
-#### 3.3.3 无效数据清理流程
-```
-InvalidDataCleanup.execute()
-├── 查询无效 CSI 数据 ID
-│   └── SELECT id WHERE is_valid=False OR amplitude IS NULL OR ...
-├── 如果存在，删除并累计计数
-├── 查询无效姿态检测 ID
-│   └── SELECT id WHERE is_valid=False OR person_count < 0 OR ...
-├── 如果存在，删除并累计计数
-├── 提交事务
-└── 返回分类统计
-```
-
-### 3.4 关键代码路径
-
-#### 3.4.1 批次删除实现（行 118-144）
 ```python
-# 以 OldCSIDataCleanup 为例
-cleaned_count = 0
-while cleaned_count < total_count:
-    # 获取批次 ID
-    id_query = select(CSIData.id).where(
-        CSIData.created_at < cutoff_date
-    ).limit(self.batch_size)
-    
-    result = await session.execute(id_query)
-    ids_to_delete = [row[0] for row in result.fetchall()]
-    
-    if not ids_to_delete:
-        break
-    
-    # 删除批次
-    delete_query = delete(CSIData).where(CSIData.id.in_(ids_to_delete))
-    await session.execute(delete_query)
-    await session.commit()
-    
-    batch_size = len(ids_to_delete)
-    cleaned_count += batch_size
-    
-    logger.debug(f"Deleted {batch_size} CSI data records (total: {cleaned_count})")
-    
-    # 小延迟避免数据库过载
-    await asyncio.sleep(0.1)
+{
+    "manager": {
+        "running": bool,
+        "last_run": str | None,
+        "run_count": int,
+        "total_cleaned": int,
+    },
+    "tasks": [task_stats, ...]  # 各任务统计
+}
 ```
 
-**设计要点**：
-- 使用 `LIMIT` 控制批次大小
-- 先查 ID 再删除，避免 DELETE 带复杂 WHERE 条件
-- 每批次独立事务，减少锁持有时间
-- 0.1 秒延迟给数据库喘息时间
+### 3.3 关键 SQL 操作
 
-#### 3.4.2 孤立会话查询（行 341-349）
+#### 3.3.1 过期数据删除 (OldCSIDataCleanup)
+
+```python
+# 1. 统计待删除记录数
+count_query = select(func.count(CSIData.id)).where(
+    CSIData.created_at < cutoff_date
+)
+
+# 2. 分批查询 ID
+id_query = select(CSIData.id).where(
+    CSIData.created_at < cutoff_date
+).limit(self.batch_size)
+
+# 3. 批量删除
+delete_query = delete(CSIData).where(CSIData.id.in_(ids_to_delete))
+await session.execute(delete_query)
+await session.commit()
+```
+
+#### 3.3.2 孤立会话查询 (OrphanedSessionCleanup)
+
 ```python
 orphaned_sessions_query = select(Session.id).where(
     and_(
         Session.created_at < cutoff_date,
         Session.status.in_(["completed", "failed", "cancelled"]),
-        ~Session.id.in_(select(CSIData.session_id).where(CSIData.session_id.isnot(None))),
+        ~Session.id.in_(
+            select(CSIData.session_id).where(CSIData.session_id.isnot(None))
+        ),
         ~Session.id.in_(select(PoseDetection.session_id))
     )
 )
 ```
 
-**设计要点**：
-- 使用 `~` 操作符实现 NOT IN
-- 子查询检查 CSI 数据和姿态检测表
-- `isnot(None)` 处理 NULL 值（NULL 不参与 IN 比较）
+#### 3.3.3 无效数据查询 (InvalidDataCleanup)
 
-#### 3.4.3 无效数据条件（行 383-416）
 ```python
-# CSI 数据无效条件
+# 无效 CSI 数据
 invalid_csi_query = select(CSIData.id).where(
     or_(
         CSIData.is_valid == False,
@@ -242,7 +429,7 @@ invalid_csi_query = select(CSIData.id).where(
     )
 )
 
-# 姿态检测无效条件
+# 无效姿态检测
 invalid_pose_query = select(PoseDetection.id).where(
     or_(
         PoseDetection.is_valid == False,
@@ -258,249 +445,246 @@ invalid_pose_query = select(PoseDetection.id).where(
 )
 ```
 
-### 3.5 SQL 操作模式
+### 3.4 关键代码路径
 
-| 操作类型 | SQLAlchemy 方法 | 用途 |
-|---------|----------------|------|
-| 统计计数 | `select(func.count(Model.id))` | 计算待清理记录数 |
-| 查询 ID | `select(Model.id).where(...).limit(n)` | 获取批次待删除 ID |
-| 批量删除 | `delete(Model).where(Model.id.in_(ids))` | 执行删除 |
-| 子查询排除 | `~Model.id.in_(select(...))` | 孤立数据检测 |
-| 复合条件 | `and_()`, `or_()` | 复杂过滤条件 |
+#### 3.4.1 文件组织
+
+```
+v1/src/tasks/cleanup.py
+├── 导入依赖 (lines 1-21)
+├── CleanupTask 基类 (lines 24-91)
+│   ├── __init__ (lines 27-34)
+│   ├── execute (lines 36-38) [抽象方法]
+│   ├── run (lines 40-80) [模板方法]
+│   └── get_stats (lines 82-91)
+├── OldCSIDataCleanup (lines 94-149)
+│   └── execute (lines 102-149)
+├── OldPoseDetectionCleanup (lines 152-207)
+│   └── execute (lines 160-207)
+├── OldMetricsCleanup (lines 210-265)
+│   └── execute (lines 218-265)
+├── OldAuditLogCleanup (lines 268-323)
+│   └── execute (lines 276-323)
+├── OrphanedSessionCleanup (lines 326-368)
+│   └── execute (lines 334-368)
+├── InvalidDataCleanup (lines 371-433)
+│   └── execute (lines 378-433)
+├── CleanupManager (lines 436-566)
+│   ├── __init__ (lines 439-446)
+│   ├── _initialize_tasks (lines 448-463)
+│   ├── run_all_tasks (lines 465-518)
+│   ├── run_task (lines 520-538)
+│   ├── get_stats (lines 540-550)
+│   ├── enable_task (lines 552-558)
+│   └── disable_task (lines 560-566)
+└── 全局函数 (lines 569-598)
+    ├── get_cleanup_manager (lines 573-578)
+    └── run_periodic_cleanup (lines 581-598)
+```
 
 ---
 
-## 4. 关键代码路径与文件引用
+## 四、关键代码路径与文件引用
 
 ### 4.1 内部依赖
 
-| 依赖模块 | 路径 | 用途 |
+| 被依赖文件 | 用途 |
+|-----------|------|
+| `src.config.settings.Settings` | 获取清理配置参数 |
+| `src.database.connection.get_database_manager` | 获取数据库连接管理器 |
+| `src.database.models.*` | 数据模型用于查询和删除 |
+| `src.logger.get_logger` | 日志记录 |
+
+### 4.2 配置参数映射
+
+| 配置项 | 用途 | 默认值 |
+|-------|------|--------|
+| `csi_data_retention_days` | CSI 数据保留天数 | `30` |
+| `pose_detection_retention_days` | 姿态检测保留天数 | `30` |
+| `metrics_retention_days` | 系统指标保留天数 | `7` |
+| `audit_log_retention_days` | 审计日志保留天数 | `90` |
+| `orphaned_session_threshold_days` | 孤立会话阈值天数 | `7` |
+| `cleanup_batch_size` | 删除批大小 | `1000` |
+| `cleanup_interval_seconds` | 清理执行间隔 | `3600` (1小时) |
+
+### 4.3 调用方引用
+
+| 调用方文件 | 调用方式 | 用途 |
+|-----------|---------|------|
+| `src/cli.py` (line 316) | `get_cleanup_manager()` | CLI 任务执行 |
+| `src/commands/start.py` (line 159) | `run_periodic_cleanup()` | 启动后台清理任务 |
+| `tests/integration/test_full_system_integration.py` (line 19) | `get_cleanup_manager()` | 集成测试 |
+
+---
+
+## 五、依赖与外部交互
+
+### 5.1 外部依赖
+
+| 依赖类型 | 名称 | 用途 |
 |---------|------|------|
-| Settings | `src/config/settings.py` | 保留策略配置、批次大小 |
-| DatabaseManager | `src/database/connection.py` | 数据库会话管理 |
-| Models | `src/database/models.py` | 数据模型操作 |
-| Logger | `src/logger.py` | 结构化日志 |
+| Python 标准库 | `asyncio` | 异步执行、延迟控制 |
+| Python 标准库 | `datetime` | 时间计算 |
+| Python 标准库 | `contextlib` | 上下文管理器 |
+| 第三方库 | `sqlalchemy` | 数据库查询和删除 |
 
-### 4.2 配置项映射
+### 5.2 数据库模型依赖
 
 ```python
-# 保留策略配置
-csi_data_retention_days: int = 30           # CSI 数据保留天数
-pose_detection_retention_days: int = 30     # 姿态检测保留天数
-metrics_retention_days: int = 7             # 系统指标保留天数
-audit_log_retention_days: int = 90          # 审计日志保留天数
-orphaned_session_threshold_days: int = 7    # 孤立会话阈值天数
-
-# 清理执行配置
-cleanup_interval_seconds: int = 3600        # 清理任务执行间隔（1小时）
-cleanup_batch_size: int = 1000              # 批次删除大小
+from src.database.models import (
+    CSIData,        # CSI 数据 (最大数据量)
+    PoseDetection,  # 姿态检测结果
+    SystemMetric,   # 系统指标
+    AuditLog,       # 审计日志
+    Session,        # 会话信息
+    Device,         # 设备信息
+)
 ```
 
-### 4.3 调用关系
+### 5.3 SQLAlchemy 操作类型
 
-```
-调用方：
-├── src/commands/start.py
-│   └── _start_background_tasks() → run_periodic_cleanup()
-│
-├── src/commands/status.py
-│   └── _get_background_tasks_status() → get_cleanup_manager()
-│
-└── src/cli.py
-    └── 可能的 CLI 命令调用
-
-数据流向：
-CleanupTask → SQL DELETE → PostgreSQL → 物理存储释放（VACUUM）
-```
+| 操作 | 方法 | 用途 |
+|-----|------|------|
+| 统计 | `func.count()` | 计算待删除记录数 |
+| 查询 | `select().where().limit()` | 分批获取 ID |
+| 删除 | `delete().where()` | 批量删除 |
+| 提交 | `session.commit()` | 确认删除 |
 
 ---
 
-## 5. 依赖与外部交互
+## 六、风险、边界与改进建议
 
-### 5.1 外部系统依赖
+### 6.1 潜在风险
 
-| 依赖 | 类型 | 用途 | 失败处理 |
-|------|------|------|---------|
-| PostgreSQL | 数据库 | 数据存储和删除 | 异常传播，记录错误 |
-| SQLAlchemy | ORM | 数据库操作抽象 | 依赖连接池管理 |
-
-### 5.2 Python 依赖
-
-```python
-# 标准库
-import asyncio       # 异步延迟
-from datetime import datetime, timedelta
-from typing import Dict, Any, Optional, List
-from contextlib import asynccontextmanager
-
-# 第三方库
-from sqlalchemy import delete, select, func, and_, or_
-from sqlalchemy.ext.asyncio import AsyncSession
-
-# 项目内部
-from src.config.settings import Settings
-from src.database.connection import get_database_manager
-from src.database.models import CSIData, PoseDetection, SystemMetric, AuditLog, Session, Device
-from src.logger import get_logger
-```
-
-### 5.3 事务管理
-
-- 每个批次独立事务（`await session.commit()`）
-- 失败时由调用方 `run()` 方法捕获异常
-- 不实现自动重试机制
-
----
-
-## 6. 风险、边界与改进建议
-
-### 6.1 已知风险
-
-#### 6.1.1 性能风险
-
-| 风险 | 描述 | 影响 | 缓解措施 |
-|------|------|------|---------|
-| 大表删除锁 | 大批量删除可能导致表锁 | 查询阻塞 | 批次删除 + 小延迟 |
-| 子查询性能 | NOT IN 子查询在大表上慢 | 孤立会话检测超时 | 考虑使用 LEFT JOIN + IS NULL |
-| 事务堆积 | 高频清理与业务写入冲突 | 死锁 | 独立事务 + 短事务 |
-| VACUUM 延迟 | 删除后空间未立即释放 | 磁盘空间未减少 | 依赖 PostgreSQL 自动 VACUUM |
-
-#### 6.1.2 数据风险
+#### 6.1.1 高风险
 
 | 风险 | 描述 | 影响 |
-|------|------|------|
-| 误删数据 | 保留天数配置错误导致过早删除 | 数据丢失 |
-| 孤立会话误判 | 数据不一致导致有效会话被删 | 业务数据丢失 |
-| 级联删除 | 外键约束可能导致意外删除 | 关联数据丢失 |
+|-----|------|------|
+| 误删数据 | 保留天数配置错误或时区问题 | 丢失重要数据 |
+| 长事务 | 大批量删除导致锁表 | 系统性能下降 |
+| 级联删除 | 外键约束导致意外删除 | 数据不一致 |
 
-#### 6.1.3 并发风险
+#### 6.1.2 中风险
 
-```python
-# 当前实现：无全局并发控制
-cleanup_manager = get_cleanup_manager(settings)
-# 多个实例可能同时执行清理
-```
+| 风险 | 描述 | 影响 |
+|-----|------|------|
+| 清理中断 | 服务重启导致清理任务中断 | 部分数据未清理 |
+| 并发冲突 | 清理时数据被修改 | 删除失败或数据不一致 |
+| 存储估算不准 | 无法准确预估释放空间 | 存储规划困难 |
 
-### 6.2 边界条件
+#### 6.1.3 低风险
 
-#### 6.2.1 配置边界
-```python
-# retention_days <= 0 禁用清理
-if self.retention_days <= 0:
-    return {"cleaned_count": 0, "message": "Retention disabled"}
+| 风险 | 描述 | 影响 |
+|-----|------|------|
+| 日志膨胀 | 大量删除操作产生大量日志 | 日志存储增加 |
+| 索引碎片 | 频繁删除导致索引碎片 | 查询性能下降 |
 
-# 无数据时快速返回
-if total_count == 0:
-    return {"cleaned_count": 0, "message": "No data to clean"}
-```
+### 6.2 边界情况
 
-#### 6.2.2 数据边界
-- 批次大小默认 1000，可通过 `cleanup_batch_size` 调整
-- 孤立会话检测包含 NULL 值处理
-- 无效数据检测使用 OR 条件组合
+#### 6.2.1 已处理的边界
+
+- **保留天数为 0**: 任务返回 "disabled" 状态，不执行删除
+- **无数据可清理**: 返回 `cleaned_count: 0`
+- **并发执行**: `CleanupManager.running` 标志防止并发
+- **分批删除**: 避免单次删除大量数据
+
+#### 6.2.2 未处理的边界
+
+- **删除过程中服务重启**: 当前批次可能部分提交
+- **外键约束冲突**: 未处理删除时的外键错误
+- **超大表 (>100M 记录)**: 分批删除可能需要极长时间
+- **活跃会话被清理**: 未检查会话是否仍有活动
 
 ### 6.3 改进建议
 
 #### 6.3.1 高优先级
 
-1. **分区表支持**
+1. **软删除机制**
    ```python
-   # 建议：按时间分区，清理时直接 DROP PARTITION
-   # 当前：DELETE 操作，需要后续 VACUUM
+   # 添加 deleted_at 字段，先标记后物理删除
+   async def soft_delete(self, session, ids):
+       update_query = update(CSIData).where(
+           CSIData.id.in_(ids)
+       ).set(deleted_at=datetime.utcnow())
+   
+   # 定期物理删除已标记记录
+   async def physical_delete_soft_deleted(self, session, cutoff_date):
+       delete_query = delete(CSIData).where(
+           CSIData.deleted_at < cutoff_date
+       )
    ```
 
-2. **软删除机制**
+2. **删除前备份**
    ```python
-   # 建议：添加 deleted_at 字段，延迟物理删除
-   # 优势：支持数据恢复，减少误删风险
+   async def cleanup_with_backup(self, session):
+       # 1. 导出待删除数据到归档表
+       # 2. 确认导出成功后再删除
+       # 3. 支持数据恢复
    ```
 
-3. **并发控制优化**
+3. **进度报告**
    ```python
-   # 建议：添加分布式锁，防止多实例并发清理
-   # 实现：使用 Redis 或 PostgreSQL advisory locks
+   async def execute_with_progress(self, session):
+       total = await self.count_to_delete(session)
+       cleaned = 0
+       while cleaned < total:
+           batch = await self.delete_batch(session)
+           cleaned += batch
+           await self.report_progress(cleaned, total)
    ```
 
 #### 6.3.2 中优先级
 
-4. **清理策略可配置化**
-   ```python
-   # 建议：支持更复杂的保留策略
-   # 例如：保留最近 N 天 + 每月保留一份
-   ```
-
-5. **清理前备份**
-   ```python
-   # 建议：清理前自动备份即将删除的数据
-   # 实现：与 backup.py 集成
-   ```
-
-6. **性能监控**
-   ```python
-   # 建议：记录清理操作的性能指标
-   # 指标：删除速率、锁等待时间、事务持续时间
-   ```
+1. **分区表支持**: 对 CSI 数据使用时间分区，快速清理整个分区
+2. **清理调度优化**: 支持业务低峰期执行、渐进式清理
+3. **数据归档**: 将过期数据归档到冷存储而非直接删除
+4. **清理影响监控**: 监控清理操作对系统性能的影响
 
 #### 6.3.3 低优先级
 
-7. **异步清理队列**
-   ```python
-   # 建议：使用 Celery/RQ 实现异步清理任务
-   # 优势：更好的任务调度和重试机制
-   ```
+1. **智能保留策略**: 基于数据价值而非仅时间
+2. **清理预览**: 执行前预览将要删除的数据
+3. **按条件清理**: 支持更复杂的清理条件
 
-8. **清理报告生成**
-   ```python
-   # 建议：生成详细的清理报告
-   # 内容：清理记录详情、空间释放统计
-   ```
-
-### 6.4 代码优化建议
-
-#### 6.4.1 孤立会话查询优化
-```python
-# 当前实现（NOT IN）
-~Session.id.in_(select(CSIData.session_id)...)
-
-# 建议优化（NOT EXISTS 或 LEFT JOIN）
-# NOT EXISTS 通常比 NOT IN 性能更好，尤其是 NULL 值处理
-~exists().where(CSIData.session_id == Session.id)
-```
-
-#### 6.4.2 无效数据清理增强
-```python
-# 建议：添加更多无效条件检查
-# - 外键引用不存在的记录
-# - 数值字段的 NaN/Inf 值
-# - JSON 字段的格式验证
-```
-
-### 6.5 测试建议
+### 6.4 测试建议
 
 ```python
-# 建议添加的测试用例
-- test_csi_cleanup_retention_boundary    # 保留边界测试
-- test_cleanup_batch_processing          # 批次处理验证
-- test_orphaned_session_detection        # 孤立会话识别
-- test_invalid_data_detection            # 无效数据检测
-- test_cleanup_zero_retention            # 禁用清理配置
-- test_cleanup_concurrent_protection     # 并发保护
-- test_cleanup_large_dataset             # 大数据集性能
+# 建议增加的测试用例
+
+async def test_cleanup_respects_retention_days():
+    """测试清理严格遵守保留天数"""
+    pass
+
+async def test_cleanup_batch_processing():
+    """测试分批删除正确性"""
+    pass
+
+async def test_cleanup_no_active_sessions():
+    """测试不会清理活跃会话"""
+    pass
+
+async def test_cleanup_foreign_key_handling():
+    """测试外键约束处理"""
+    pass
+
+async def test_cleanup_recovery_after_interrupt():
+    """测试中断后恢复"""
+    pass
+
+async def test_cleanup_performance_large_table():
+    """测试大表清理性能"""
+    pass
 ```
 
 ---
 
-## 7. 总结
+## 七、总结
 
-`cleanup.py` 实现了 WiFi-DensePose API 的数据生命周期管理，通过六种清理任务覆盖过期数据、孤立数据和无效数据的清理需求。其设计特点包括：
+cleanup.py 实现了 WiFi-DensePose API 的完整数据生命周期管理，通过多种清理策略维护系统存储健康。其设计特点包括：
 
-1. **批次处理**：使用小批次 + 延迟策略避免数据库过载
-2. **可配置保留策略**：不同数据类型支持独立保留配置
-3. **数据质量保障**：主动清理无效数据，维护数据完整性
-4. **统计追踪**：完整的清理统计，支持运营监控
+1. **分层清理策略**: 按数据类型和保留需求分别处理
+2. **分批处理**: 避免长事务和锁表
+3. **数据完整性**: 孤立会话清理维护数据一致性
+4. **数据质量**: 无效数据清理提升数据质量
 
-主要关注点：
-- 大表 DELETE 操作的性能影响
-- NOT IN 子查询在数据量大时的性能问题
-- 多实例部署时的并发清理冲突
-- 误删数据的风险控制
+主要改进方向应关注软删除机制、删除前备份和分区表支持，以提升数据安全性和清理效率。

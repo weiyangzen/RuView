@@ -1,67 +1,148 @@
-# 研究文档：test_inference_speed.py
+# 研究文档: test_inference_speed.py
 
 ## 场景与职责
 
-`test_inference_speed.py` 是 WiFi-DensePose 项目 v1 版本的 ML 模型推理速度性能测试模块，位于 `v1/tests/performance/` 目录下。该模块负责：
+`test_inference_speed.py` 是 WiFi-DensePose 项目的 ML 模型推理性能测试模块，专注于测试姿态估计模型（Pose Estimation Model）的推理速度、吞吐量和优化效果。该测试文件与 `test_api_throughput.py` 共同构成完整的性能测试体系，但专注于模型层面的性能而非 API 层面。
 
-1. **模型推理速度测试**：验证不同复杂度模型（轻量/标准/高精度）的推理性能
-2. **批处理性能测试**：评估批量推理的效率和吞吐量
-3. **持续推理性能测试**：验证长时间运行下的推理稳定性
-4. **内存使用监控**：检测推理过程中的内存泄漏和异常增长
-5. **模型优化验证**：测试模型预热、并发推理等优化技术的效果
-6. **推理准确性验证**：确保性能优化不影响预测质量
+**核心职责**:
 
-该测试模块针对 WiFi-DensePose 系统的核心 ML 组件——姿态估计模型，使用 Mock 对象模拟模型行为，避免对真实 PyTorch 模型和 GPU 硬件的依赖。
+1. **模型推理速度基准测试** - 测量不同复杂度模型的单次推理时间
+2. **批处理性能评估** - 验证批处理（batch processing）的效率提升
+3. **持续推理稳定性** - 测试长时间运行的性能一致性
+4. **优化技术验证** - 验证模型预热（warmup）、并发推理等优化手段的效果
+5. **资源使用监控** - 监控推理过程中的内存占用
+
+**与 API 测试的区别**:
+- `test_api_throughput.py`: 测试 HTTP API 层的性能（网络、并发、限流）
+- `test_inference_speed.py`: 测试 ML 模型层的性能（推理延迟、批处理、内存）
 
 ## 功能点目的
 
-### 1. MockPoseModel 类
-模拟姿态估计模型的核心类，用于在无真实模型依赖的情况下进行性能测试：
+### 1. MockPoseModel - 模拟姿态估计模型
 
-- **模型复杂度模拟**：支持轻量(lightweight/20ms)、标准(standard/50ms)、高精度(high_accuracy/150ms)三种模式
-- **推理计时**：精确测量单次和批量推理时间
-- **性能统计**：收集总推理次数、平均推理时间、吞吐量(FPS)等指标
-- **批处理支持**：模拟不同批次大小的推理性能
+**目的**: 提供一个可控的模拟 ML 模型，用于在没有真实模型权重的情况下进行推理性能测试。
 
-### 2. TestInferenceSpeed 测试类
-基础推理速度测试，包含：
+**核心功能**:
+- 模拟三种模型复杂度：轻量级（20ms）、标准（50ms）、高精度（150ms）
+- 模拟模型加载时间（0.5s - 5s，取决于复杂度）
+- 支持批处理推理（batch inference）
+- 生成模拟预测结果（17 个关键点、边界框、置信度）
+- 收集推理统计信息（总推理次数、平均时间、吞吐量 FPS）
 
-- **单推理速度测试**：验证单次推理时间（目标 < 100ms）
-- **模型复杂度对比**：比较三种复杂度模型的推理速度（轻量 < 标准 < 高精度）
-- **批处理性能测试**：测试批次大小 1/4/8/16 的性能表现，验证批量效率
-- **持续推理性能**：50 次连续推理，验证平均时间 < 100ms，标准差 < 20ms，吞吐量 > 10 FPS
+**模型复杂度配置**:
+```python
+base_inference_time = {
+    "lightweight": 0.02,     # 20ms - 适合边缘设备
+    "standard": 0.05,        # 50ms - 平衡精度和速度
+    "high_accuracy": 0.15    # 150ms - 高精度场景
+}
+```
 
-### 3. TestInferenceOptimization 测试类
-推理优化技术验证：
+### 2. TestInferenceSpeed - 基础推理速度测试
 
-- **模型预热效果**：验证预热后推理速度是否提升
-- **并发推理性能**：3 个模型实例并发推理，验证并行执行效率
-- **内存使用监控**：20 次推理过程中监控内存增长（目标 < 50MB 增量，总计 < 100MB）
+**目的**: 测试不同配置下的模型推理性能。
 
-### 4. TestInferenceAccuracy 测试类
-推理准确性验证（性能与质量平衡）：
+**测试场景**:
+- 单次推理速度 (`test_single_inference_speed_should_fail_initially`) - 验证 < 100ms
+- 模型复杂度对比 (`test_model_complexity_comparison_should_fail_initially`) - 验证 lightweight < standard < high_accuracy
+- 批处理性能 (`test_batch_inference_performance_should_fail_initially`) - 测试 batch sizes [1, 4, 8, 16]
+- 持续推理性能 (`test_sustained_inference_performance_should_fail_initially`) - 50 次连续推理的一致性
 
-- **预测一致性**：验证多次推理结果结构一致，时间方差 < 均值 50%
-- **置信度分布**：验证置信度分数在合理范围（0.3-0.95 平均值）
-- **关键点检测质量**：验证 17 个关键点格式正确，坐标和置信度有效
+### 3. TestInferenceOptimization - 推理优化测试
 
-### 5. TestInferenceScaling 测试类
-推理扩展特性测试：
+**目的**: 验证各种推理优化技术的效果。
 
-- **输入尺寸扩展性**：测试不同输入尺寸（32×16 到 256×128）的推理时间变化
-- **负载下吞吐量**：5 秒持续推理，验证吞吐量 > 5 FPS，完成 > 20 次推理
+**测试场景**:
+- 模型预热效果 (`test_model_warmup_effect_should_fail_initially`) - 冷启动 vs 预热后性能对比
+- 并发推理性能 (`test_concurrent_inference_performance_should_fail_initially`) - 3 个模型实例并行推理
+- 内存使用监控 (`test_memory_usage_during_inference_should_fail_initially`) - 20 次推理的内存增长 < 50MB
 
-### 6. TestInferenceBenchmarks 测试类
-基准测试（标记为 `@pytest.mark.benchmark`）：
+### 4. TestInferenceAccuracy - 推理准确性测试
 
-- **轻量模型基准**：验证轻量模型推理 < 50ms
-- **批处理基准**：验证 8 批次推理 < 200ms
+**目的**: 确保推理结果的质量和一致性。
+
+**测试场景**:
+- 预测一致性 (`test_prediction_consistency_should_fail_initially`) - 相同输入多次推理结果结构一致
+- 置信度分布 (`test_confidence_score_distribution_should_fail_initially`) - 置信度在合理范围 [0.3, 0.95]
+- 关键点检测质量 (`test_keypoint_detection_quality_should_fail_initially`) - 17 个关键点格式正确
+
+### 5. TestInferenceScaling - 扩展性测试
+
+**目的**: 测试模型在不同输入规模下的表现。
+
+**测试场景**:
+- 输入尺寸扩展 (`test_input_size_scaling_should_fail_initially`) - 测试输入尺寸 [(32,16), (64,32), (128,64), (256,128)]
+- 负载下的吞吐量 (`test_throughput_under_load_should_fail_initially`) - 5 秒持续负载，验证 > 5 FPS
+
+### 6. TestInferenceBenchmarks - 基准测试
+
+**目的**: 提供标准化的性能基准。
+
+**测试场景**:
+- 轻量级模型基准 (`test_benchmark_lightweight_model_should_fail_initially`) - 目标 < 50ms
+- 批处理基准 (`test_benchmark_batch_processing_should_fail_initially`) - 8 样本批处理 < 200ms
 
 ## 具体技术实现
 
+### 关键数据结构
+
+```python
+# MockPoseModel 核心状态
+class MockPoseModel:
+    model_complexity: str           # "lightweight" | "standard" | "high_accuracy"
+    is_loaded: bool                 # 模型是否已加载
+    inference_count: int            # 总推理次数
+    total_inference_time: float     # 累计推理时间（秒）
+    batch_size: int                 # 当前批大小
+    base_inference_time: float      # 基础推理时间（由复杂度决定）
+
+# 推理结果格式
+{
+    "predictions": [
+        {
+            "person_id": str,
+            "confidence": float,      # 0.5 - 0.95
+            "keypoints": [[x, y, conf], ...],  # 17 个关键点
+            "bounding_box": {
+                "x": float, "y": float,
+                "width": float, "height": float
+            }
+        }
+    ],
+    "inference_time_ms": float,
+    "model_complexity": str,
+    "batch_size": int
+}
+
+# 性能统计返回格式
+{
+    "total_inferences": int,
+    "total_time_seconds": float,
+    "average_inference_time_ms": float,
+    "throughput_fps": float,
+    "model_complexity": str
+}
+```
+
 ### 关键流程
 
-#### 1. Mock 模型推理流程
+#### 1. 模型加载流程
+
+```python
+async def load_model(self):
+    # 根据复杂度模拟加载时间
+    load_time = {
+        "lightweight": 0.5,      # 500ms
+        "standard": 2.0,         # 2s
+        "high_accuracy": 5.0     # 5s
+    }.get(self.model_complexity, 2.0)
+    
+    await asyncio.sleep(load_time)
+    self.is_loaded = True
+```
+
+#### 2. 推理流程（含批处理）
+
 ```python
 async def predict(self, features: np.ndarray) -> Dict[str, Any]:
     if not self.is_loaded:
@@ -69,25 +150,28 @@ async def predict(self, features: np.ndarray) -> Dict[str, Any]:
     
     start_time = time.time()
     
-    # 1. 计算批次大小
+    # 计算批大小
     batch_size = features.shape[0] if len(features.shape) > 2 else 1
     
-    # 2. 计算推理时间（基于模型复杂度和批次大小）
+    # 基础推理时间 × 批大小 × 随机方差 (0.8-1.2)
     inference_time = self.base_inference_time * batch_size
-    inference_time *= np.random.uniform(0.8, 1.2)  # 添加方差
+    inference_time *= np.random.uniform(0.8, 1.2)
     
-    # 3. 模拟推理延迟
     await asyncio.sleep(inference_time)
     
-    end_time = time.time()
-    actual_inference_time = end_time - start_time
+    # 生成模拟预测结果
+    predictions = []
+    for i in range(batch_size):
+        predictions.append({
+            "person_id": f"person_{i}",
+            "confidence": np.random.uniform(0.5, 0.95),
+            "keypoints": np.random.rand(17, 3).tolist(),
+            "bounding_box": {...}
+        })
     
-    # 4. 更新统计
+    # 更新统计
     self.inference_count += batch_size
-    self.total_inference_time += actual_inference_time
-    
-    # 5. 生成 Mock 预测结果
-    predictions = self._generate_predictions(batch_size)
+    self.total_inference_time += (time.time() - start_time)
     
     return {
         "predictions": predictions,
@@ -97,511 +181,356 @@ async def predict(self, features: np.ndarray) -> Dict[str, Any]:
     }
 ```
 
-#### 2. 模型加载流程
-```python
-async def load_model(self):
-    # 根据复杂度模拟不同的加载时间
-    load_time = {
-        "lightweight": 0.5,    # 0.5 秒
-        "standard": 2.0,       # 2 秒
-        "high_accuracy": 5.0   # 5 秒
-    }.get(self.model_complexity, 2.0)
-    
-    await asyncio.sleep(load_time)
-    self.is_loaded = True
-```
+#### 3. 批处理效率验证
 
-#### 3. 性能统计计算流程
 ```python
-def get_performance_stats(self) -> Dict[str, Any]:
-    avg_inference_time = (
-        self.total_inference_time / self.inference_count 
-        if self.inference_count > 0 else 0
-    )
+# 测试逻辑：验证批处理的每样本时间随批大小增加而减少
+batch_sizes = [1, 4, 8, 16]
+results = {}
+
+for batch_size in batch_sizes:
+    batch_features = np.random.rand(batch_size, 64, 32)
     
-    return {
-        "total_inferences": self.inference_count,
-        "total_time_seconds": self.total_inference_time,
-        "average_inference_time_ms": avg_inference_time * 1000,
-        "throughput_fps": 1.0 / avg_inference_time if avg_inference_time > 0 else 0,
-        "model_complexity": self.model_complexity
+    start_time = time.time()
+    result = await model.predict(batch_features)
+    total_time = (time.time() - start_time) * 1000
+    
+    per_sample_time = total_time / batch_size
+    results[batch_size] = {
+        "total_time_ms": total_time,
+        "per_sample_time_ms": per_sample_time,
+        "throughput_fps": 1000 / per_sample_time
     }
+
+# 断言：批处理应该更高效
+assert results[1]["per_sample_time_ms"] > results[4]["per_sample_time_ms"]
+assert results[4]["per_sample_time_ms"] > results[8]["per_sample_time_ms"]
 ```
 
-#### 4. 批处理性能测试流程
+#### 4. 内存监控流程
+
 ```python
-async def test_batch_inference_performance_should_fail_initially(self, standard_model):
-    batch_sizes = [1, 4, 8, 16]
-    results = {}
+import psutil
+import os
+
+process = psutil.Process(os.getpid())
+initial_memory = process.memory_info().rss
+
+# 执行推理...
+for i in range(20):
+    await model.predict(sample_features)
     
-    for batch_size in batch_sizes:
-        # 创建批次特征
-        batch_features = np.random.rand(batch_size, 64, 32)
-        
-        start_time = time.time()
-        result = await standard_model.predict(batch_features)
-        end_time = time.time()
-        
-        total_time = (end_time - start_time) * 1000
-        per_sample_time = total_time / batch_size
-        
-        results[batch_size] = {
-            "total_time_ms": total_time,
-            "per_sample_time_ms": per_sample_time,
-            "throughput_fps": 1000 / per_sample_time,
-            "predictions": len(result["predictions"])
-        }
-    
-    # 验证：批次越大，单样本处理时间越短
-    assert results[1]["per_sample_time_ms"] > results[4]["per_sample_time_ms"]
-    assert results[4]["per_sample_time_ms"] > results[8]["per_sample_time_ms"]
+    if i % 5 == 0:
+        current_memory = process.memory_info().rss
+        memory_increase = current_memory - initial_memory
+        assert memory_increase < 50 * 1024 * 1024  # < 50MB
 ```
 
-#### 5. 内存监控流程
-```python
-async def test_memory_usage_during_inference_should_fail_initially(self, standard_model, sample_features):
-    process = psutil.Process(os.getpid())
-    
-    await standard_model.load_model()
-    initial_memory = process.memory_info().rss
-    
-    # 运行多次推理并监控内存
-    for i in range(20):
-        await standard_model.predict(sample_features)
-        
-        if i % 5 == 0:
-            current_memory = process.memory_info().rss
-            memory_increase = current_memory - initial_memory
-            
-            # 每 5 次检查，内存增长应 < 50MB
-            assert memory_increase < 50 * 1024 * 1024
-    
-    final_memory = process.memory_info().rss
-    total_increase = final_memory - initial_memory
-    
-    # 总增长应 < 100MB
-    assert total_increase < 100 * 1024 * 1024
-```
+### 依赖库
 
-### 数据结构
-
-#### MockPoseModel 状态结构
-```python
-{
-    "model_complexity": str,        # "lightweight" | "standard" | "high_accuracy"
-    "is_loaded": bool,              # 模型加载状态
-    "inference_count": int,         # 总推理次数
-    "total_inference_time": float,  # 总推理时间（秒）
-    "batch_size": int,              # 批次大小
-    "base_inference_time": float    # 基础推理时间（秒）
-}
-```
-
-#### 基础推理时间配置
-```python
-base_inference_time = {
-    "lightweight": 0.02,    # 20ms - 适合实时应用
-    "standard": 0.05,       # 50ms - 平衡性能与精度
-    "high_accuracy": 0.15   # 150ms - 高精度但较慢
-}
-```
-
-#### 模型加载时间配置
-```python
-load_time = {
-    "lightweight": 0.5,     # 0.5 秒
-    "standard": 2.0,        # 2 秒
-    "high_accuracy": 5.0    # 5 秒
-}
-```
-
-#### 预测结果结构
-```python
-{
-    "predictions": [
-        {
-            "person_id": str,           # "person_0", "person_1", ...
-            "confidence": float,        # 0.5 - 0.95
-            "keypoints": List[List[float]],  # 17 x 3 (x, y, confidence)
-            "bounding_box": {
-                "x": float,             # 0 - 640
-                "y": float,             # 0 - 480
-                "width": float,         # 50 - 200
-                "height": float         # 100 - 300
-            }
-        }
-    ],
-    "inference_time_ms": float,
-    "model_complexity": str,
-    "batch_size": int
-}
-```
-
-#### 性能统计结构
-```python
-{
-    "total_inferences": int,           # 总推理次数
-    "total_time_seconds": float,       # 总时间
-    "average_inference_time_ms": float, # 平均推理时间
-    "throughput_fps": float,           # 吞吐量（帧/秒）
-    "model_complexity": str            # 模型复杂度
-}
-```
-
-### 关键算法
-
-#### 1. 吞吐量计算
-```python
-throughput_fps = 1.0 / avg_inference_time if avg_inference_time > 0 else 0
-```
-
-#### 2. 推理时间随机化（模拟真实场景）
-```python
-inference_time = self.base_inference_time * batch_size
-inference_time *= np.random.uniform(0.8, 1.2)  # ±20% 方差
-```
-
-#### 3. 预测结果生成
-```python
-def _generate_predictions(self, batch_size: int) -> List[Dict]:
-    predictions = []
-    for i in range(batch_size):
-        predictions.append({
-            "person_id": f"person_{i}",
-            "confidence": np.random.uniform(0.5, 0.95),
-            "keypoints": np.random.rand(17, 3).tolist(),  # COCO 格式 17 关键点
-            "bounding_box": {
-                "x": np.random.uniform(0, 640),
-                "y": np.random.uniform(0, 480),
-                "width": np.random.uniform(50, 200),
-                "height": np.random.uniform(100, 300)
-            }
-        })
-    return predictions
-```
-
-#### 4. 一致性检查算法
-```python
-# 标准差应小于均值的 50%
-std_time < avg_time * 0.5
-```
+| 库 | 用途 |
+|---|---|
+| `pytest` | 测试框架 |
+| `pytest-asyncio` | 异步测试支持 |
+| `numpy` | 数值计算、随机分布、特征数据生成 |
+| `psutil` | 系统资源监控（内存使用） |
+| `torch` | 实际生产代码使用（测试中模拟） |
 
 ## 关键代码路径与文件引用
 
-### 测试文件内部结构
-```
-v1/tests/performance/test_inference_speed.py
-├── MockPoseModel (lines 18-104)
-│   ├── __init__ (lines 21-33)
-│   ├── load_model (lines 35-45)
-│   ├── predict (lines 47-89)
-│   └── get_performance_stats (lines 91-104)
-├── TestInferenceSpeed (lines 107-247)
-│   ├── lightweight_model/standard_model/high_accuracy_model fixtures (lines 111-123)
-│   ├── sample_features fixture (lines 125-128)
-│   ├── test_single_inference_speed_should_fail_initially (lines 130-145)
-│   ├── test_model_complexity_comparison_should_fail_initially (lines 147-179)
-│   ├── test_batch_inference_performance_should_fail_initially (lines 181-215)
-│   └── test_sustained_inference_performance_should_fail_initially (lines 217-247)
-├── TestInferenceOptimization (lines 250-332)
-│   ├── test_model_warmup_effect_should_fail_initially (lines 253-276)
-│   ├── test_concurrent_inference_performance_should_fail_initially (lines 278-305)
-│   └── test_memory_usage_during_inference_should_fail_initially (lines 307-332)
-├── TestInferenceAccuracy (lines 335-405)
-│   ├── test_prediction_consistency_should_fail_initially (lines 338-361)
-│   ├── test_confidence_score_distribution_should_fail_initially (lines 363-383)
-│   └── test_keypoint_detection_quality_should_fail_initially (lines 385-405)
-├── TestInferenceScaling (lines 408-472)
-│   ├── test_input_size_scaling_should_fail_initially (lines 411-445)
-│   └── test_throughput_under_load_should_fail_initially (lines 447-472)
-└── TestInferenceBenchmarks (lines 475-507)
-    ├── test_benchmark_lightweight_model_should_fail_initially (lines 479-492)
-    └── test_benchmark_batch_processing_should_fail_initially (lines 494-507)
+### 被测模型文件
+
+| 文件 | 路径 | 说明 |
+|-----|------|------|
+| DensePose Head | `v1/src/models/densepose_head.py` | 实际 DensePose 模型实现 |
+| Pose Service | `v1/src/services/pose_service.py` | 姿态估计服务，使用模型进行推理 |
+| Modality Translation | `v1/src/models/modality_translation.py` | 模态转换网络（CSI → 视觉特征） |
+
+### DensePoseHead 模型结构（实际实现）
+
+```python
+# v1/src/models/densepose_head.py
+class DensePoseHead(nn.Module):
+    def __init__(self, config: Dict[str, Any]):
+        self.input_channels = config['input_channels']
+        self.num_body_parts = config['num_body_parts']
+        self.num_uv_coordinates = config['num_uv_coordinates']
+        
+        # 共享特征处理层
+        self.shared_conv = self._build_shared_layers()
+        
+        # 分割头（身体部位分类）
+        self.segmentation_head = self._build_segmentation_head()
+        
+        # UV 回归头（坐标预测）
+        self.uv_regression_head = self._build_uv_regression_head()
 ```
 
-### 依赖的外部文件
+### PoseService 推理流程（实际实现）
 
-#### 1. 被测试的目标代码
-| 文件路径 | 关联性 | 说明 |
-|---------|-------|------|
-| `v1/src/models/densepose_head.py` | 高 | DensePose 模型头部实现，包含推理逻辑 |
-| `v1/src/models/modality_translation.py` | 高 | 模态转换网络（CSI 到视觉特征） |
-| `v1/src/services/pose_service.py` | 高 | 姿态检测服务，协调模型推理 |
-| `v1/src/core/csi_processor.py` | 中 | CSI 数据处理器 |
-
-#### 2. 配置和依赖
-| 文件路径 | 关联性 | 说明 |
-|---------|-------|------|
-| `v1/src/config/settings.py` | 中 | 应用配置，包含模型路径和批处理大小 |
-| `v1/src/testing/mock_pose_generator.py` | 中 | Mock 姿态数据生成器（生产代码中使用） |
-
-### 关键调用链
-
-#### Mock 推理调用链
-```
-test_inference_speed.py::MockPoseModel.predict()
-    ├── load_model()           # 确保模型已加载
-    ├── np.random.uniform()    # 生成随机延迟
-    ├── asyncio.sleep()        # 模拟推理时间
-    └── _generate_predictions() # 生成 Mock 结果
-```
-
-#### 真实推理调用链（对应生产代码）
-```
-v1/src/services/pose_service.py::process_csi_data()
-    └── v1/src/services/pose_service.py::_estimate_poses()
-        ├── v1/src/models/modality_translation.py::forward()  # CSI 到视觉特征
-        └── v1/src/models/densepose_head.py::forward()        # 姿态估计
-            ├── shared_conv()           # 共享特征提取
-            ├── segmentation_head()     # 部位分割
-            └── uv_regression_head()    # UV 坐标回归
+```python
+# v1/src/services/pose_service.py
+async def _estimate_poses(self, csi_data: np.ndarray, metadata: Dict) -> List[Dict]:
+    # CSI 数据转换为张量
+    csi_tensor = torch.from_numpy(csi_data).float()
+    
+    # 模态转换（CSI → 视觉特征）
+    with torch.no_grad():
+        visual_features = self.modality_translator(csi_tensor)
+        
+        # DensePose 推理
+        pose_outputs = self.densepose_model(visual_features)
+    
+    # 解析输出
+    poses = self._parse_pose_outputs(pose_outputs)
+    
+    # 置信度过滤
+    filtered_poses = [
+        pose for pose in poses 
+        if pose.get("confidence", 0.0) >= self.settings.pose_confidence_threshold
+    ]
+    
+    return filtered_poses
 ```
 
-### 关键点定义（COCO 格式）
-测试代码中使用的 17 个关键点对应 COCO 人体姿态数据集格式：
+### 代码引用关系
 
-| 索引 | 关键点名称 | 说明 |
-|-----|-----------|------|
-| 0 | nose | 鼻子 |
-| 1 | left_eye | 左眼 |
-| 2 | right_eye | 右眼 |
-| 3 | left_ear | 左耳 |
-| 4 | right_ear | 右耳 |
-| 5 | left_shoulder | 左肩 |
-| 6 | right_shoulder | 右肩 |
-| 7 | left_elbow | 左肘 |
-| 8 | right_elbow | 右肘 |
-| 9 | left_wrist | 左手腕 |
-| 10 | right_wrist | 右手腕 |
-| 11 | left_hip | 左髋 |
-| 12 | right_hip | 右髋 |
-| 13 | left_knee | 左膝 |
-| 14 | right_knee | 右膝 |
-| 15 | left_ankle | 左脚踝 |
-| 16 | right_ankle | 右脚踝 |
+```
+test_inference_speed.py
+    ├── MockPoseModel (本地实现)
+    │   ├── load_model() - 模拟模型加载
+    │   ├── predict() - 模拟推理
+    │   └── get_performance_stats() - 统计计算
+    ├── TestInferenceSpeed
+    │   ├── test_single_inference_speed_should_fail_initially
+    │   ├── test_model_complexity_comparison_should_fail_initially
+    │   ├── test_batch_inference_performance_should_fail_initially
+    │   └── test_sustained_inference_performance_should_fail_initially
+    ├── TestInferenceOptimization
+    │   ├── test_model_warmup_effect_should_fail_initially
+    │   ├── test_concurrent_inference_performance_should_fail_initially
+    │   └── test_memory_usage_during_inference_should_fail_initially
+    ├── TestInferenceAccuracy
+    │   ├── test_prediction_consistency_should_fail_initially
+    │   ├── test_confidence_score_distribution_should_fail_initially
+    │   └── test_keypoint_detection_quality_should_fail_initially
+    ├── TestInferenceScaling
+    │   ├── test_input_size_scaling_should_fail_initially
+    │   └── test_throughput_under_load_should_fail_initially
+    └── TestInferenceBenchmarks
+        ├── test_benchmark_lightweight_model_should_fail_initially
+        └── test_benchmark_batch_processing_should_fail_initially
+```
 
 ## 依赖与外部交互
 
-### Python 依赖包
-| 包名 | 用途 | 版本要求 |
-|-----|------|---------|
-| pytest | 测试框架 | >=7.0 |
-| pytest-asyncio | 异步测试支持 | >=0.21.0 |
-| numpy | 数值计算、随机数生成 | >=1.24.0 |
-| psutil | 系统资源监控（内存测试） | >=5.9.0 |
-| torch | 预留用于真实模型测试 | >=2.0.0 |
+### 内部依赖
 
-### 外部服务依赖
-该测试模块为纯 Mock 测试，**不依赖**外部服务：
-- ❌ 不依赖真实 PyTorch 模型
-- ❌ 不依赖 GPU/CUDA
-- ❌ 不依赖 CSI 硬件
-- ❌ 不依赖数据库
+1. **模型架构** (`v1/src/models/`)
+   - `densepose_head.py`: DensePose 模型实现
+   - `modality_translation.py`: CSI 到视觉特征的模态转换
 
-### 测试固件（Fixtures）
-```python
-@pytest.fixture
-def lightweight_model():
-    """Create lightweight model."""
-    return MockPoseModel("lightweight")
+2. **推理服务** (`v1/src/services/pose_service.py`)
+   - 实际生产环境的推理流程
+   - 包含模型初始化、预处理、后处理
 
-@pytest.fixture
-def standard_model():
-    """Create standard model."""
-    return MockPoseModel("standard")
+3. **配置系统** (`v1/src/config/settings.py`)
+   - `pose_confidence_threshold`: 默认 0.5
+   - `pose_max_persons`: 默认 10
+   - `pose_processing_batch_size`: 默认 32
 
-@pytest.fixture
-def high_accuracy_model():
-    """Create high accuracy model."""
-    return MockPoseModel("high_accuracy")
+### 外部依赖
 
-@pytest.fixture
-def sample_features():
-    """Create sample feature data."""
-    return np.random.rand(64, 32)  # 64x32 特征矩阵
+1. **PyTorch** - 深度学习框架
+   - 实际模型使用 `torch.nn.Module`
+   - 推理使用 `torch.no_grad()` 上下文
+
+2. **NumPy** - 数值计算
+   - 特征数据生成：`np.random.rand(64, 32)`
+   - 批处理数据：`np.random.rand(batch_size, 64, 32)`
+
+3. **psutil** - 系统监控
+   - 内存使用监控：`process.memory_info().rss`
+
+4. **pytest-benchmark** (标记但未使用)
+   - `TestInferenceBenchmarks` 类使用 `@pytest.mark.benchmark` 标记
+   - 实际测试代码未使用 `benchmark` fixture 的功能
+
+### 数据流
+
+```
+测试用例 → MockPoseModel.predict(features) →
+    ├── 批大小计算 → features.shape 分析
+    ├── 推理时间模拟 → asyncio.sleep(base_time × batch_size × variance)
+    └── 预测结果生成 → {
+            predictions: [...],
+            inference_time_ms: ...,
+            model_complexity: ...,
+            batch_size: ...
+        }
+
+性能统计 ← get_performance_stats() ←
+    ├── inference_count 计数
+    ├── total_inference_time 累计
+    └── throughput_fps 计算 (1.0 / avg_time)
 ```
 
 ## 风险、边界与改进建议
 
 ### 当前风险
 
-#### 1. Mock 与真实模型性能差异风险
-**风险描述**：MockPoseModel 使用固定的延迟模拟，无法反映真实模型的复杂计算特性（如 GPU 利用率、内存带宽瓶颈等）。
+1. **Mock 模型与实际模型差异**
+   - `MockPoseModel` 使用固定的 `base_inference_time` 和随机方差
+   - 真实模型的推理时间受硬件（GPU/CPU）、批大小、输入尺寸等多因素影响
+   - **风险**: 测试通过不代表真实模型性能达标
 
-**影响**：测试通过不代表真实模型能达到相同性能指标。
+2. **批处理效率假设**
+   - 测试假设批处理的每样本时间随批大小增加而单调递减
+   - 实际中，过大批大小可能导致内存瓶颈，效率反而下降
+   - **风险**: 未测试批大小的上限边界
 
-**缓解措施**：
-- 定期使用真实模型进行集成性能测试
-- 根据真实模型性能数据校准 Mock 参数
-- 添加 GPU 利用率监控（当使用真实模型时）
+3. **内存测试粒度不足**
+   - 仅监控进程级内存使用，无法定位具体模块
+   - PyTorch 的显存管理（CUDA cache）未被监控
+   - **风险**: GPU 内存泄漏无法被检测
 
-#### 2. 批处理效率假设风险
-**风险描述**：测试假设批处理效率随批次大小线性提升，但真实模型可能存在内存限制或 GPU 并行度限制。
+4. **并发测试局限性**
+   - 使用多个 `MockPoseModel` 实例模拟并发
+   - 真实场景的并发是多个请求共享模型实例
+   - **风险**: 未测试模型线程安全性
 
-**影响**：大批量测试可能高估实际性能。
-
-**建议**：
-- 添加最大批次大小限制测试
-- 模拟 GPU 内存不足场景
-- 测试不同硬件配置下的批处理效率
-
-#### 3. 内存测试环境依赖风险
-**风险描述**：内存使用测试依赖 psutil 获取进程内存，但测试进程可能受其他测试或系统进程影响。
-
-**影响**：内存测试结果可能不稳定。
-
-**建议**：
-- 多次运行取平均值
-- 在隔离环境中运行内存测试
-- 使用更精确的内存分析工具（如 tracemalloc）
+5. **测试标记不一致**
+   - `TestInferenceBenchmarks` 使用 `@pytest.mark.benchmark` 但未使用 benchmark fixture
+   - 其他测试类未使用该标记
+   - **风险**: 无法通过 `-m benchmark` 单独运行基准测试
 
 ### 边界条件
 
-#### 1. 批次大小边界
-- **测试范围**：1, 4, 8, 16
-- **实际边界**：受 GPU 内存限制（通常 8-32 为实际生产批次大小）
-- **建议**：添加 32、64 批次测试，验证内存边界
+1. **批大小边界**
+   - 测试范围: [1, 4, 8, 16]
+   - 边界: 未测试 32、64 等更大批大小
+   - 未测试批大小不是 2 的幂的情况
 
-#### 2. 输入尺寸边界
-- **测试范围**：32×16 到 256×128
-- **实际边界**：CSI 数据通常为固定维度（如 56 子载波 × 3 天线）
-- **建议**：使用实际 CSI 数据维度进行测试
+2. **输入尺寸边界**
+   - 测试范围: [(32,16), (64,32), (128,64), (256,128)]
+   - 边界: 未测试非对称尺寸、极小尺寸 (<16) 或极大尺寸 (>512)
 
-#### 3. 并发推理边界
-- **测试并发数**：3 个模型实例
-- **实际边界**：受 GPU 并行度和内存限制
-- **建议**：根据实际 GPU 配置调整并发测试
+3. **推理时间方差**
+   - 使用 `np.random.uniform(0.8, 1.2)` 模拟 20% 方差
+   - 边界: 真实场景的方差可能更大（受系统负载影响）
+
+4. **并发数边界**
+   - 并发测试使用 3 个模型实例
+   - 边界: 未测试更高并发（10+ 实例）
 
 ### 改进建议
 
-#### 1. 增加真实模型测试模式
-```python
-@pytest.fixture
-def model(request):
-    """Create model - mock or real based on config."""
-    if os.getenv("USE_REAL_MODEL"):
-        return RealPoseModel(os.getenv("MODEL_PATH"))
-    return MockPoseModel("standard")
-```
+1. **引入真实模型推理测试**
+   ```python
+   @pytest.fixture(params=["mock", "real"])
+   def pose_model(request):
+       if request.param == "mock":
+           return MockPoseModel("standard")
+       else:
+           from src.models.densepose_head import DensePoseHead
+           model = DensePoseHead(config={...})
+           model.eval()
+           return model
+   ```
 
-#### 2. 增加 GPU 性能监控
-```python
-async def test_gpu_utilization():
-    """Test GPU utilization during inference."""
-    if torch.cuda.is_available():
-        initial_memory = torch.cuda.memory_allocated()
-        # 运行推理
-        final_memory = torch.cuda.memory_allocated()
-        assert final_memory - initial_memory < GPU_MEMORY_LIMIT
-```
+2. **添加 GPU 内存监控**
+   ```python
+   import torch
+   
+   def test_gpu_memory_usage():
+       if torch.cuda.is_available():
+           torch.cuda.reset_peak_memory_stats()
+           # ... 执行推理 ...
+           peak_memory = torch.cuda.max_memory_allocated()
+           assert peak_memory < 2 * 1024**3  # < 2GB
+   ```
 
-#### 3. 增加模型量化测试
-```python
-@pytest.mark.parametrize("quantization", ["fp32", "fp16", "int8"])
-async def test_quantized_inference(quantization):
-    """Test inference with different quantization levels."""
-    model = load_model(quantization=quantization)
-    # 验证精度和性能权衡
-```
+3. **扩展批大小测试范围**
+   ```python
+   @pytest.mark.parametrize("batch_size", [1, 2, 4, 8, 16, 32, 64])
+   async def test_batch_scaling(batch_size):
+       # 测试更大范围的批大小
+       # 验证效率曲线是否存在最优值
+   ```
 
-#### 4. 增加 ONNX/TensorRT 推理测试
-```python
-async def test_onnx_inference():
-    """Test ONNX runtime inference performance."""
-    onnx_model = convert_to_onnx(pytorch_model)
-    # 比较 PyTorch 和 ONNX 推理速度
-```
+4. **添加模型线程安全测试**
+   ```python
+   async def test_thread_safe_inference():
+       """验证模型可被多个线程安全共享"""
+       model = MockPoseModel("standard")
+       await model.load_model()
+       
+       # 多个任务共享同一模型实例
+       tasks = [
+           model.predict(features) 
+           for _ in range(10)
+       ]
+       results = await asyncio.gather(*tasks)
+       assert all(r["status"] == "success" for r in results)
+   ```
 
-#### 5. 增加端到端延迟测试
-```python
-async def test_end_to_end_latency():
-    """Test full pipeline: CSI data -> Pose estimation."""
-    # 包含数据预处理、模型推理、后处理的全链路延迟
-```
+5. **集成 pytest-benchmark**
+   ```python
+   @pytest.mark.benchmark
+   async def test_benchmark_lightweight_model(benchmark):
+       model = MockPoseModel("lightweight")
+       await model.load_model()
+       features = np.random.rand(64, 32)
+       
+       # 使用 benchmark fixture
+       result = benchmark(await model.predict, features)
+       assert result["inference_time_ms"] < 50
+   ```
 
-#### 6. 优化 Mock 实现
-- 使用更真实的延迟分布（如对数正态分布模拟长尾延迟）
-- 模拟偶发的推理失败和超时
-- 模拟模型加载时的内存峰值
+6. **添加性能回归检测**
+   ```python
+   def test_inference_performance_regression():
+       """与历史基线对比"""
+       baseline = load_baseline("inference_speed")
+       current = run_inference_benchmark()
+       
+       # 允许 10% 的性能退化
+       assert current["avg_inference_time_ms"] <= baseline["avg_inference_time_ms"] * 1.1
+       assert current["throughput_fps"] >= baseline["throughput_fps"] * 0.9
+   ```
 
-### 测试执行建议
+7. **添加端到端推理测试**
+   ```python
+   async def test_end_to_end_inference_pipeline():
+       """测试从 CSI 数据到姿态估计的完整流程"""
+       from src.services.pose_service import PoseService
+       
+       service = PoseService(settings, domain_config)
+       await service.initialize()
+       
+       # 模拟真实 CSI 数据
+       csi_data = generate_realistic_csi_data()
+       result = await service.process_csi_data(csi_data, metadata={})
+       
+       assert result["processing_time_ms"] < 100
+       assert len(result["poses"]) > 0
+   ```
 
-```bash
-# 运行所有推理性能测试
-cd v1 && python -m pytest tests/performance/test_inference_speed.py -v
+### 监控建议
 
-# 运行特定测试类
-python -m pytest tests/performance/test_inference_speed.py::TestInferenceOptimization -v
+1. **关键指标告警阈值**
+   - 单次推理时间 > 100ms（标准模型）：告警
+   - 批处理效率提升 < 20%（对比单样本）：告警
+   - 内存增长 > 50MB/100 次推理：告警
+   - 推理结果置信度 < 0.5：记录警告
 
-# 运行基准测试
-python -m pytest tests/performance/test_inference_speed.py::TestInferenceBenchmarks -v --benchmark-only
+2. **长期趋势分析**
+   - 建议将推理性能指标（延迟、吞吐量、内存）记录到 Prometheus
+   - 设置 Grafana 仪表板跟踪模型性能趋势
+   - 在 CI 中保存性能基线，自动检测回归
 
-# 使用真实模型进行测试
-USE_REAL_MODEL=1 MODEL_PATH=./models/pose_model.pth python -m pytest tests/performance/test_inference_speed.py
-
-# 生成性能报告
-python -m pytest tests/performance/test_inference_speed.py --benchmark-json=inference_perf.json
-```
-
-### 与 CI/CD 集成建议
-
-```yaml
-# .github/workflows/inference-performance.yml
-name: Inference Performance Tests
-on:
-  schedule:
-    - cron: '0 3 * * *'  # 每天凌晨 3 点运行
-  pull_request:
-    paths:
-      - 'v1/src/models/**'
-      - 'v1/src/services/pose_service.py'
-
-jobs:
-  inference-performance:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - name: Set up Python
-        uses: actions/setup-python@v4
-        with:
-          python-version: '3.11'
-      - name: Install dependencies
-        run: |
-          cd v1
-          pip install -r requirements.txt
-          pip install pytest-benchmark
-      - name: Run Inference Performance Tests
-        run: |
-          cd v1
-          pytest tests/performance/test_inference_speed.py --benchmark-json=inference_perf.json
-      - name: Compare with baseline
-        run: |
-          python scripts/compare_performance.py --current inference_perf.json --baseline baseline.json
-      - name: Upload Results
-        uses: actions/upload-artifact@v3
-        with:
-          name: inference-performance-results
-          path: v1/inference_perf.json
-```
-
-### 性能目标参考
-
-根据测试代码中的阈值，建议的生产环境性能目标：
-
-| 指标 | 轻量模型 | 标准模型 | 高精度模型 |
-|-----|---------|---------|-----------|
-| 单推理延迟 | < 50ms | < 100ms | < 200ms |
-| 吞吐量 | > 20 FPS | > 10 FPS | > 5 FPS |
-| 批处理效率 | 线性提升 | 线性提升 | 线性提升 |
-| 内存增长 | < 50MB | < 100MB | < 200MB |
-| 模型加载时间 | < 1s | < 3s | < 6s |
-
-### 与生产代码的对应关系
-
-| 测试代码 | 生产代码 | 说明 |
-|---------|---------|------|
-| `MockPoseModel.load_model()` | `PoseService._initialize_models()` | 模型初始化 |
-| `MockPoseModel.predict()` | `PoseService._estimate_poses()` | 推理执行 |
-| `batch_size` 参数 | `settings.pose_processing_batch_size` | 批处理配置 |
-| `model_complexity` | `DensePoseHead` 配置 | 模型复杂度 |
-| `keypoints` 格式 | `PoseService._extract_keypoints_from_output()` | 关键点提取 |
+3. **生产环境监控**
+   - 实际推理时间分布（P50, P95, P99）
+   - GPU 利用率（如果使用 CUDA）
+   - 批处理队列长度和等待时间
+   - 模型加载/卸载次数（应最小化）
