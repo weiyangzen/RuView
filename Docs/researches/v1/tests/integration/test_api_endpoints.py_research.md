@@ -3,104 +3,92 @@
 ## 1. 场景与职责
 
 ### 1.1 文件定位
-`test_api_endpoints.py` 是 WiFi-DensePose 项目的 API 端点集成测试文件，位于 `v1/tests/integration/` 目录下。该文件采用 **London School TDD（测试驱动开发）** 原则编写，所有测试初始状态为失败（`should_fail_initially`），驱动开发者实现对应功能。
+`v1/tests/integration/test_api_endpoints.py` 是WiFi-DensePose API的**集成测试套件**，采用London School TDD（测试驱动开发）方法论。测试设计遵循"测试先行，驱动实现"的原则，所有测试初始状态为失败，驱动开发者实现对应功能。
 
 ### 1.2 核心职责
-- **端点功能验证**：验证 Health、Pose、Stream 三大类 API 端点的正确性
-- **依赖注入测试**：测试 FastAPI 依赖注入系统的正确配置
-- **错误处理验证**：验证服务故障时的错误响应行为
-- **认证授权测试**：验证 JWT 认证和权限控制的集成
-- **请求校验测试**：验证 Pydantic 模型校验的正确性
+- **端点覆盖测试**：验证Health、Pose、Stream三大路由的所有端点
+- **依赖注入测试**：验证FastAPI依赖注入系统（服务Mock）
+- **错误处理测试**：验证异常场景下的API行为
+- **认证授权测试**：验证JWT认证流程
+- **请求验证测试**：验证Pydantic模型校验
 
-### 1.3 测试策略
-该文件采用 **Mock-based Integration Testing** 策略：
-- 使用 `AsyncMock` 和 `MagicMock` 模拟服务层
-- 使用 `TestClient` 进行 HTTP 级别的集成测试
-- 通过 `app.dependency_overrides` 注入模拟依赖
+### 1.3 测试哲学
+```
+London School TDD 原则：
+1. 测试应该失败（初始状态）
+2. 测试驱动实现（红-绿-重构循环）
+3. 测试即文档（描述期望行为）
+4. 隔离外部依赖（使用Mock）
+```
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 Health 端点测试 (TestAPIEndpoints)
-| 测试方法 | 目的 | 验证内容 |
-|----------|------|----------|
-| `test_health_check_endpoint_should_fail_initially` | 验证健康检查端点 | 返回 200，包含 status/components/system_metrics |
-| `test_readiness_check_endpoint_should_fail_initially` | 验证就绪检查端点 | 返回 200，包含 ready/checks |
-| `test_liveness_check_endpoint_should_fail_initially` | 验证存活检查端点 | 返回 200，status=alive |
-| `test_version_info_endpoint_should_fail_initially` | 验证版本信息端点 | 返回 200，包含 name/version/environment |
+### 2.1 测试类结构
+```
+TestAPIEndpoints              # 核心端点测试
+├── Health端点测试
+│   ├── test_health_check_endpoint_should_fail_initially
+│   ├── test_readiness_check_endpoint_should_fail_initially
+│   ├── test_liveness_check_endpoint_should_fail_initially
+│   └── test_version_info_endpoint_should_fail_initially
+├── Pose端点测试
+│   ├── test_pose_current_endpoint_should_fail_initially
+│   ├── test_pose_analyze_endpoint_should_fail_initially
+│   ├── test_zone_occupancy_endpoint_should_fail_initially
+│   └── test_zones_summary_endpoint_should_fail_initially
+└── Stream端点测试
+    ├── test_stream_status_endpoint_should_fail_initially
+    ├── test_stream_start_endpoint_should_fail_initially
+    └── test_stream_stop_endpoint_should_fail_initially
 
-### 2.2 Pose 端点测试 (TestAPIEndpoints)
-| 测试方法 | 目的 | 验证内容 |
-|----------|------|----------|
-| `test_pose_current_endpoint_should_fail_initially` | 验证当前姿态估计 | 返回 200，包含 timestamp/frame_id/persons/zone_summary |
-| `test_pose_analyze_endpoint_should_fail_initially` | 验证姿态分析 | POST 请求，返回分析结果 |
-| `test_zone_occupancy_endpoint_should_fail_initially` | 验证区域占用查询 | 返回 zone_id/current_occupancy |
-| `test_zones_summary_endpoint_should_fail_initially` | 验证区域汇总 | 返回 total_persons/zones |
+TestAPIErrorHandling          # 错误处理测试
+└── test_health_check_with_failing_service_should_fail_initially
 
-### 2.3 Stream 端点测试 (TestAPIEndpoints)
-| 测试方法 | 目的 | 验证内容 |
-|----------|------|----------|
-| `test_stream_status_endpoint_should_fail_initially` | 验证流状态查询 | 返回 is_active/connected_clients |
-| `test_stream_start_endpoint_should_fail_initially` | 验证流启动 | POST 请求，返回成功消息 |
-| `test_stream_stop_endpoint_should_fail_initially` | 验证流停止 | POST 请求，返回成功消息 |
+TestAPIAuthentication         # 认证测试
+└── test_authenticated_endpoint_access_should_fail_initially
 
-### 2.4 错误处理测试 (TestAPIErrorHandling)
-| 测试方法 | 目的 | 验证内容 |
-|----------|------|----------|
-| `test_health_check_with_failing_service_should_fail_initially` | 验证服务故障时的降级响应 | 返回 200，status=unhealthy，组件状态详细 |
+TestAPIValidation             # 请求验证测试
+├── test_invalid_confidence_threshold_should_fail_initially
+└── test_invalid_max_persons_should_fail_initially
+```
 
-### 2.5 认证测试 (TestAPIAuthentication)
-| 测试方法 | 目的 | 验证内容 |
-|----------|------|----------|
-| `test_authenticated_endpoint_access_should_fail_initially` | 验证认证端点访问 | 带认证信息请求成功 |
-
-### 2.6 请求校验测试 (TestAPIValidation)
-| 测试方法 | 目的 | 验证内容 |
-|----------|------|----------|
-| `test_invalid_confidence_threshold_should_fail_initially` | 验证置信度阈值校验 | confidence_threshold > 1.0 返回 422 |
-| `test_invalid_max_persons_should_fail_initially` | 验证人数限制校验 | max_persons < 1 返回 422 |
+### 2.2 测试覆盖矩阵
+| 端点 | 方法 | 测试目的 | 期望状态码 |
+|------|------|----------|------------|
+| `/health/health` | GET | 系统健康检查 | 200 |
+| `/health/ready` | GET | 就绪探针 | 200 |
+| `/health/live` | GET | 存活探针 | 200 |
+| `/health/version` | GET | 版本信息 | 200 |
+| `/pose/current` | GET | 当前姿态估计 | 200 |
+| `/pose/analyze` | POST | 自定义姿态分析 | 200 |
+| `/pose/zones/{id}/occupancy` | GET | 区域占用率 | 200 |
+| `/pose/zones/summary` | GET | 区域汇总 | 200 |
+| `/stream/status` | GET | 流状态 | 200 |
+| `/stream/start` | POST | 启动流 | 200 |
+| `/stream/stop` | POST | 停止流 | 200 |
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 测试架构
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    TestAPIEndpoints                         │
-├─────────────────────────────────────────────────────────────┤
-│  Fixtures                                                   │
-│  ├── app()              # FastAPI 应用实例                  │
-│  ├── mock_pose_service  # 模拟姿态服务                      │
-│  ├── mock_stream_service # 模拟流服务                       │
-│  ├── mock_hardware_service # 模拟硬件服务                   │
-│  ├── mock_user          # 模拟认证用户                      │
-│  └── client()           # TestClient 实例                   │
-├─────────────────────────────────────────────────────────────┤
-│  Test Methods (12个测试方法)                                │
-└─────────────────────────────────────────────────────────────┘
-```
+### 3.1 测试基础设施
 
-### 3.2 Fixture 实现详解
-
-#### 3.2.1 App Fixture (行 31-38)
+#### 3.1.1 Fixture定义
 ```python
 @pytest.fixture
 def app(self):
-    """Create FastAPI app with test dependencies."""
+    """创建带测试依赖的FastAPI应用"""
     app = FastAPI()
     app.include_router(health_router, prefix="/health", tags=["health"])
     app.include_router(pose_router, prefix="/pose", tags=["pose"])
     app.include_router(stream_router, prefix="/stream", tags=["stream"])
     return app
-```
 
-#### 3.2.2 Mock Service Fixtures (行 40-90)
-```python
 @pytest.fixture
 def mock_pose_service(self):
-    """Mock pose service."""
+    """Mock姿态服务"""
     service = AsyncMock()
     service.health_check.return_value = {
         "status": "healthy",
@@ -118,14 +106,11 @@ def mock_pose_service(self):
         "metadata": {}
     }
     return service
-```
 
-#### 3.2.3 Client Fixture (行 104-113)
-```python
 @pytest.fixture
 def client(self, app, mock_pose_service, mock_stream_service, 
            mock_hardware_service, mock_user):
-    """Create test client with mocked dependencies."""
+    """创建带Mock依赖的测试客户端"""
     app.dependency_overrides[get_pose_service] = lambda: mock_pose_service
     app.dependency_overrides[get_stream_service] = lambda: mock_stream_service
     app.dependency_overrides[get_hardware_service] = lambda: mock_hardware_service
@@ -135,72 +120,144 @@ def client(self, app, mock_pose_service, mock_stream_service,
         yield client
 ```
 
-### 3.3 依赖注入系统
-
-#### 3.3.1 被覆盖的依赖项 (src/api/dependencies.py)
-| 依赖函数 | 用途 | 返回值 |
-|----------|------|--------|
-| `get_pose_service` | 获取姿态服务实例 | `PoseService` |
-| `get_stream_service` | 获取流服务实例 | `StreamService` |
-| `get_hardware_service` | 获取硬件服务实例 | `HardwareService` |
-| `get_current_user` | 获取当前认证用户 | `Dict[str, Any]` |
-
-#### 3.3.2 依赖注入代码 (dependencies.py:24-58)
+#### 3.1.2 依赖注入覆盖机制
 ```python
-@lru_cache()
-def get_pose_service() -> PoseService:
-    """Get pose service instance."""
-    settings = get_settings()
-    domain_config = get_domain_config()
-    return PoseService(settings=settings, domain_config=domain_config)
-
-@lru_cache()
-def get_stream_service() -> StreamService:
-    """Get stream service instance."""
-    settings = get_settings()
-    domain_config = get_domain_config()
-    return StreamService(settings=settings, domain_config=domain_config)
-
-@lru_cache()
-def get_hardware_service() -> HardwareService:
-    """Get hardware service instance."""
-    settings = get_settings()
-    domain_config = get_domain_config()
-    return HardwareService(settings=settings, domain_config=domain_config)
+# FastAPI依赖注入覆盖
+app.dependency_overrides[get_pose_service] = lambda: mock_pose_service
+app.dependency_overrides[get_stream_service] = lambda: mock_stream_service
+app.dependency_overrides[get_hardware_service] = lambda: mock_hardware_service
+app.dependency_overrides[get_current_user] = lambda: mock_user
 ```
 
-### 3.4 路由端点实现
+### 3.2 典型测试用例
 
-#### 3.4.1 Health Router (src/api/routers/health.py:54-188)
+#### 3.2.1 Health端点测试
 ```python
+def test_health_check_endpoint_should_fail_initially(self, client):
+    """测试健康检查端点 - 初始应失败"""
+    response = client.get("/health/health")
+    
+    # 此断言初始会失败，驱动实现端点
+    assert response.status_code == 200
+    assert "status" in response.json()
+    assert "components" in response.json()
+    assert "system_metrics" in response.json()
+```
+
+#### 3.2.2 Pose分析端点测试
+```python
+def test_pose_analyze_endpoint_should_fail_initially(self, client):
+    """测试姿态分析端点 - 初始应失败"""
+    request_data = {
+        "zone_ids": ["zone1", "zone2"],
+        "confidence_threshold": 0.7,
+        "max_persons": 10,
+        "include_keypoints": True,
+        "include_segmentation": False
+    }
+    
+    response = client.post("/pose/analyze", json=request_data)
+    
+    assert response.status_code == 200
+    data = response.json()
+    assert "timestamp" in data
+    assert "persons" in data
+```
+
+#### 3.2.3 验证测试
+```python
+def test_invalid_confidence_threshold_should_fail_initially(self, validation_app):
+    """测试无效置信度阈值验证 - 初始应失败"""
+    with TestClient(validation_app) as client:
+        response = client.post("/pose/analyze", json={
+            "confidence_threshold": 1.5,  # 无效: > 1.0
+            "include_keypoints": True
+        })
+        
+        assert response.status_code == 422
+        assert "validation error" in response.json()["detail"][0]["msg"].lower()
+```
+
+### 3.3 错误场景测试
+```python
+def test_health_check_with_failing_service_should_fail_initially(self, app_with_failing_services):
+    """测试服务失败时的健康检查"""
+    with TestClient(app_with_failing_services) as client:
+        response = client.get("/health/health")
+        
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "unhealthy"
+        assert "hardware" in data["components"]
+        assert data["components"]["pose"]["status"] == "unhealthy"
+```
+
+---
+
+## 4. 关键代码路径与文件引用
+
+### 4.1 依赖关系图
+```
+test_api_endpoints.py
+├── FastAPI测试基础设施
+│   ├── fastapi.testclient.TestClient
+│   ├── fastapi.FastAPI
+│   └── pytest fixtures
+├── API路由（被测试对象）
+│   ├── src.api.routers.health (health_router)
+│   ├── src.api.routers.pose (pose_router)
+│   └── src.api.routers.stream (stream_router)
+├── 依赖注入（被覆盖）
+│   ├── src.api.dependencies.get_pose_service
+│   ├── src.api.dependencies.get_stream_service
+│   ├── src.api.dependencies.get_hardware_service
+│   └── src.api.dependencies.get_current_user
+└── 服务Mock
+    ├── mock_pose_service (AsyncMock)
+    ├── mock_stream_service (AsyncMock)
+    ├── mock_hardware_service (AsyncMock)
+    └── mock_user (dict)
+```
+
+### 4.2 关键文件路径
+| 文件 | 路径 | 用途 |
+|------|------|------|
+| 测试文件 | `v1/tests/integration/test_api_endpoints.py` | 集成测试套件 |
+| Health路由 | `v1/src/api/routers/health.py` | 健康检查端点实现 |
+| Pose路由 | `v1/src/api/routers/pose.py` | 姿态估计端点实现 |
+| Stream路由 | `v1/src/api/routers/stream.py` | 流处理端点实现 |
+| 依赖注入 | `v1/src/api/dependencies.py` | 服务依赖定义 |
+
+### 4.3 路由实现详情
+
+#### Health路由 (`v1/src/api/routers/health.py`)
+```python
+router = APIRouter()
+
 @router.get("/health", response_model=SystemHealth)
 async def health_check(request: Request):
-    """Comprehensive system health check."""
-    # 获取服务实例
-    hardware_service = getattr(request.app.state, 'hardware_service', None)
-    pose_service = getattr(request.app.state, 'pose_service', None)
-    stream_service = getattr(request.app.state, 'stream_service', None)
-    
-    # 检查各服务健康状态
-    components = {}
-    overall_status = "healthy"
-    
-    if hardware_service:
-        hw_health = await hardware_service.health_check()
-        components["hardware"] = ComponentHealth(...)
-        if hw_health["status"] != "healthy":
-            overall_status = "degraded"
-    
-    # 返回系统健康状态
-    return SystemHealth(
-        status=overall_status,
-        timestamp=timestamp,
-        components=components,
-        system_metrics=system_metrics
-    )
+    """综合系统健康检查"""
+    # 检查硬件、姿态、流服务状态
+    # 返回SystemHealth模型
+
+@router.get("/ready", response_model=ReadinessCheck)
+async def readiness_check(request: Request):
+    """系统就绪检查"""
+    # 检查服务就绪状态
+
+@router.get("/live")
+async def liveness_check():
+    """简单存活检查"""
+    return {"status": "alive", "timestamp": datetime.utcnow().isoformat()}
+
+@router.get("/version")
+async def get_version_info():
+    """版本信息"""
+    settings = get_settings()
+    return {"name": settings.app_name, "version": settings.version, ...}
 ```
 
-#### 3.4.2 Pose Router (src/api/routers/pose.py:115-141)
+#### Pose路由 (`v1/src/api/routers/pose.py`)
 ```python
 @router.get("/current", response_model=PoseEstimationResponse)
 async def get_current_pose_estimation(
@@ -208,146 +265,8 @@ async def get_current_pose_estimation(
     pose_service: PoseService = Depends(get_pose_service),
     current_user: Optional[Dict] = Depends(get_current_user)
 ):
-    """Get current pose estimation from WiFi signals."""
-    result = await pose_service.estimate_poses(
-        zone_ids=request.zone_ids,
-        confidence_threshold=request.confidence_threshold,
-        max_persons=request.max_persons,
-        include_keypoints=request.include_keypoints,
-        include_segmentation=request.include_segmentation
-    )
-    return PoseEstimationResponse(**result)
-```
+    """获取当前姿态估计"""
 
-#### 3.4.3 Stream Router (src/api/routers/stream.py:268-298)
-```python
-@router.get("/status", response_model=StreamStatus)
-async def get_stream_status(
-    stream_service: StreamService = Depends(get_stream_service)
-):
-    """Get current streaming status."""
-    status = await stream_service.get_status()
-    connections = await connection_manager.get_connection_stats()
-    
-    return StreamStatus(
-        is_active=status.get("running", False),
-        connected_clients=connections.get("total_clients", ...),
-        streams=[...],
-        uptime_seconds=uptime_seconds
-    )
-```
-
-### 3.5 请求/响应模型
-
-#### 3.5.1 PoseEstimationRequest (pose.py:27-55)
-```python
-class PoseEstimationRequest(BaseModel):
-    zone_ids: Optional[List[str]] = None
-    confidence_threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
-    max_persons: Optional[int] = Field(default=None, ge=1, le=50)
-    include_keypoints: bool = True
-    include_segmentation: bool = False
-```
-
-#### 3.5.2 PoseEstimationResponse (pose.py:82-91)
-```python
-class PoseEstimationResponse(BaseModel):
-    timestamp: datetime
-    frame_id: str
-    persons: List[PersonPose]
-    zone_summary: Dict[str, int]
-    processing_time_ms: float
-    metadata: Dict[str, Any] = default_factory=dict
-```
-
-#### 3.5.3 SystemHealth (health.py:35-43)
-```python
-class SystemHealth(BaseModel):
-    status: str
-    timestamp: datetime
-    uptime_seconds: float
-    components: Dict[str, ComponentHealth]
-    system_metrics: Dict[str, Any]
-```
-
----
-
-## 4. 关键代码路径与文件引用
-
-### 4.1 测试文件结构
-```
-v1/tests/integration/test_api_endpoints.py
-├── TestAPIEndpoints (主测试类)
-│   ├── Fixtures (6个)
-│   └── Test Methods (12个)
-├── TestAPIErrorHandling (错误处理测试)
-│   └── Fixtures & Tests
-├── TestAPIAuthentication (认证测试)
-│   └── Fixtures & Tests
-└── TestAPIValidation (校验测试)
-    └── Fixtures & Tests
-```
-
-### 4.2 被测代码路径
-| 测试文件 | 被测代码 | 关系 |
-|----------|----------|------|
-| `test_api_endpoints.py` | `src/api/routers/health.py` | 测试 Health 端点 |
-| `test_api_endpoints.py` | `src/api/routers/pose.py` | 测试 Pose 端点 |
-| `test_api_endpoints.py` | `src/api/routers/stream.py` | 测试 Stream 端点 |
-| `test_api_endpoints.py` | `src/api/dependencies.py` | 测试依赖注入 |
-
-### 4.3 核心代码引用
-
-#### 4.3.1 Health Check 端点 (health.py:54-188)
-```python
-@router.get("/health", response_model=SystemHealth)
-async def health_check(request: Request):
-    """Comprehensive system health check."""
-    # 获取服务
-    hardware_service = getattr(request.app.state, 'hardware_service', None)
-    pose_service = getattr(request.app.state, 'pose_service', None)
-    stream_service = getattr(request.app.state, 'stream_service', None)
-    
-    # 检查各组件
-    components = {}
-    overall_status = "healthy"
-    
-    # Hardware service check
-    if hardware_service:
-        try:
-            hw_health = await hardware_service.health_check()
-            components["hardware"] = ComponentHealth(...)
-        except Exception as e:
-            components["hardware"] = ComponentHealth(status="unhealthy", ...)
-    
-    return SystemHealth(...)
-```
-
-#### 4.3.2 Readiness Check 端点 (health.py:191-247)
-```python
-@router.get("/ready", response_model=ReadinessCheck)
-async def readiness_check(request: Request):
-    """Check if system is ready to serve requests."""
-    checks = {}
-    
-    # Check services availability
-    if hasattr(request.app.state, 'pose_service'):
-        checks["pose_ready"] = await request.app.state.pose_service.is_ready()
-    
-    if hasattr(request.app.state, 'stream_service'):
-        checks["stream_ready"] = await request.app.state.stream_service.is_ready()
-    
-    # System resources
-    checks["memory_available"] = check_memory_availability()
-    checks["disk_space_available"] = check_disk_space()
-    
-    ready = True  # Basic readiness
-    
-    return ReadinessCheck(ready=ready, checks=checks, ...)
-```
-
-#### 4.3.3 Pose Analyze 端点 (pose.py:144-178)
-```python
 @router.post("/analyze", response_model=PoseEstimationResponse)
 async def analyze_pose_data(
     request: PoseEstimationRequest,
@@ -355,157 +274,271 @@ async def analyze_pose_data(
     pose_service: PoseService = Depends(get_pose_service),
     current_user: Dict = Depends(require_auth)
 ):
-    """Trigger pose analysis with custom parameters."""
-    result = await pose_service.analyze_with_params(
-        zone_ids=request.zone_ids,
-        confidence_threshold=request.confidence_threshold,
-        ...
-    )
-    
-    # Background task for segmentation
-    if request.include_segmentation:
-        background_tasks.add_task(
-            pose_service.process_segmentation_data,
-            result["frame_id"]
-        )
-    
-    return PoseEstimationResponse(**result)
+    """触发自定义姿态分析"""
+
+@router.get("/zones/{zone_id}/occupancy")
+async def get_zone_occupancy(
+    zone_id: str,
+    pose_service: PoseService = Depends(get_pose_service),
+    current_user: Optional[Dict] = Depends(get_current_user)
+):
+    """获取特定区域占用率"""
 ```
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 Python 依赖
+### 5.1 测试依赖
+| 依赖 | 版本 | 用途 |
+|------|------|------|
+| pytest | ^7.0 | 测试框架 |
+| pytest-asyncio | ^0.21 | 异步测试支持 |
+| fastapi | ^0.100 | API框架 |
+| httpx | ^0.24 | HTTP客户端（TestClient底层） |
+| unittest.mock | 内置 | Mock对象 |
+
+### 5.2 被测服务接口
+
+#### PoseService接口
 ```python
-# 测试框架
-import pytest
-from fastapi.testclient import TestClient
-from unittest.mock import AsyncMock, MagicMock
-
-# FastAPI
-from fastapi import FastAPI
-import httpx
-
-# 被测模块
-from src.api.dependencies import (
-    get_pose_service,
-    get_stream_service,
-    get_hardware_service,
-    get_current_user
-)
-from src.api.routers.health import router as health_router
-from src.api.routers.pose import router as pose_router
-from src.api.routers.stream import router as stream_router
+class PoseService:
+    async def health_check(self) -> Dict[str, Any]:
+        return {
+            "status": "healthy|unhealthy",
+            "message": str,
+            "uptime_seconds": float,
+            "metrics": Dict
+        }
+    
+    async def is_ready(self) -> bool:
+        """服务是否就绪"""
+    
+    async def estimate_poses(self, **kwargs) -> Dict[str, Any]:
+        """姿态估计"""
 ```
 
-### 5.2 服务层依赖
-| 服务 | 模拟方法 | 实际实现位置 |
-|------|----------|--------------|
-| PoseService | `AsyncMock` | `src/services/pose_service.py` |
-| StreamService | `AsyncMock` | `src/services/stream_service.py` |
-| HardwareService | `AsyncMock` | `src/services/hardware_service.py` |
+#### StreamService接口
+```python
+class StreamService:
+    async def health_check(self) -> Dict[str, Any]
+    async def is_ready(self) -> bool
+    async def get_status(self) -> Dict[str, Any]
+    async def is_active(self) -> bool
+```
 
-### 5.3 外部服务交互
-测试中使用 Mock 对象隔离外部依赖：
-- 数据库访问 → Mock
-- 硬件接口 → Mock
-- 外部 API → Mock
+#### HardwareService接口
+```python
+class HardwareService:
+    async def health_check(self) -> Dict[str, Any]
+    async def is_ready(self) -> bool
+```
+
+### 5.3 测试执行流程
+```
+1. pytest收集测试
+   └── 发现TestAPIEndpoints等测试类
+
+2. 执行fixture
+   ├── app() -> 创建FastAPI实例
+   ├── mock_pose_service() -> 创建Mock
+   ├── mock_stream_service() -> 创建Mock
+   ├── mock_hardware_service() -> 创建Mock
+   ├── mock_user() -> 创建用户字典
+   └── client() -> 创建TestClient并覆盖依赖
+
+3. 执行测试用例
+   ├── 发送HTTP请求（通过TestClient）
+   ├── 验证响应状态码
+   └── 验证响应数据结构
+
+4. 清理
+   └── TestClient上下文退出
+```
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 已知风险
+### 6.1 当前测试限制
 
-#### 6.1.1 测试覆盖风险
-- **Mock 过度使用**：测试仅验证接口契约，不验证实际业务逻辑
-- **状态同步问题**：Mock 返回值与实际服务行为可能不一致
-- **异步测试复杂性**：`AsyncMock` 可能掩盖真实的异步问题
+#### 6.1.1 测试范围限制
+| 限制 | 说明 | 影响 |
+|------|------|------|
+| 仅测试路由层 | 服务层使用Mock | 无法发现服务层集成问题 |
+| 无数据库测试 | 未使用真实数据库 | 无法发现ORM/查询问题 |
+| 无WebSocket测试 | 仅测试HTTP端点 | 流功能覆盖不完整 |
+| 静态Mock数据 | Mock返回值固定 | 无法测试动态行为 |
 
-#### 6.1.2 集成风险
-- **路由前缀不一致**：测试中使用 `/health/health`，实际可能为 `/health`
-- **依赖注入失败**：`dependency_overrides` 配置错误导致测试通过但生产失败
-- **Pydantic 模型不匹配**：请求/响应模型变更未同步更新测试
+#### 6.1.2 测试命名约定
+测试命名遵循`test_<功能>_<条件>_should_fail_initially`模式，明确表达：
+- 测试目标功能
+- 测试条件/场景
+- 初始期望（失败）
 
 ### 6.2 边界条件
 
-| 边界条件 | 测试覆盖 | 风险等级 |
-|----------|----------|----------|
-| 服务返回 None | 未覆盖 | 中 |
-| 数据库连接超时 | 未覆盖 | 高 |
-| 并发请求处理 | 未覆盖 | 高 |
-| 大负载响应 | 未覆盖 | 中 |
-| 认证令牌过期 | 部分覆盖 | 中 |
+#### 6.2.1 输入验证边界
+```python
+# 置信度阈值边界
+confidence_threshold: Optional[float] = Field(
+    default=None,
+    ge=0.0,  # >= 0
+    le=1.0,  # <= 1
+)
+
+# 最大人数边界
+max_persons: Optional[int] = Field(
+    default=None,
+    ge=1,    # >= 1
+    le=50,   # <= 50
+)
+```
+
+#### 6.2.2 响应时间边界
+```python
+# 处理时间期望
+assert result["processing_time_ms"] < 1000  # 1秒内响应
+```
 
 ### 6.3 改进建议
 
-#### 6.3.1 短期改进
-1. **添加边界测试**
-   ```python
-   def test_health_check_with_none_service(self, client):
-       """Test health check when service returns None."""
-       mock_pose_service.health_check.return_value = None
-       response = client.get("/health/health")
-       assert response.status_code == 503
-   ```
+#### 6.3.1 测试覆盖增强
+```python
+# 建议添加的测试类
 
-2. **添加并发测试**
-   ```python
-   import asyncio
-   
-   async def test_concurrent_health_checks(self, client):
-       """Test concurrent health check requests."""
-       tasks = [client.get("/health/health") for _ in range(10)]
-       responses = await asyncio.gather(*tasks)
-       assert all(r.status_code == 200 for r in responses)
-   ```
+class TestAPIPerformance:
+    """API性能测试"""
+    
+    def test_health_check_response_time(self, client):
+        """健康检查响应时间应<100ms"""
+        import time
+        start = time.time()
+        response = client.get("/health/health")
+        elapsed = (time.time() - start) * 1000
+        assert elapsed < 100
 
-3. **添加性能基准测试**
-   ```python
-   def test_health_check_response_time(self, client):
-       """Test health check responds within 100ms."""
-       import time
-       start = time.time()
-       response = client.get("/health/health")
-       elapsed = time.time() - start
-       assert elapsed < 0.1
-   ```
+class TestAPIConcurrency:
+    """API并发测试"""
+    
+    @pytest.mark.asyncio
+    async def test_concurrent_pose_requests(self, client):
+        """并发姿态估计请求"""
+        import asyncio
+        
+        async def request():
+            return client.get("/pose/current")
+        
+        responses = await asyncio.gather(*[request() for _ in range(10)])
+        assert all(r.status_code == 200 for r in responses)
 
-#### 6.3.2 中期改进
-1. **契约测试**：使用 Pact 或类似工具验证服务间契约
-2. **端到端测试**：添加真实数据库和服务的集成测试
-3. **混沌测试**：模拟服务故障和网络分区
-
-#### 6.3.3 长期改进
-1. **测试数据工厂**：使用 Factory Boy 生成测试数据
-2. **API 文档测试**：验证 OpenAPI 文档与实际端点一致
-3. **安全测试**：添加 OWASP Top 10 相关测试
-
-### 6.4 测试运行建议
-
-```bash
-# 运行所有 API 测试
-pytest v1/tests/integration/test_api_endpoints.py -v
-
-# 运行特定测试类
-pytest v1/tests/integration/test_api_endpoints.py::TestAPIEndpoints -v
-
-# 运行失败测试（TDD 模式）
-pytest v1/tests/integration/test_api_endpoints.py --tb=short
-
-# 生成覆盖率报告
-pytest v1/tests/integration/test_api_endpoints.py --cov=src.api --cov-report=html
+class TestAPIWebSocket:
+    """WebSocket流测试"""
+    
+    @pytest.mark.asyncio
+    async def test_websocket_pose_stream(self, client):
+        """测试姿态数据流"""
+        with client.websocket_connect("/stream/pose") as websocket:
+            # 验证连接建立
+            data = websocket.receive_json()
+            assert data["type"] == "connection_established"
+            
+            # 验证数据接收
+            data = websocket.receive_json()
+            assert data["type"] == "pose_update"
 ```
 
----
+#### 6.3.2 契约测试
+```python
+# 建议添加API契约测试
+class TestAPIContract:
+    """API契约测试 - 验证前后端契约"""
+    
+    def test_health_response_schema(self, client):
+        """验证健康检查响应Schema"""
+        response = client.get("/health/health")
+        schema = {
+            "type": "object",
+            "required": ["status", "timestamp", "uptime_seconds", "components"],
+            "properties": {
+                "status": {"enum": ["healthy", "degraded", "unhealthy"]},
+                "timestamp": {"type": "string", "format": "date-time"},
+                "uptime_seconds": {"type": "number"},
+                "components": {"type": "object"}
+            }
+        }
+        jsonschema.validate(response.json(), schema)
+```
 
-## 7. 相关文档与资源
+#### 6.3.3 集成测试增强
+```python
+# 建议添加真实服务集成测试
+@pytest.fixture
+def real_services():
+    """提供真实服务实例（非Mock）"""
+    from src.config.settings import get_test_settings
+    from src.config.domains import get_domain_config
+    
+    settings = get_test_settings()
+    domain_config = get_domain_config()
+    
+    pose_service = PoseService(settings, domain_config)
+    # ... 初始化其他服务
+    
+    yield {
+        "pose": pose_service,
+        "stream": stream_service,
+        "hardware": hardware_service
+    }
+    
+    # 清理
+    # ...
 
-- **FastAPI Testing**: https://fastapi.tiangolo.com/tutorial/testing/
-- **pytest-asyncio**: https://pytest-asyncio.readthedocs.io/
-- **London School TDD**: 测试驱动开发经典方法
-- `src/api/dependencies.py`: 依赖注入实现
-- `src/api/routers/health.py`: Health 端点实现
-- `src/api/routers/pose.py`: Pose 端点实现
-- `src/api/routers/stream.py`: Stream 端点实现
+class TestAPIIntegrationWithRealServices:
+    """使用真实服务的集成测试"""
+    
+    def test_end_to_end_pose_estimation(self, client_with_real_services):
+        """端到端姿态估计流程"""
+        # 1. 启动硬件服务
+        # 2. 采集CSI数据
+        # 3. 执行姿态估计
+        # 4. 验证结果
+```
+
+### 6.4 测试数据管理建议
+```python
+# 建议：使用Factory Boy生成测试数据
+import factory
+
+class PoseEstimationRequestFactory(factory.Factory):
+    class Meta:
+        model = dict
+    
+    zone_ids = factory.List([factory.Faker("uuid4") for _ in range(2)])
+    confidence_threshold = factory.Faker("pyfloat", min_value=0.0, max_value=1.0)
+    max_persons = factory.Faker("pyint", min_value=1, max_value=50)
+    include_keypoints = factory.Faker("boolean")
+    include_segmentation = factory.Faker("boolean")
+```
+
+### 6.5 CI/CD集成建议
+```yaml
+# 建议的GitHub Actions配置
+name: API Integration Tests
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - name: Run API Tests
+        run: |
+          pytest v1/tests/integration/test_api_endpoints.py -v \
+            --cov=v1/src/api \
+            --cov-report=xml \
+            --cov-fail-under=80
+      - name: Upload Coverage
+        uses: codecov/codecov-action@v3
+```

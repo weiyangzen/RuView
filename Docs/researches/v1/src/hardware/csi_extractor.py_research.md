@@ -137,6 +137,69 @@ else: bandwidth = 160e6                        # 160 MHz
 4. 重置 Future 以支持连续读取
 5. 超时或失败时抛出 `CSIExtractionError`
 
+## 具体技术实现
+
+### 解析器选择与实例化路径
+
+`CSIExtractor.__init__()` 会先调用 `_validate_config()`，然后根据 `hardware_type` 和 `parser_format` 在构造阶段固定解析器类型：
+
+```python
+if self.hardware_type == 'esp32':
+    if config.get('parser_format') == 'binary':
+        self.parser = ESP32BinaryParser()
+    else:
+        self.parser = ESP32CSIParser()
+elif self.hardware_type == 'router':
+    self.parser = RouterCSIParser()
+```
+
+这个分派是“启动时绑定”而不是“每次提取时动态判断”，好处是：
+
+- 采样热路径里没有重复分支判断
+- 配置错误会尽早在构造阶段暴露
+- `extract_csi()` 可以统一走 `self.parser.parse(raw_data)` 协议
+
+### 提取主循环与重试语义
+
+`extract_csi()` 的真实执行顺序是：
+
+1. 检查 `is_connected`
+2. 进入 `retry_attempts` 循环
+3. 调用 `_read_raw_data()`
+4. 把原始数据交给 `self.parser.parse()`
+5. 若启用 `validation_enabled`，再执行 `validate_csi_data()`
+6. 任一步失败时根据异常类型决定重试或直接抛出
+
+这里有一个重要边界：它只对 `ConnectionError` 做重试，`CSIParseError` / `CSIValidationError` 这类“数据本身不合法”的问题不会自动吞掉重试。这说明作者把“链路抖动”和“协议/数据错误”分成了两类故障域。
+
+### UDP 读取实现细节
+
+二进制模式下，`_read_raw_data()` 直接分流到 `_read_udp_data()`，后者用了一个内联 `_UdpProtocol`：
+
+- 首次读取时创建 datagram endpoint，并缓存 `self._udp_transport`
+- 用 `self._udp_future` 接收一帧数据
+- 收到数据后 `set_result(data)`
+- 返回前把 `self._udp_future` 重建，供下一帧复用
+
+这个实现的特点是“单 future 串行消费”。它适合研究/原型场景，但如果上游 burst 速率高于消费速率，额外数据报可能被 socket 层丢掉，因为当前没有显式队列或 ring buffer。
+
+### 校验器的约束边界
+
+`validate_csi_data()` 当前只做结构和数值范围校验，不做统计学或物理一致性校验：
+
+- 检查 amplitude/phase 非空
+- 检查 frequency/bandwidth/subcarriers/antennas 为正
+- 检查 SNR 在 `-50` 到 `50` dB 的经验范围内
+
+这意味着它能快速挡掉明显坏数据，但还不足以发现：
+
+- 天线排列错误
+- 子载波映射错位
+- 相位展开异常
+- 时钟漂移带来的跨帧不连续
+
+因此它更像“输入守门员”，不是完整的数据质量评估器。
+
 ## 关键代码路径与文件引用
 
 ### 类继承与协议关系

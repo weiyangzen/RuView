@@ -2,61 +2,44 @@
 
 ## 场景与职责
 
-`HealthCheckService` 是 WiFi-DensePose 系统的健康监控中心，负责定期检查系统各组件的运行状态，聚合健康信息，并提供统一的健康状态查询接口。该服务是系统可观测性的核心组件，为运维监控、负载均衡、故障恢复提供决策依据。
+`HealthCheckService` 是 WiFi-DensePose 系统的健康检查服务，负责监控整个应用的健康状态。该服务实现了分层健康检查机制，对 API、数据库、Redis、硬件、姿态估计和流服务等关键组件进行定期检测，为运维人员提供系统运行状态的全面视图。
 
-### 核心职责
-1. **多维度健康检查**: 对 API、Database、Redis、Hardware、Pose、Stream 六大组件执行独立检查
-2. **状态聚合**: 根据各组件状态计算整体系统健康状态（Healthy/Degraded/Unhealthy）
-3. **历史追踪**: 维护最近 10 次检查记录，支持趋势分析
-4. **性能监控**: 记录每次检查的耗时，检测性能退化
+**核心职责：**
+- 多维度健康检查（API、数据库、Redis、硬件、姿态、流服务）
+- 健康状态聚合与整体评估
+- 历史检查记录维护
+- 错误追踪与统计
 
 ## 功能点目的
 
-### 1. 健康状态枚举（`HealthStatus`，行 18-24）
+### 1. 分层健康检查
+
+支持 6 个维度的独立健康检查：
+
+| 检查项 | 检查内容 | 状态影响 |
+|--------|----------|----------|
+| API | 服务运行时间 | HEALTHY/UNHEALTHY |
+| Database | 连接状态、连接池 | HEALTHY/UNHEALTHY |
+| Redis | 连接可用性 | HEALTHY/UNHEALTHY/UNKNOWN |
+| Hardware | 硬件服务状态 | HEALTHY/DEGRADED/UNHEALTHY |
+| Pose | 姿态服务状态 | HEALTHY/DEGRADED/UNHEALTHY |
+| Stream | 流服务状态 | HEALTHY/DEGRADED/UNHEALTHY |
+
+### 2. 健康状态分级
+
 ```python
 class HealthStatus(Enum):
-    HEALTHY = "healthy"      # 完全健康
-    DEGRADED = "degraded"    # 降级运行（部分功能受限）
-    UNHEALTHY = "unhealthy"  # 不健康（服务不可用）
-    UNKNOWN = "unknown"      # 状态未知（未初始化或检查失败）
+    HEALTHY = "healthy"       # 完全健康
+    DEGRADED = "degraded"     # 降级运行（部分功能受限）
+    UNHEALTHY = "unhealthy"   # 不健康（服务不可用）
+    UNKNOWN = "unknown"       # 状态未知（未初始化）
 ```
 
-### 2. 健康检查结果（`HealthCheck`，行 27-35）
-- **目的**: 标准化单次健康检查的结果格式
-- **字段**: 检查名称、状态、消息、时间戳、耗时、详情
-- **用途**: 支持详细的诊断信息和性能追踪
+### 3. 并发检查执行
 
-### 3. 服务健康状态（`ServiceHealth`，行 38-47）
-- **目的**: 追踪单个服务的长期健康趋势
-- **字段**: 服务名、当前状态、最后检查时间、检查历史、运行时长、错误计数
-- **用途**: 识别间歇性故障和慢性问题
-
-### 4. 并发健康检查（`perform_health_checks()`，行 92-130）
-- **目的**: 高效执行所有组件检查
-- **实现**: 使用 `asyncio.gather()` 并行执行 6 个检查任务
-- **容错**: 单个检查失败不影响其他检查，异常被捕获并转为 UNHEALTHY 状态
-
-## 具体技术实现
-
-### 关键数据结构
+使用 `asyncio.gather` 并发执行所有健康检查，提高效率：
 
 ```python
-# 行 67-74: 服务健康追踪初始化
-self._services = {
-    "api": ServiceHealth("api", HealthStatus.UNKNOWN),
-    "database": ServiceHealth("database", HealthStatus.UNKNOWN),
-    "redis": ServiceHealth("redis", HealthStatus.UNKNOWN),
-    "hardware": ServiceHealth("hardware", HealthStatus.UNKNOWN),
-    "pose": ServiceHealth("pose", HealthStatus.UNKNOWN),
-    "stream": ServiceHealth("stream", HealthStatus.UNKNOWN),
-}
-```
-
-### 核心流程
-
-#### 1. 健康检查执行流程（`perform_health_checks()`）
-```python
-# 行 100-111: 定义检查任务列表
 checks = [
     self._check_api_health(),
     self._check_database_health(),
@@ -65,261 +48,369 @@ checks = [
     self._check_pose_health(),
     self._check_stream_health(),
 ]
-
-# 并行执行
 check_results = await asyncio.gather(*checks, return_exceptions=True)
 ```
 
-#### 2. 数据库健康检查（`_check_database_health()`，行 162-201）
+### 4. 历史记录追踪
+
+每个服务维护最近 10 次检查记录，支持故障排查：
+
 ```python
-# 延迟导入避免循环依赖
-from src.database.connection import get_database_manager
-
-db_manager = get_database_manager()
-
-if not db_manager.is_connected():
-    status = HealthStatus.UNHEALTHY
-else:
-    # 执行测试查询
-    await db_manager.test_connection()
-    status = HealthStatus.HEALTHY
-    details = {
-        "pool_size": db_manager.get_pool_size(),
-        "active_connections": db_manager.get_active_connections()
-    }
+@dataclass
+class ServiceHealth:
+    checks: List[HealthCheck] = field(default_factory=list)  # 最近10次
+    error_count: int = 0
+    last_error: Optional[str] = None
 ```
 
-#### 3. Redis 健康检查（`_check_redis_health()`，行 203-239）
-```python
-redis_config = self.settings.get_redis_url()
+## 具体技术实现
 
-if not redis_config:
-    status = HealthStatus.UNKNOWN  # 未配置不算故障
-    message = "Redis is not configured"
-else:
+### 核心数据结构
+
+```python
+@dataclass
+class HealthCheck:
+    """单次健康检查结果"""
+    name: str                    # 检查项名称
+    status: HealthStatus         # 健康状态
+    message: str                 # 状态描述
+    timestamp: datetime          # 检查时间
+    duration_ms: float           # 检查耗时
+    details: Dict[str, Any]      # 详细信息
+
+@dataclass
+class ServiceHealth:
+    """服务健康追踪"""
+    name: str
+    status: HealthStatus
+    last_check: Optional[datetime] = None
+    checks: List[HealthCheck] = field(default_factory=list)
+    uptime: float = 0.0
+    error_count: int = 0
+    last_error: Optional[str] = None
+```
+
+### 关键流程
+
+#### 1. 初始化流程
+
+```
+initialize()
+├── 创建 ServiceHealth 实例（6个服务）
+│   ├── api: ServiceHealth("api", UNKNOWN)
+│   ├── database: ServiceHealth("database", UNKNOWN)
+│   ├── redis: ServiceHealth("redis", UNKNOWN)
+│   ├── hardware: ServiceHealth("hardware", UNKNOWN)
+│   ├── pose: ServiceHealth("pose", UNKNOWN)
+│   └── stream: ServiceHealth("stream", UNKNOWN)
+└── _initialized = True
+```
+
+#### 2. 健康检查执行流程
+
+```
+perform_health_checks()
+├── 并发执行 6 个检查
+│   ├── _check_api_health()
+│   │   └── 计算 uptime，返回 HEALTHY
+│   ├── _check_database_health()
+│   │   ├── get_database_manager()
+│   │   ├── db_manager.is_connected()
+│   │   └── db_manager.test_connection()
+│   ├── _check_redis_health()
+│   │   ├── settings.get_redis_url()
+│   │   ├── redis.from_url()
+│   │   └── redis_client.ping()
+│   ├── _check_hardware_health()
+│   │   ├── get_hardware_service()
+│   │   └── hardware_service.get_status()
+│   ├── _check_pose_health()
+│   │   ├── get_pose_service()
+│   │   └── pose_service.get_status()
+│   └── _check_stream_health()
+│       ├── get_stream_service()
+│       └── stream_service.get_status()
+├── 处理检查结果（异常转换为 UNHEALTHY）
+└── _update_service_health()  # 更新每个服务的状态
+```
+
+#### 3. 整体健康评估流程
+
+```
+get_overall_health()
+├── 收集所有服务状态
+├── 状态优先级判断：
+│   ├── 全部 HEALTHY → overall = HEALTHY
+│   ├── 任一 UNHEALTHY → overall = UNHEALTHY
+│   ├── 任一 DEGRADED → overall = DEGRADED
+│   └── 其他 → overall = UNKNOWN
+└── 返回聚合结果
+```
+
+### 各检查项实现细节
+
+#### API 健康检查
+
+```python
+async def _check_api_health(self) -> HealthCheck:
+    start_time = time.time()
+    uptime = time.time() - self._start_time
+    
+    return HealthCheck(
+        name="api",
+        status=HealthStatus.HEALTHY,
+        message="API is running normally",
+        duration_ms=(time.time() - start_time) * 1000,
+        details={
+            "uptime_seconds": uptime,
+            "uptime_formatted": str(timedelta(seconds=int(uptime)))
+        }
+    )
+```
+
+#### 数据库健康检查
+
+```python
+async def _check_database_health(self) -> HealthCheck:
+    from src.database.connection import get_database_manager
+    
+    db_manager = get_database_manager()
+    
+    if not db_manager.is_connected():
+        return HealthCheck(..., status=UNHEALTHY, ...)
+    
+    await db_manager.test_connection()  # 实际测试连接
+    
+    return HealthCheck(
+        status=HEALTHY,
+        details={
+            "connected": True,
+            "pool_size": db_manager.get_pool_size(),
+            "active_connections": db_manager.get_active_connections()
+        }
+    )
+```
+
+#### Redis 健康检查
+
+```python
+async def _check_redis_health(self) -> HealthCheck:
+    redis_config = self.settings.get_redis_url()
+    
+    if not redis_config:
+        return HealthCheck(..., status=UNKNOWN, message="Redis not configured")
+    
     import redis.asyncio as redis
     redis_client = redis.from_url(redis_config)
     await redis_client.ping()
     await redis_client.close()
-    status = HealthStatus.HEALTHY
-```
-
-#### 4. 硬件服务检查（`_check_hardware_health()`，行 241-280）
-```python
-# 延迟导入避免循环依赖
-from src.api.dependencies import get_hardware_service
-
-hardware_service = get_hardware_service()
-status_info = await hardware_service.get_status()
-
-if status_info.get("status") == "healthy":
-    status = HealthStatus.HEALTHY
-else:
-    status = HealthStatus.DEGRADED
-```
-
-#### 5. 整体状态计算（`get_overall_health()`，行 384-430）
-```python
-# 优先级: UNHEALTHY > DEGRADED > UNKNOWN > HEALTHY
-if all(status == HealthStatus.HEALTHY for status in statuses):
-    overall_status = HealthStatus.HEALTHY
-elif any(status == HealthStatus.UNHEALTHY for status in statuses):
-    overall_status = HealthStatus.UNHEALTHY
-elif any(status == HealthStatus.DEGRADED for status in statuses):
-    overall_status = HealthStatus.DEGRADED
-else:
-    overall_status = HealthStatus.UNKNOWN
-```
-
-### 服务健康更新（`_update_service_health()`，行 364-382）
-```python
-def _update_service_health(self, service_name: str, health_check: HealthCheck):
-    service_health = self._services[service_name]
-    service_health.status = health_check.status
-    service_health.last_check = health_check.timestamp
-    service_health.uptime = time.time() - self._start_time
     
-    # 保留最近 10 次检查记录
-    service_health.checks.append(health_check)
-    if len(service_health.checks) > 10:
-        service_health.checks.pop(0)
+    return HealthCheck(..., status=HEALTHY, ...)
+```
+
+#### 服务健康检查（硬件/姿态/流）
+
+```python
+async def _check_hardware_health(self) -> HealthCheck:
+    from src.api.dependencies import get_hardware_service
     
-    # 错误追踪
-    if health_check.status == HealthStatus.UNHEALTHY:
-        service_health.error_count += 1
-        service_health.last_error = health_check.message
+    hardware_service = get_hardware_service()
+    status_info = await hardware_service.get_status()
+    
+    if status_info.get("status") == "healthy":
+        status = HealthStatus.HEALTHY
+    else:
+        status = HealthStatus.DEGRADED
+    
+    return HealthCheck(..., status=status, details=status_info)
 ```
 
 ## 关键代码路径与文件引用
 
-### 内部依赖
+### 依赖关系
+
 ```
 health_check.py
-├── src.config.settings.Settings
-├── src.database.connection.get_database_manager (延迟导入)
-└── src.api.dependencies.get_hardware_service (延迟导入)
-    get_pose_service (延迟导入)
-    get_stream_service (延迟导入)
+├── src.config.settings.Settings              # 配置管理
+├── src.database.connection.get_database_manager  # 数据库管理
+├── src.api.dependencies                      # 服务依赖
+│   ├── get_hardware_service
+│   ├── get_pose_service
+│   └── get_stream_service
+└── redis.asyncio                             # Redis 客户端
 ```
 
-### 被调用路径
-```
-src/services/orchestrator.py
-├── _health_check_loop()  # 后台定期执行
-└── health_service 属性访问
+### 被调用方
 
-src/api/routes/health.py (推测)
-└── GET /health 端点调用
-```
+| 模块 | 用途 |
+|------|------|
+| `src/services/orchestrator.py` | 编排器定期触发健康检查 |
+| `src/api/routes/health.py` | 健康检查 API 端点 |
+| `src/api/routes/system.py` | 系统状态查询 |
 
-### 检查方法对照表
+### 关键方法清单
 
-| 方法名 | 行号 | 检查目标 | 关键指标 |
-|-------|------|---------|---------|
-| `_check_api_health()` | 132 | API 服务 | 运行时长 |
-| `_check_database_health()` | 162 | PostgreSQL/SQLite | 连接状态、连接池大小 |
-| `_check_redis_health()` | 203 | Redis | Ping 响应 |
-| `_check_hardware_health()` | 241 | HardwareService | 服务状态、路由器连接 |
-| `_check_pose_health()` | 282 | PoseService | 服务状态、模型加载 |
-| `_check_stream_health()` | 323 | StreamService | 服务状态、连接数 |
+| 方法 | 行号 | 职责 |
+|------|------|------|
+| `__init__` | 52 | 初始化服务追踪字典 |
+| `initialize` | 59 | 初始化 6 个服务的健康追踪 |
+| `perform_health_checks` | 92 | 执行所有健康检查 |
+| `_check_api_health` | 132 | API 健康检查 |
+| `_check_database_health` | 162 | 数据库健康检查 |
+| `_check_redis_health` | 203 | Redis 健康检查 |
+| `_check_hardware_health` | 241 | 硬件服务健康检查 |
+| `_check_pose_health` | 282 | 姿态服务健康检查 |
+| `_check_stream_health` | 323 | 流服务健康检查 |
+| `_update_service_health` | 364 | 更新服务健康状态 |
+| `get_overall_health` | 384 | 获取整体健康状态 |
+| `get_service_health` | 432 | 获取单个服务健康详情 |
 
 ## 依赖与外部交互
 
-### 延迟导入策略
-为避免循环导入，所有服务依赖均采用函数内延迟导入：
+### 延迟导入机制
+
+为避免循环导入，服务检查使用延迟导入：
 
 ```python
-# 行 168: 数据库检查
-from src.database.connection import get_database_manager
+async def _check_database_health(self):
+    # 延迟导入避免循环依赖
+    from src.database.connection import get_database_manager
+    ...
 
-# 行 247: 硬件服务检查
-from src.api.dependencies import get_hardware_service
-
-# 行 288: 姿态服务检查
-from src.api.dependencies import get_pose_service
-
-# 行 329: 流服务检查
-from src.api.dependencies import get_stream_service
+async def _check_hardware_health(self):
+    from src.api.dependencies import get_hardware_service
+    ...
 ```
 
-### 配置依赖
-
-| 配置项 | 来源 | 用途 |
-|-------|------|------|
-| `get_redis_url()` | `Settings` | Redis 连接配置 |
-| `health_check_interval` | `Settings` | 检查间隔（由 Orchestrator 使用）|
-
-### 异常处理
+### 数据库连接测试
 
 ```python
-# 行 117-126: 检查结果异常处理
-if isinstance(result, Exception):
-    health_check = HealthCheck(
-        name=check_name,
-        status=HealthStatus.UNHEALTHY,
-        message=f"Health check failed: {result}"
-    )
-else:
-    health_check = result
+# 测试连接实际可用性
+await db_manager.test_connection()
+
+# 获取连接池统计
+pool_size = db_manager.get_pool_size()
+active_connections = db_manager.get_active_connections()
+```
+
+### Redis 连接测试
+
+```python
+# 创建临时客户端测试
+redis_client = redis.from_url(redis_config)
+await redis_client.ping()
+await redis_client.close()  # 测试后关闭
 ```
 
 ## 风险、边界与改进建议
 
-### 当前风险
+### 潜在风险
 
-#### 1. **检查耗时累积**
-- **风险**: 6 个检查并行执行，但总耗时取决于最慢的检查
-- **当前**: 无超时控制，若某服务挂起，整体检查挂起
-- **建议**: 为每个检查添加超时控制
-  ```python
-  await asyncio.wait_for(self._check_database_health(), timeout=5.0)
-  ```
+1. **检查超时风险**
+   - 数据库连接测试可能阻塞较长时间
+   - 建议：为每个检查添加超时控制
+   ```python
+   await asyncio.wait_for(db_manager.test_connection(), timeout=5.0)
+   ```
 
-#### 2. **级联误判**
-- **风险**: 若 `get_hardware_service()` 抛出异常，硬件状态为 UNHEALTHY，但可能是依赖注入问题而非硬件故障
-- **缓解**: 异常捕获已存在，但需人工分析日志区分
+2. **级联失败风险**
+   - 依赖服务（如数据库）故障可能导致多个检查失败
+   - 建议：添加依赖关系图，区分根因和受影响服务
 
-#### 3. **Redis 配置模糊**
-- **风险**: Redis 未配置时返回 UNKNOWN，但 UNKNOWN 在整体状态计算中视为非健康
-- **当前行为**: 未配置 Redis 会导致整体状态降级
-- **建议**: 添加 `redis_required` 配置判断
+3. **资源泄漏风险**
+   - Redis 检查创建临时客户端但未使用连接池
+   - 建议：复用现有连接或确保资源释放
 
-#### 4. **历史记录内存占用**
-- **风险**: 每个服务保留 10 条检查记录，6 个服务共 60 条
-- **计算**: 每条记录约 500 字节，总计约 30KB，可忽略
+4. **检查频率过高**
+   - 默认 30 秒间隔可能对数据库造成压力
+   - 建议：不同服务使用不同检查间隔
 
 ### 边界条件
 
-| 边界条件 | 处理方式 |
-|---------|---------|
+| 场景 | 处理逻辑 |
+|------|----------|
 | 服务未初始化 | 返回 UNKNOWN 状态 |
-| 检查执行异常 | 捕获并转为 UNHEALTHY |
-| Redis 未配置 | 返回 UNKNOWN（非错误）|
-| 数据库连接池满 | 通过 test_connection 检测 |
-| 检查耗时极长 | 无超时，可能阻塞 |
+| 检查异常 | 转换为 UNHEALTHY 状态 |
+| Redis 未配置 | 返回 UNKNOWN（非失败） |
+| 历史记录超过 10 条 | 移除最旧记录 |
+| 服务未找到 | 返回 None |
+
+### 性能考虑
+
+1. **并发检查开销**
+   - 6 个并发检查同时执行
+   - 最慢的检查决定整体响应时间
+   - 建议：添加检查超时和降级机制
+
+2. **数据库连接开销**
+   ```python
+   # 每次检查都获取新的 session
+   async with db_manager.get_async_session() as session:
+       await session.execute(text("SELECT 1"))
+   ```
+   - 建议：使用轻量级 ping 代替完整查询
 
 ### 改进建议
 
-#### 1. **检查超时控制**
-```python
-async def _check_with_timeout(self, check_func, timeout=5.0):
-    try:
-        return await asyncio.wait_for(check_func(), timeout=timeout)
-    except asyncio.TimeoutError:
-        return HealthCheck(
-            name=check_func.__name__,
-            status=HealthStatus.UNHEALTHY,
-            message=f"Health check timed out after {timeout}s"
-        )
-```
+1. **超时控制**
+   ```python
+   async def _check_with_timeout(self, check_func, timeout=5.0):
+       try:
+           return await asyncio.wait_for(check_func(), timeout=timeout)
+       except asyncio.TimeoutError:
+           return HealthCheck(
+               status=HealthStatus.UNHEALTHY,
+               message=f"Health check timed out after {timeout}s"
+           )
+   ```
 
-#### 2. **健康检查依赖图**
-```python
-# 定义检查依赖关系，避免重复检查
-# 例如: pose 依赖 hardware，若 hardware 不健康，pose 直接标记为 DEGRADED
-self._check_dependencies = {
-    "pose": ["hardware"],
-    "stream": ["pose"]
-}
-```
+2. **依赖关系建模**
+   ```python
+   DEPENDENCY_GRAPH = {
+       "api": [],
+       "pose": ["hardware"],
+       "stream": ["pose"],
+       "database": [],
+       "redis": []
+   }
+   ```
 
-#### 3. **检查频率差异化**
-```python
-# 不同组件采用不同检查频率
-self._check_intervals = {
-    "api": 30,      # API 每 30 秒
-    "database": 30, # 数据库每 30 秒
-    "hardware": 10, # 硬件每 10 秒（更频繁）
-}
-```
+3. **检查缓存**
+   ```python
+   @dataclass
+   class CachedHealthCheck:
+       check: HealthCheck
+       cached_at: datetime
+       ttl: timedelta
+       
+       def is_valid(self) -> bool:
+           return datetime.utcnow() - self.cached_at < self.ttl
+   ```
 
-#### 4. **健康趋势分析**
-```python
-# 基于历史记录检测慢性故障
-def _analyze_health_trend(self, service_name: str) -> str:
-    checks = self._services[service_name].checks
-    recent_statuses = [c.status for c in checks[-5:]]
-    
-    if recent_statuses.count(HealthStatus.UNHEALTHY) >= 3:
-        return "flapping"  # 状态抖动
-    elif all(s == HealthStatus.DEGRADED for s in recent_statuses):
-        return "degraded_stable"  # 稳定降级
-    return "stable"
-```
+4. **健康检查钩子**
+   ```python
+   class HealthCheckHooks:
+       async def on_status_change(self, service: str, old: HealthStatus, new: HealthStatus):
+           """状态变更时触发告警"""
+           if new == HealthStatus.UNHEALTHY:
+               await self.alert_manager.send_alert(f"{service} is unhealthy")
+   ```
 
-#### 5. **外部健康端点检查**
-```python
-# 支持检查外部依赖（如第三方 API）
-async def _check_external_dependency(self, name: str, url: str):
-    async with aiohttp.ClientSession() as session:
-        async with session.get(url) as response:
-            return response.status == 200
-```
+5. **深度健康检查**
+   ```python
+   async def _deep_check_database(self):
+       """执行更全面的数据库检查"""
+       checks = [
+           ("connection", self._check_connection),
+           ("write", self._check_write),
+           ("read", self._check_read),
+           ("performance", self._check_query_performance),
+       ]
+       results = await asyncio.gather(*[c[1]() for c in checks])
+       return {name: result for (name, _), result in zip(checks, results)}
+   ```
 
-### 文件元数据
-- **文件大小**: 16,422 bytes
-- **行数**: 465 行
-- **类数量**: 3（HealthStatus, HealthCheck, ServiceHealth, HealthCheckService）
-- **方法数量**: 18 个
-- **复杂度**: 中等（状态管理、并发控制、异常处理）
-- **维护优先级**: 高（运维关键组件）
+---
+
+**文档生成时间**: 2026-04-05  
+**对应代码版本**: v1/src/services/health_check.py (465 lines)

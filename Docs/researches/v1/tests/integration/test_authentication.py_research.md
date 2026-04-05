@@ -3,100 +3,126 @@
 ## 1. 场景与职责
 
 ### 1.1 文件定位
-`test_authentication.py` 是 WiFi-DensePose 项目的认证与授权集成测试文件，位于 `v1/tests/integration/` 目录下。该文件全面测试 JWT 认证流程、用户权限管理和访问控制机制，采用 **London School TDD** 原则编写。
+`v1/tests/integration/test_authentication.py` 是WiFi-DensePose系统的**认证授权集成测试套件**，专注于JWT（JSON Web Token）认证流程、用户权限管理和访问控制。该测试文件采用London School TDD方法论，所有测试初始状态设计为失败，驱动开发者实现完整的认证系统。
 
 ### 1.2 核心职责
-- **JWT Token 生命周期测试**：创建、验证、刷新、过期处理
+- **JWT Token生命周期测试**：创建、验证、刷新、过期处理
 - **用户认证流程测试**：用户名/密码验证、用户状态检查
 - **授权依赖测试**：当前用户获取、活跃用户检查、管理员权限
-- **权限控制测试**：基于角色的访问控制 (RBAC)
+- **权限系统测试**：基于角色的访问控制（RBAC）
 - **区域/路由器访问控制**：资源级别的权限验证
 
-### 1.3 测试策略
-该文件采用 **Mock-based Testing + Protocol Simulation** 策略：
-- 使用 `pyjwt` 库进行真实的 JWT 编码/解码
-- 使用 `AsyncMock` 模拟用户服务
-- 使用 `HTTPException` 验证权限拒绝行为
+### 1.3 测试范围
+| 测试类别 | 覆盖功能 | 测试类 |
+|----------|----------|--------|
+| JWT认证 | Token创建、验证、刷新、过期 | `TestJWTAuthentication` |
+| 用户认证 | 登录验证、用户状态 | `TestUserAuthentication` |
+| 授权依赖 | 依赖注入函数 | `TestAuthorizationDependencies` |
+| 资源访问 | 区域/路由器访问控制 | `TestZoneAndRouterAccess` |
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 JWT 认证测试 (TestJWTAuthentication)
-| 测试方法 | 目的 | 验证内容 |
-|----------|------|----------|
-| `test_jwt_token_creation_should_fail_initially` | 验证 JWT Token 创建 | Token 为字符串，可解码验证 |
-| `test_jwt_token_verification_should_fail_initially` | 验证 Token 验证 | 解码后包含 sub/is_admin/exp/iat |
-| `test_expired_token_rejection_should_fail_initially` | 验证过期 Token 拒绝 | 返回 401，提示 expired |
-| `test_invalid_token_rejection_should_fail_initially` | 验证无效 Token 拒绝 | 返回 401，提示 invalid |
-| `test_token_refresh_should_fail_initially` | 验证 Token 刷新 | 新 Token 与旧 Token 不同，iat 更新 |
+### 2.1 JWT认证流程
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                     JWT认证流程                                  │
+├─────────────────────────────────────────────────────────────────┤
+│                                                                  │
+│  ┌──────────────┐    create_token()    ┌──────────────┐        │
+│  │  User Data   │ ───────────────────> │  JWT Token   │        │
+│  │  + Claims    │                      │  (HS256)     │        │
+│  └──────────────┘                      └──────────────┘        │
+│                                               │                  │
+│                                               │ verify_token()   │
+│                                               ▼                  │
+│  ┌──────────────┐    refresh_token()   ┌──────────────┐        │
+│  │  New Token   │ <─────────────────── │  Validate    │        │
+│  │  (new iat)   │                      │  Signature   │        │
+│  └──────────────┘                      └──────────────┘        │
+│                                               │                  │
+│                                               │ Expired?         │
+│                                               ▼                  │
+│                                       ┌──────────────┐        │
+│                                       │  HTTP 401    │        │
+│                                       │  Unauthorized│        │
+│                                       └──────────────┘        │
+│                                                                  │
+└─────────────────────────────────────────────────────────────────┘
+```
 
-### 2.2 用户认证测试 (TestUserAuthentication)
-| 测试方法 | 目的 | 验证内容 |
-|----------|------|----------|
-| `test_user_authentication_success_should_fail_initially` | 验证成功认证 | 返回用户对象，包含权限信息 |
-| `test_user_authentication_failure_should_fail_initially` | 验证失败认证 | 错误密码返回 None，不存在用户返回 None |
-| `test_admin_user_authentication_should_fail_initially` | 验证管理员认证 | is_admin=True，zones=[]（访问所有区域） |
+### 2.2 权限模型
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                     权限层级模型                                 │
+├─────────────────────────────────────────────────────────────────┤
+│                                                                  │
+│  Level 4: Admin (is_admin=True)                                 │
+│           └── 所有权限，绕过所有检查                             │
+│                                                                  │
+│  Level 3: Authenticated (is_active=True)                        │
+│           └── 基本API访问权限                                    │
+│                                                                  │
+│  Level 2: Permission-based (permissions=["read", "write"])      │
+│           └── 特定操作权限                                       │
+│                                                                  │
+│  Level 1: Zone/Router Access (zones=["zone1"], routers=["r1"])  │
+│           └── 资源级别访问控制                                   │
+│                                                                  │
+│  Level 0: Anonymous                                             │
+│           └── 仅公开端点                                         │
+│                                                                  │
+└─────────────────────────────────────────────────────────────────┘
+```
 
-### 2.3 授权依赖测试 (TestAuthorizationDependencies)
-| 测试方法 | 目的 | 验证内容 |
-|----------|------|----------|
-| `test_get_current_user_with_valid_token_should_fail_initially` | 验证获取当前用户 | 返回完整用户信息 |
-| `test_get_current_user_without_credentials_should_fail_initially` | 验证无凭证处理 | 返回 None |
-| `test_require_active_user_should_fail_initially` | 验证活跃用户检查 | 活跃用户通过，非活跃用户 403，无用户 401 |
-| `test_require_admin_user_should_fail_initially` | 验证管理员检查 | 管理员通过，普通用户 403 |
-| `test_permission_checking_should_fail_initially` | 验证权限检查 | 有权限通过，无权限 403，管理员绕过 |
-
-### 2.4 区域/路由器访问控制测试 (TestZoneAndRouterAccess)
-| 测试方法 | 目的 | 验证内容 |
-|----------|------|----------|
-| `test_zone_access_validation_should_fail_initially` | 验证区域访问控制 | 有效区域通过，不存在 404，禁用 403，无权限 403 |
-| `test_router_access_validation_should_fail_initially` | 验证路由器访问控制 | 有效路由器通过，禁用 403 |
+### 2.3 测试用例映射
+| 测试方法 | 测试场景 | 期望行为 |
+|----------|----------|----------|
+| `test_jwt_token_creation` | 创建有效Token | 返回字符串Token，可解码 |
+| `test_jwt_token_verification` | 验证有效Token | 返回payload，包含exp/iat |
+| `test_expired_token_rejection` | 过期Token | 抛出HTTPException(401) |
+| `test_invalid_token_rejection` | 无效Token | 抛出HTTPException(401) |
+| `test_token_refresh` | 刷新Token | 新Token，新iat，相同sub |
+| `test_user_authentication_success` | 正确密码登录 | 返回用户对象 |
+| `test_user_authentication_failure` | 错误密码登录 | 返回None |
+| `test_get_current_user_with_valid_token` | 有效Token获取用户 | 返回用户字典 |
+| `test_require_active_user` | 活跃用户检查 | 活跃通过，非活跃403 |
+| `test_require_admin_user` | 管理员检查 | 管理员通过，普通用户403 |
+| `test_permission_checking` | 权限检查 | 有权限通过，无权限403 |
+| `test_zone_access_validation` | 区域访问验证 | 有权限通过，无权限403 |
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 测试架构
-```
-┌─────────────────────────────────────────────────────────────┐
-│                  test_authentication.py                     │
-├─────────────────────────────────────────────────────────────┤
-│  MockJWTToken (辅助类)                                       │
-│  ├── encode() → JWT Token                                   │
-│  └── decode() → Payload Dict                                │
-├─────────────────────────────────────────────────────────────┤
-│  TestJWTAuthentication (5个测试)                            │
-│  ├── Fixtures: valid_user_payload, admin_user_payload, ...  │
-│  └── Tests: Token 生命周期                                   │
-├─────────────────────────────────────────────────────────────┤
-│  TestUserAuthentication (3个测试)                           │
-│  ├── Fixture: mock_user_service                             │
-│  └── Tests: 用户认证流程                                     │
-├─────────────────────────────────────────────────────────────┤
-│  TestAuthorizationDependencies (5个测试)                    │
-│  ├── Fixtures: mock_request, mock_credentials               │
-│  └── Tests: 授权依赖函数                                     │
-├─────────────────────────────────────────────────────────────┤
-│  TestZoneAndRouterAccess (2个测试)                          │
-│  ├── Fixture: mock_domain_config                            │
-│  └── Tests: 资源级访问控制                                   │
-└─────────────────────────────────────────────────────────────┘
+### 3.1 JWT Token结构
+```python
+# JWT Payload结构
+{
+    "sub": "user-001",                    # 主题（用户ID）
+    "username": "testuser",               # 用户名
+    "email": "test@example.com",          # 邮箱
+    "is_admin": False,                    # 管理员标志
+    "is_active": True,                    # 活跃状态
+    "permissions": ["read", "write"],     # 权限列表
+    "exp": 1699999999,                    # 过期时间（Unix时间戳）
+    "iat": 1699993399                     # 签发时间（Unix时间戳）
+}
 ```
 
-### 3.2 JWT 实现详解
-
-#### 3.2.1 MockJWTService (行 78-118)
-```pythonn@pytest.fixture
+### 3.2 Mock JWT服务实现
+```python
+@pytest.fixture
 def mock_jwt_service(self):
-    """Mock JWT service."""
+    """Mock JWT服务实现"""
     class MockJWTService:
         def __init__(self):
             self.secret = "test-secret-key"
             self.algorithm = "HS256"
         
         def create_token(self, user_data: Dict[str, Any]) -> str:
-            """Create JWT token."""
+            """创建JWT Token"""
             payload = {
                 **user_data,
                 "exp": datetime.utcnow() + timedelta(hours=1),
@@ -105,7 +131,7 @@ def mock_jwt_service(self):
             return jwt.encode(payload, self.secret, algorithm=self.algorithm)
         
         def verify_token(self, token: str) -> Dict[str, Any]:
-            """Verify JWT token."""
+            """验证JWT Token"""
             try:
                 payload = jwt.decode(token, self.secret, algorithms=[self.algorithm])
                 return payload
@@ -121,7 +147,7 @@ def mock_jwt_service(self):
                 )
         
         def refresh_token(self, token: str) -> str:
-            """Refresh JWT token."""
+            """刷新JWT Token"""
             payload = self.verify_token(token)
             payload.pop("exp", None)
             payload.pop("iat", None)
@@ -130,37 +156,11 @@ def mock_jwt_service(self):
     return MockJWTService()
 ```
 
-#### 3.2.2 JWT Payload 结构
-```python
-# 标准用户 Payload
-{
-    "sub": "user-001",                    # 用户ID
-    "username": "testuser",
-    "email": "test@example.com",
-    "is_admin": False,
-    "is_active": True,
-    "permissions": ["read", "write"],
-    "exp": datetime.utcnow() + timedelta(hours=1),  # 过期时间
-    "iat": datetime.utcnow()                        # 签发时间
-}
-
-# 管理员 Payload
-{
-    "sub": "admin-001",
-    "username": "admin",
-    "is_admin": True,
-    "permissions": ["read", "write", "admin"],
-    "zones": []  # 空列表表示访问所有区域
-}
-```
-
-### 3.3 用户服务实现
-
-#### 3.3.1 MockUserService (行 191-245)
+### 3.3 用户服务Mock
 ```python
 @pytest.fixture
 def mock_user_service(self):
-    """Mock user service."""
+    """Mock用户服务"""
     class MockUserService:
         def __init__(self):
             self.users = {
@@ -178,14 +178,18 @@ def mock_user_service(self):
                 "admin": {
                     "id": "admin-001",
                     "username": "admin",
+                    "email": "admin@example.com",
+                    "password_hash": "admin_hashed_password",
                     "is_admin": True,
+                    "is_active": True,
                     "permissions": ["read", "write", "admin"],
-                    "zones": []  # Admin has access to all zones
+                    "zones": [],  # 管理员访问所有区域
+                    "created_at": datetime.utcnow()
                 }
             }
         
         async def authenticate_user(self, username: str, password: str) -> Optional[Dict]:
-            """Authenticate user with username and password."""
+            """用户名密码认证"""
             user = self.users.get(username)
             if not user:
                 return None
@@ -194,7 +198,7 @@ def mock_user_service(self):
             return None
         
         async def get_user_by_id(self, user_id: str) -> Optional[Dict]:
-            """Get user by ID."""
+            """通过ID获取用户"""
             for user in self.users.values():
                 if user["id"] == user_id:
                     return user
@@ -202,59 +206,15 @@ def mock_user_service(self):
 ```
 
 ### 3.4 授权依赖实现
-
-#### 3.4.1 get_current_user (dependencies.py:62-109)
 ```python
-async def get_current_user(
-    request: Request,
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)
-) -> Optional[Dict[str, Any]]:
-    """Get current authenticated user."""
-    settings = get_settings()
-    
-    # Skip authentication if disabled
-    if not settings.enable_authentication:
-        return None
-    
-    # Check if user is already set by middleware
-    if hasattr(request.state, 'user') and request.state.user:
-        return request.state.user
-    
-    # No credentials provided
-    if not credentials:
-        return None
-    
-    # Validate the JWT token
-    if settings.is_development:
-        logger.warning("JWT authentication is not configured...")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="JWT authentication is not configured...",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    
-    # In production, implement proper JWT validation
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="JWT authentication is not configured...",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-```
-
-#### 3.4.2 get_current_active_user (dependencies.py:112-130)
-```python
-async def get_current_active_user(
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get current active user (required authentication)."""
+# get_current_active_user依赖
+async def mock_get_current_active_user(current_user):
     if not current_user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required",
-            headers={"WWW-Authenticate": "Bearer"},
+            detail="Authentication required"
         )
     
-    # Check if user is active
     if not current_user.get("is_active", True):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -262,68 +222,60 @@ async def get_current_active_user(
         )
     
     return current_user
-```
 
-#### 3.4.3 require_permission (dependencies.py:147-169)
-```python
+# get_admin_user依赖
+async def mock_get_admin_user(current_user):
+    if not current_user.get("is_admin", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required"
+        )
+    return current_user
+
+# require_permission工厂函数
 def require_permission(permission: str):
-    """Dependency factory for permission checking."""
-    
-    async def check_permission(
-        current_user: Dict[str, Any] = Depends(get_current_active_user)
-    ) -> Dict[str, Any]:
-        """Check if user has required permission."""
-        user_permissions = current_user.get("permissions", [])
-        
-        # Admin users have all permissions
+    async def check_permission(current_user):
+        # 管理员拥有所有权限
         if current_user.get("is_admin", False):
             return current_user
         
-        # Check specific permission
+        # 检查特定权限
+        user_permissions = current_user.get("permissions", [])
         if permission not in user_permissions:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Permission '{permission}' required"
             )
-        
         return current_user
-    
     return check_permission
 ```
 
 ### 3.5 区域访问控制实现
-
-#### 3.5.1 validate_zone_access (dependencies.py:173-209)
 ```python
-async def validate_zone_access(
-    zone_id: str,
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
-) -> str:
-    """Validate user access to a specific zone."""
-    domain_config = get_domain_config()
-    
-    # Check if zone exists
-    zone = domain_config.get_zone(zone_id)
+async def validate_zone_access(zone_id: str, current_user=None):
+    """验证区域访问权限"""
+    # 1. 检查区域是否存在
+    zone = mock_domain_config.get_zone(zone_id)
     if not zone:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Zone '{zone_id}' not found"
         )
     
-    # Check if zone is enabled
-    if not zone.enabled:
+    # 2. 检查区域是否启用
+    if not zone["enabled"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Zone '{zone_id}' is disabled"
         )
     
-    # If authentication is enabled, check user access
+    # 3. 检查用户权限
     if current_user:
-        # Admin users have access to all zones
+        # 管理员访问所有区域
         if current_user.get("is_admin", False):
             return zone_id
         
-        # Check user's zone permissions
+        # 检查用户区域权限
         user_zones = current_user.get("zones", [])
         if user_zones and zone_id not in user_zones:
             raise HTTPException(
@@ -338,276 +290,324 @@ async def validate_zone_access(
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 测试文件结构
+### 4.1 依赖关系图
 ```
-v1/tests/integration/test_authentication.py
-├── MockJWTToken (辅助类)
-│   ├── __init__(payload, secret)
-│   └── decode(token, secret)
-├── TestJWTAuthentication (5个测试)
-│   ├── Fixtures: valid_user_payload, admin_user_payload, expired_user_payload
-│   ├── mock_jwt_service
-│   └── Tests: Token 创建/验证/过期/无效/刷新
-├── TestUserAuthentication (3个测试)
-│   ├── Fixture: mock_user_service
-│   └── Tests: 认证成功/失败/管理员
-├── TestAuthorizationDependencies (5个测试)
-│   ├── Fixtures: mock_request, mock_credentials
-│   └── Tests: 当前用户/活跃用户/管理员/权限检查
-└── TestZoneAndRouterAccess (2个测试)
-    ├── Fixture: mock_domain_config
-    └── Tests: 区域访问/路由器访问
+test_authentication.py
+├── JWT库
+│   └── PyJWT (jwt.encode/decode)
+├── FastAPI安全
+│   ├── fastapi.security.HTTPBearer
+│   ├── fastapi.security.HTTPAuthorizationCredentials
+│   └── fastapi.HTTPException
+├── 被测试的依赖函数
+│   └── src.api.dependencies
+│       ├── get_current_user
+│       ├── get_current_active_user
+│       ├── get_admin_user
+│       ├── require_permission
+│       ├── validate_zone_access
+│       └── validate_router_access
+└── Mock对象
+    ├── MockJWTService
+    ├── MockUserService
+    └── MockDomainConfig
 ```
 
-### 4.2 被测代码路径
-| 测试文件 | 被测代码 | 关系 |
-|----------|----------|------|
-| `test_authentication.py` | `src/api/dependencies.py` | 测试认证依赖函数 |
-| `test_authentication.py` | `src/api/middleware/auth.py` | 测试认证中间件 |
-| `test_authentication.py` | `src/config/settings.py` | 测试认证配置 |
+### 4.2 关键文件路径
+| 文件 | 路径 | 用途 |
+|------|------|------|
+| 测试文件 | `v1/tests/integration/test_authentication.py` | 认证测试套件 |
+| 依赖注入 | `v1/src/api/dependencies.py` | 认证依赖函数 |
+| 域配置 | `v1/src/config/domains.py` | 区域/路由器配置 |
+| 设置 | `v1/src/config/settings.py` | JWT密钥配置 |
 
-### 4.3 核心代码引用
-
-#### 4.3.1 JWT Token 验证 (dependencies.py:81-109)
+### 4.3 实际依赖实现 (`v1/src/api/dependencies.py`)
 ```python
-# Validate the JWT token
-if settings.is_development:
-    logger.warning(
-        "Authentication credentials provided in development mode but JWT "
-        "validation is not configured. Set up JWT authentication via "
-        "environment variables (JWT_SECRET, JWT_ALGORITHM) or disable "
-        "authentication. Rejecting request."
-    )
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail=(
-            "JWT authentication is not configured. In development mode, either "
-            "disable authentication (enable_authentication=False) or configure "
-            "JWT validation. Returning mock users is not permitted in any environment."
-        ),
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-```
+# Security scheme for JWT authentication
+security = HTTPBearer(auto_error=False)
 
-#### 4.3.2 管理员权限检查 (dependencies.py:133-143)
-```python
-async def get_admin_user(
-    current_user: Dict[str, Any] = Depends(get_current_active_user)
-) -> Dict[str, Any]:
-    """Get current admin user (admin privileges required)."""
-    if not current_user.get("is_admin", False):
+async def get_current_user(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)
+) -> Optional[Dict[str, Any]]:
+    """获取当前认证用户"""
+    settings = get_settings()
+    
+    # 认证禁用则跳过
+    if not settings.enable_authentication:
+        return None
+    
+    # 检查中间件设置的用户
+    if hasattr(request.state, 'user') and request.state.user:
+        return request.state.user
+    
+    # 无凭证
+    if not credentials:
+        return None
+    
+    # 开发模式JWT未配置
+    if settings.is_development:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin privileges required"
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="JWT authentication is not configured..."
         )
     
-    return current_user
-```
+    # 生产环境需要配置JWT
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="JWT authentication is not configured..."
+    )
 
-#### 4.3.3 区域访问验证测试 (test_authentication.py:483-540)
-```python
-@pytest.mark.asyncio
-async def test_zone_access_validation_should_fail_initially(self, mock_domain_config):
-    """Test zone access validation - should fail initially."""
-    async def validate_zone_access(zone_id: str, current_user=None):
-        zone = mock_domain_config.get_zone(zone_id)
-        if not zone:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Zone '{zone_id}' not found"
-            )
-        
-        if not zone["enabled"]:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Zone '{zone_id}' is disabled"
-            )
-        
-        if current_user:
-            if current_user.get("is_admin", False):
-                return zone_id
-            
-            user_zones = current_user.get("zones", [])
-            if user_zones and zone_id not in user_zones:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Access denied to zone '{zone_id}'"
-                )
-        
-        return zone_id
-    
-    # Test valid zone access
-    result = await validate_zone_access("zone1")
-    assert result == "zone1"
-    
-    # Test invalid zone
-    with pytest.raises(HTTPException) as exc_info:
-        await validate_zone_access("nonexistent")
-    assert exc_info.value.status_code == status.HTTP_404_NOT_FOUND
+async def require_auth(
+    current_user: Dict[str, Any] = Depends(get_current_active_user)
+) -> Dict[str, Any]:
+    """要求认证"""
+    return current_user
 ```
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 Python 依赖
+### 5.1 Python依赖
+| 依赖 | 用途 | 版本 |
+|------|------|------|
+| PyJWT | JWT编码/解码 | ^2.8.0 |
+| pytest | 测试框架 | ^7.0 |
+| pytest-asyncio | 异步测试 | ^0.21 |
+| fastapi | HTTP异常/安全 | ^0.100 |
+
+### 5.2 JWT算法
 ```python
-# 测试框架
-import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
-
-# JWT 处理
-import jwt
-
-# FastAPI
-from fastapi import HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials
-
-# 标准库
-from datetime import datetime, timedelta
-from typing import Dict, Any, Optional
-import json
+# 当前使用HS256（HMAC-SHA256）
+# Header: {"alg": "HS256", "typ": "JWT"}
+# Payload: 用户数据 + exp + iat
+# Signature: HMACSHA256(base64(header) + "." + base64(payload), secret)
 ```
 
-### 5.2 JWT 配置
-| 配置项 | 测试值 | 生产建议 |
-|--------|--------|----------|
-| Secret Key | "test-secret-key" | 32+ 字节随机字符串 |
-| Algorithm | HS256 | RS256 (推荐) |
-| Expiration | 1 hour | 15-30 minutes |
-| Refresh Window | - | 7 days |
-
-### 5.3 权限模型
-```
-权限层级：
-├── 匿名用户 (Anonymous)
-│   └── 只能访问公开端点
-├── 普通用户 (User)
-│   ├── permissions: ["read", "write"]
-│   └── zones: ["zone1", "zone2"] (限定区域)
-└── 管理员 (Admin)
-    ├── permissions: ["read", "write", "admin"]
-    └── zones: [] (所有区域)
-```
+### 5.3 HTTP状态码映射
+| 场景 | 状态码 | 错误详情 |
+|------|--------|----------|
+| Token过期 | 401 | "Token has expired" |
+| Token无效 | 401 | "Invalid token" |
+| 未提供Token | 401 | "Authentication required" |
+| 用户未激活 | 403 | "Inactive user" |
+| 非管理员 | 403 | "Admin privileges required" |
+| 无权限 | 403 | "Permission 'xxx' required" |
+| 区域不存在 | 404 | "Zone 'xxx' not found" |
+| 区域禁用 | 403 | "Zone 'xxx' is disabled" |
+| 区域无权限 | 403 | "Access denied to zone 'xxx'" |
 
 ---
 
 ## 6. 风险、边界与改进建议
 
-### 6.1 已知风险
+### 6.1 当前实现限制
 
-#### 6.1.1 安全风险
-- **测试密钥泄露风险**：测试使用的 "test-secret-key" 不能用于生产
-- **Token 过期时间**：测试使用 1 小时，生产应更短
-- **无 HTTPS 强制**：测试未验证传输层安全
+#### 6.1.1 JWT实现限制
+| 限制 | 说明 | 风险 |
+|------|------|------|
+| Mock实现 | 测试使用Mock而非真实JWT | 生产环境可能不兼容 |
+| 硬编码密钥 | 测试使用"test-secret-key" | 安全风险 |
+| 无Token黑名单 | 无法撤销已签发Token | 用户登出后Token仍有效 |
+| 单算法支持 | 仅HS256 | 无法使用RS256等非对称算法 |
 
-#### 6.1.2 功能风险
-- **Mock 与实际差异**：MockJWTService 与实际 JWT 实现可能有差异
-- **时区处理**：测试中未明确处理时区问题
-- **并发 Token 刷新**：未测试并发刷新场景
+#### 6.1.2 权限系统限制
+| 限制 | 说明 | 风险 |
+|------|------|------|
+| 简单RBAC | 仅角色和权限列表 | 无法实现复杂策略 |
+| 无资源属性 | 权限不关联资源属性 | 无法实现细粒度控制 |
+| 硬编码逻辑 | 权限检查逻辑分散 | 难以维护和审计 |
 
 ### 6.2 边界条件
 
-| 边界条件 | 当前行为 | 风险等级 |
-|----------|----------|----------|
-| Token 长度为 0 | 返回 InvalidTokenError | 低 |
-| Payload 超大 (>1MB) | 未测试 | 中 |
-| 并发验证请求 | 未测试 | 中 |
-| 时钟漂移 | 未处理 | 高 |
-| 密钥轮换 | 未支持 | 高 |
+#### 6.2.1 Token边界
+```python
+# 过期时间边界
+expired_user_payload = {
+    "exp": datetime.utcnow() - timedelta(hours=1),  # 已过期
+    "iat": datetime.utcnow() - timedelta(hours=2)
+}
+
+# 刷新边界（确保时间差异）
+time.sleep(0.1)  # 确保iat不同
+```
+
+#### 6.2.2 权限边界
+```python
+# 管理员绕过检查
+admin_user = {"is_admin": True, "permissions": ["read"]}
+# 即使permissions不包含"admin"，也能通过admin检查
+
+# 空权限列表
+user_no_permissions = {"is_admin": False, "permissions": []}
+# 只能访问公开资源
+```
 
 ### 6.3 改进建议
 
-#### 6.3.1 短期改进
-1. **添加 Token 黑名单**
-   ```python
-   # 建议实现
-   class TokenBlacklist:
-       def __init__(self):
-           self._blacklist = set()
-       
-       def add(self, token: str, exp: datetime):
-           self._blacklist.add((token, exp))
-       
-       def is_blacklisted(self, token: str) -> bool:
-           return token in {t for t, _ in self._blacklist}
-   ```
-
-2. **添加速率限制**
-   ```python
-   from fastapi_limiter import RateLimiter
-   
-   @router.post("/login")
-   @RateLimiter(times=5, seconds=60)
-   async def login(credentials: LoginRequest):
-       ...
-   ```
-
-3. **添加审计日志**
-   ```python
-   async def log_auth_event(user_id: str, event: str, ip: str):
-       await audit_log.create({
-           "user_id": user_id,
-           "event": event,
-           "ip_address": ip,
-           "timestamp": datetime.utcnow()
-       })
-   ```
-
-#### 6.3.2 中期改进
-1. **多因素认证 (MFA)**：支持 TOTP/SMS 验证
-2. **OAuth2/OIDC 集成**：支持第三方身份提供商
-3. **细粒度权限**：从 RBAC 升级到 ABAC (属性基访问控制)
-
-#### 6.3.3 长期改进
-1. **零信任架构**：每次请求都验证身份和上下文
-2. **行为分析**：检测异常登录模式
-3. **硬件安全模块 (HSM)**：保护签名密钥
-
-### 6.4 测试改进建议
-
+#### 6.3.1 JWT实现改进
 ```python
-# 建议添加的测试
+# 建议：使用python-jose替代PyJWT
+from jose import jwt, JWTError, ExpiredSignatureError
 
-class TestJWTSecurity:
-    """JWT 安全测试"""
+class JWTService:
+    def __init__(self, secret: str, algorithm: str = "HS256"):
+        self.secret = secret
+        self.algorithm = algorithm
     
-    def test_token_tampering_detection(self):
-        """测试 Token 篡改检测"""
-        token = jwt.encode(payload, secret, algorithm="HS256")
-        # 篡改 payload
-        tampered = token[:-10] + "XXXXXXXXXX"
-        with pytest.raises(jwt.InvalidTokenError):
-            jwt.decode(tampered, secret, algorithms=["HS256"])
+    def create_token(self, user: User, expires_delta: timedelta = None) -> str:
+        """创建Token，支持自定义过期时间"""
+        to_encode = {
+            "sub": user.id,
+            "username": user.username,
+            "permissions": user.permissions,
+            "exp": datetime.utcnow() + (expires_delta or timedelta(hours=24)),
+            "iat": datetime.utcnow(),
+            "jti": str(uuid.uuid4())  # JWT ID用于撤销
+        }
+        return jwt.encode(to_encode, self.secret, algorithm=self.algorithm)
     
-    def test_algorithm_confusion_attack(self):
-        """测试算法混淆攻击防护"""
-        # 尝试使用 None 算法
-        token = jwt.encode(payload, secret, algorithm=None)
-        with pytest.raises(jwt.InvalidAlgorithmError):
-            jwt.decode(token, secret, algorithms=["HS256"])
-
-class TestAuthRateLimiting:
-    """认证速率限制测试"""
+    def revoke_token(self, jti: str):
+        """撤销Token（需要Redis存储）"""
+        redis.setex(f"revoked_token:{jti}", 86400, "1")
     
-    async def test_login_rate_limit(self):
-        """测试登录速率限制"""
-        for _ in range(5):
-            response = await client.post("/login", json={...})
-        
-        # 第6次应该被限制
-        response = await client.post("/login", json={...})
-        assert response.status_code == 429
+    def verify_token(self, token: str) -> Dict:
+        """验证Token，检查撤销列表"""
+        payload = jwt.decode(token, self.secret, algorithms=[self.algorithm])
+        jti = payload.get("jti")
+        if jti and redis.exists(f"revoked_token:{jti}"):
+            raise HTTPException(401, "Token has been revoked")
+        return payload
 ```
 
----
+#### 6.3.2 权限系统改进
+```python
+# 建议：实现ABAC（基于属性的访问控制）
+from functools import wraps
 
-## 7. 相关文档与资源
+def require_access(resource_type: str, action: str):
+    """资源访问控制装饰器"""
+    def decorator(func):
+        @wraps(func)
+        async def wrapper(*args, current_user: Dict = Depends(get_current_user), **kwargs):
+            # 构建访问请求
+            request = AccessRequest(
+                subject=current_user,
+                resource_type=resource_type,
+                action=action,
+                resource_id=kwargs.get(f"{resource_type}_id")
+            )
+            
+            # 策略引擎决策
+            if not policy_engine.evaluate(request):
+                raise HTTPException(403, "Access denied")
+            
+            return await func(*args, **kwargs)
+        return wrapper
+    return decorator
 
-- **JWT RFC 7519**: https://tools.ietf.org/html/rfc7519
-- **PyJWT Documentation**: https://pyjwt.readthedocs.io/
-- **FastAPI Security**: https://fastapi.tiangolo.com/tutorial/security/
-- **OWASP Authentication Cheat Sheet**: https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html
-- `src/api/dependencies.py`: 认证依赖实现
-- `src/api/middleware/auth.py`: 认证中间件
-- `src/config/settings.py`: 认证配置
+# 使用示例
+@router.get("/zones/{zone_id}")
+@require_access("zone", "read")
+async def get_zone(zone_id: str, current_user: Dict = Depends(get_current_user)):
+    pass
+```
+
+#### 6.3.3 OAuth2集成建议
+```python
+# 建议：支持OAuth2/OIDC
+from fastapi.security import OAuth2PasswordBearer
+
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
+
+async def get_current_user_oauth(token: str = Depends(oauth2_scheme)):
+    """OAuth2 Token验证"""
+    # 支持多种Provider
+    providers = {
+        "auth0": Auth0Validator(),
+        "keycloak": KeycloakValidator(),
+        "internal": InternalJWTValidator()
+    }
+    
+    # 根据Token issuer选择验证器
+    unverified = jwt.decode(token, options={"verify_signature": False})
+    issuer = unverified.get("iss")
+    
+    validator = providers.get(issuer)
+    if not validator:
+        raise HTTPException(401, "Unknown token issuer")
+    
+    return await validator.validate(token)
+```
+
+#### 6.3.4 测试增强
+```python
+# 建议：添加安全测试
+class TestAuthenticationSecurity:
+    """认证安全测试"""
+    
+    def test_token_tampering_detection(self, mock_jwt_service):
+        """测试Token篡改检测"""
+        token = mock_jwt_service.create_token({"sub": "user-001"})
+        # 篡改Token
+        parts = token.split('.')
+        tampered = parts[0] + '.' + parts[1] + '.tampered'
+        
+        with pytest.raises(HTTPException) as exc:
+            mock_jwt_service.verify_token(tampered)
+        assert exc.value.status_code == 401
+    
+    def test_timing_attack_resistance(self, mock_jwt_service):
+        """测试时序攻击防护"""
+        import time
+        
+        # 测量无效Token和过期Token的处理时间
+        times = []
+        for _ in range(100):
+            start = time.time()
+            try:
+                mock_jwt_service.verify_token("invalid.token.here")
+            except:
+                pass
+            times.append(time.time() - start)
+        
+        # 验证时间差异在合理范围内
+        assert max(times) - min(times) < 0.01  # 10ms
+    
+    def test_brute_force_protection(self, mock_user_service):
+        """测试暴力破解防护"""
+        # 连续失败登录
+        for _ in range(5):
+            result = await mock_user_service.authenticate_user(
+                "testuser", "wrong_password"
+            )
+            assert result is None
+        
+        # 第6次应被锁定
+        with pytest.raises(HTTPException) as exc:
+            await mock_user_service.authenticate_user("testuser", "correct_password")
+        assert exc.value.status_code == 429  # Too Many Requests
+```
+
+### 6.4 生产环境建议
+```python
+# JWT密钥管理
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")  # 从环境变量读取
+if not JWT_SECRET_KEY:
+    raise ValueError("JWT_SECRET_KEY must be set")
+
+# 使用密钥轮换
+JWT_SECRET_KEYS = os.getenv("JWT_SECRET_KEYS", "").split(",")  # 支持多个密钥
+
+# Token过期策略
+ACCESS_TOKEN_EXPIRE_MINUTES = 30
+REFRESH_TOKEN_EXPIRE_DAYS = 7
+
+# 安全头部
+SECURITY_HEADERS = {
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+}
+```

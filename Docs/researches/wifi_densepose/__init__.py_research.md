@@ -1,9 +1,9 @@
-# WiFi-DensePose Package Facade (`wifi_densepose/__init__.py`) 深度研究
+# WiFi-DensePose `__init__.py` 深度研究文档
 
 > **研究目标**: `wifi_densepose/__init__.py`  
-> **研究范围**: 代码、配置、测试、依赖上下文  
-> **执行器**: kimi (k2p5)  
-> **日期**: 2026-04-05
+> **版本**: 1.2.0  
+> **研究日期**: 2026-04-05  
+> **执行器**: kimi (k2p5)
 
 ---
 
@@ -11,139 +11,102 @@
 
 ### 1.1 定位与用途
 
-`wifi_densepose/__init__.py` 是 WiFi-DensePose 项目的**顶层 Python 包入口点**，作为整个系统的**Facade（外观模式）实现**。其核心定位是：
+`wifi_densepose/__init__.py` 是 **WiFi-DensePose 项目的顶级 Python 包入口文件**，作为整个系统的**高层外观（Facade）**，为外部用户提供简洁的编程接口。该文件位于项目根目录的 `wifi_densepose/` 子目录中，是 Python 包 `wifi-densepose` 的核心入口点。
 
-- **用户友好入口**: 为终端用户提供极简的 API 接口，隐藏底层复杂的 ServiceOrchestrator 初始化细节
-- **向后兼容层**: 桥接 v1 版本的内部实现与顶层包暴露
-- **快速启动封装**: 封装了异步服务的同步化调用，降低用户使用门槛
+**核心定位**:
+- **公共 API 门面**: 向终端用户暴露 `WiFiDensePose` 类作为系统的主要交互接口
+- **版本管理**: 定义包的版本号 `__version__ = "1.2.0"`
+- **路径桥接**: 通过修改 `sys.path` 实现对 `v1/src` 模块的透明访问
+- **依赖整合**: 将底层复杂的 ServiceOrchestrator、PoseService 等组件封装为简单的 start/stop/get API
 
-### 1.2 典型使用场景
+### 1.2 使用场景
+
+根据代码注释和项目文档，典型的使用场景包括：
 
 ```python
-# 场景1: 基础使用 (README Quick Start)
+# 场景1: 基础使用（README Quick Start 示例）
 from wifi_densepose import WiFiDensePose
+
 system = WiFiDensePose()
 system.start()
 poses = system.get_latest_poses()
 system.stop()
 
-# 场景2: 上下文管理器
+# 场景2: 上下文管理器模式
 with WiFiDensePose() as system:
     poses = system.get_latest_poses()
 
-# 场景3: 版本检查
+# 场景3: 版本查询
 from wifi_densepose import __version__
 print(__version__)  # "1.2.0"
 ```
 
-### 1.3 架构角色
+### 1.3 架构层级
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                     User Application                            │
-│                                                                 │
-│   from wifi_densepose import WiFiDensePose                      │
-│                         │                                       │
-│                         ▼                                       │
-│   ┌──────────────────────────────────────┐                      │
-│   │  wifi_densepose/__init__.py          │  ◄── 本文件 (Facade) │
-│   │  - WiFiDensePose 类                 │                      │
-│   │  - 同步/异步桥接                      │                      │
-│   └──────────────────────────────────────┘                      │
-│                         │                                       │
-│                         ▼                                       │
-│   ┌──────────────────────────────────────┐                      │
-│   │  v1/src/services/orchestrator.py     │  ◄── ServiceOrchestrator│
-│   │  - 服务生命周期管理                   │                      │
-│   │  - 硬件/姿态/流服务协调               │                      │
-│   └──────────────────────────────────────┘                      │
-│                         │                                       │
-│         ┌───────────────┼───────────────┐                       │
-│         ▼               ▼               ▼                       │
-│   ┌──────────┐   ┌──────────┐   ┌──────────┐                   │
-│   │ Hardware │   │ Pose     │   │ Stream   │                   │
-│   │ Service  │   │ Service  │   │ Service  │                   │
-│   └──────────┘   └──────────┘   └──────────┘                   │
-└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│  用户层 (User Layer)                                         │
+│  from wifi_densepose import WiFiDensePose                    │
+├─────────────────────────────────────────────────────────────┤
+│  外观层 (Facade Layer) - 本文件                              │
+│  WiFiDensePose.start() / stop() / get_latest_poses()         │
+├─────────────────────────────────────────────────────────────┤
+│  服务编排层 (Service Orchestration)                          │
+│  v1/src/services/orchestrator.py: ServiceOrchestrator        │
+├─────────────────────────────────────────────────────────────┤
+│  业务服务层 (Business Services)                              │
+│  PoseService / HardwareService / StreamService               │
+├─────────────────────────────────────────────────────────────┤
+│  核心处理层 (Core Processing)                                │
+│  CSIProcessor / PhaseSanitizer / DensePoseHead               │
+├─────────────────────────────────────────────────────────────┤
+│  硬件接口层 (Hardware Interface)                             │
+│  CSIExtractor / RouterInterface / ESP32CSIParser             │
+└─────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 核心功能清单
+### 2.1 WiFiDensePose 类功能分解
 
-| 功能点 | 方法/属性 | 目的 | 对应代码行 |
-|--------|-----------|------|-----------|
-| 包版本声明 | `__version__` | PEP 440 版本标识 | L13 |
-| v1 路径注入 | `_v1_src` 逻辑 | 允许从仓库根目录直接导入 | L22-24 |
-| 系统启动 | `start()` / `_async_start()` | 初始化并启动所有服务 | L48-73 |
-| 系统停止 | `stop()` | 优雅关闭所有服务 | L75-83 |
-| 姿态获取 | `get_latest_poses()` / `_fetch_poses()` | 获取最新姿态估计结果 | L85-104 |
-| 上下文管理 | `__enter__()` / `__exit__()` | 支持 `with` 语句 | L110-115 |
-| 版本查询 | `version()` | 静态版本方法 | L122-123 |
-| 事件循环管理 | `_get_or_create_event_loop()` | 处理异步环境兼容性 | L126-134 |
+| 功能点 | 方法 | 目的 |
+|--------|------|------|
+| **系统初始化** | `__init__(host, port, **kwargs)` | 配置网络参数，初始化内部状态 |
+| **同步启动** | `start()` | 阻塞式启动感知系统，直到就绪 |
+| **异步启动** | `_async_start()` | 实际初始化 ServiceOrchestrator 并启动服务 |
+| **同步停止** | `stop()` | 阻塞式停止系统，清理资源 |
+| **获取姿态** | `get_latest_poses()` | 获取最新检测到的人体姿态列表 |
+| **异步获取** | `_fetch_poses()` | 实际调用 pose_service.get_latest() |
+| **上下文管理** | `__enter__()` / `__exit__()` | 支持 with 语句，自动启停 |
+| **版本查询** | `version()` | 静态方法返回版本号 |
 
-### 2.2 功能详细说明
-
-#### 2.2.1 v1 路径注入机制
+### 2.2 路径注入机制
 
 ```python
-# L22-24
+# 第22-24行：关键路径处理逻辑
 _v1_src = os.path.join(os.path.dirname(os.path.dirname(__file__)), "v1")
 if os.path.isdir(_v1_src) and _v1_src not in sys.path:
     sys.path.insert(0, _v1_src)
 ```
 
-**目的**: 当用户从仓库根目录直接安装/使用时，自动将 `v1/` 目录加入 Python 路径，使得 `from src.config.settings import get_settings` 等导入能够正常工作。
+**目的**: 允许从仓库根目录安装时，Python 能够找到 `v1/src` 下的模块（如 `src.config.settings`、`src.services.orchestrator`），而无需将 `v1/` 作为独立包安装。
 
-**边界条件**:
-- 仅在 `_v1_src` 是目录且不在 `sys.path` 中时才注入
-- 使用 `insert(0, ...)` 确保优先级最高
-
-#### 2.2.2 同步/异步桥接
+### 2.3 事件循环管理
 
 ```python
-# L48-54
-def start(self):
-    """Start the sensing system (blocking until ready)."""
-    import asyncio
-    loop = _get_or_create_event_loop()
-    loop.run_until_complete(self._async_start())
+# 第126-134行：辅助函数
+def _get_or_create_event_loop():
+    try:
+        return asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        return loop
 ```
 
-**设计决策**: 用户 API 是同步的（`start()`），但内部实现是异步的（`_async_start()`）。这种桥接模式：
-- 降低用户心智负担（无需了解 asyncio）
-- 保持内部服务实现的异步高效性
-- 兼容 Jupyter Notebook 等环境
-
-#### 2.2.3 Pose 获取机制
-
-```python
-# L85-104
-def get_latest_poses(self):
-    if self._orchestrator is None:
-        return []
-    try:
-        loop = _get_or_create_event_loop()
-        return loop.run_until_complete(self._fetch_poses())
-    except Exception:
-        return []
-
-async def _fetch_poses(self):
-    try:
-        pose_svc = self._orchestrator.pose_service
-        if pose_svc and hasattr(pose_svc, "get_latest"):
-            return await pose_svc.get_latest()
-    except Exception:
-        pass
-    return []
-```
-
-**关键设计**:
-- 防御性编程：任何异常都返回空列表，不抛异常
-- 动态检查 `hasattr(pose_svc, "get_latest")` 避免硬依赖
-- 通过 orchestrator 访问 pose_service，遵循分层架构
+**目的**: 处理异步事件循环的获取/创建，确保在同步 API 中能够调用异步底层服务。
 
 ---
 
@@ -155,211 +118,201 @@ async def _fetch_poses(self):
 
 ```
 WiFiDensePose.start()
-    │
-    ▼
-_get_or_create_event_loop()
-    │   ┌─────────────────────────────────────┐
-    │   │ 尝试获取当前事件循环                │
-    │   │ 失败则创建新循环并设置为当前         │
-    │   └─────────────────────────────────────┘
-    ▼
-_async_start()
-    │
-    ├──► from src.config.settings import get_settings
-    │    settings = get_settings()
-    │
-    ├──► from src.services.orchestrator import ServiceOrchestrator
-    │    self._orchestrator = ServiceOrchestrator(settings)
-    │
-    ├──► await self._orchestrator.initialize()
-    │    │
-    │    ├──► 初始化 HealthCheckService
-    │    ├──► 初始化 MetricsService
-    │    └──► _initialize_application_services()
-    │        │
-    │        ├──► hardware_service.initialize()
-    │        ├──► pose_service.initialize()
-    │        ├──► stream_service.initialize()
-    │        └──► pose_stream_handler 初始化
-    │
-    ├──► await self._orchestrator.start()
-    │    │
-    │    ├──► 启动核心服务
-    │    ├──► 启动应用服务
-    │    └──► 启动后台任务（健康检查、指标收集、流处理）
-    │
-    └──► self._running = True
+    └── _get_or_create_event_loop()
+        └── loop.run_until_complete(self._async_start())
+            ├── from src.config.settings import get_settings
+            ├── from src.services.orchestrator import ServiceOrchestrator
+            ├── settings = get_settings()                    # 获取配置
+            ├── self._orchestrator = ServiceOrchestrator(settings)
+            ├── await self._orchestrator.initialize()        # 初始化服务
+            │   ├── await health_service.initialize()
+            │   ├── await metrics_service.initialize()
+            │   └── await _initialize_application_services()
+            │       ├── await hardware_service.initialize()
+            │       ├── await pose_service.initialize()
+            │       ├── await stream_service.initialize()
+            │       └── pose_stream_handler = PoseStreamHandler(...)
+            ├── await self._orchestrator.start()             # 启动服务
+            │   ├── await health_service.start()
+            │   ├── await metrics_service.start()
+            │   ├── await _start_application_services()
+            │   └── await _start_background_tasks()
+            └── self._running = True
 ```
 
 #### 3.1.2 姿态数据获取流程
 
 ```
 WiFiDensePose.get_latest_poses()
-    │
-    ├──► 检查 _orchestrator 是否为 None
-    │    是 → 返回 []
-    │
-    ├──► _get_or_create_event_loop()
-    │
-    └──► loop.run_until_complete(_fetch_poses())
-         │
-         ├──► pose_svc = self._orchestrator.pose_service
-         │
-         ├──► 检查 pose_svc 是否存在且有 get_latest 方法
-         │    否 → 返回 []
-         │
-         └──► await pose_svc.get_latest()
-              │
-              └──► 返回姿态列表或空列表
+    └── _get_or_create_event_loop()
+        └── loop.run_until_complete(self._fetch_poses())
+            ├── pose_svc = self._orchestrator.pose_service
+            └── return await pose_svc.get_latest()
+                └── 实际从 pose_service 获取处理后的姿态数据
+```
+
+#### 3.1.3 系统关闭流程
+
+```
+WiFiDensePose.stop()
+    └── _get_or_create_event_loop()
+        └── loop.run_until_complete(self._orchestrator.shutdown())
+            ├── 取消后台任务
+            ├── await pose_stream_handler.shutdown()
+            ├── await connection_manager.shutdown()
+            ├── await _shutdown_application_services()
+            └── await health_service.shutdown()
 ```
 
 ### 3.2 数据结构
 
-#### 3.2.1 WiFiDensePose 类属性
+#### 3.2.1 WiFiDensePose 实例状态
 
 ```python
-class WiFiDensePose:
-    host: str              # 服务器主机地址 (默认 "0.0.0.0")
-    port: int              # 服务器端口 (默认 3000)
-    _config: dict          # 额外配置参数
-    _orchestrator: ServiceOrchestrator | None  # 服务编排器实例
-    _server_task: Any      # 服务器任务（预留）
-    _poses: list           # 姿态缓存（当前未使用）
-    _running: bool         # 运行状态标志
+{
+    "host": str,                    # 服务器主机地址 (默认 "0.0.0.0")
+    "port": int,                    # 服务器端口 (默认 3000)
+    "_config": dict,                # 额外配置参数
+    "_orchestrator": ServiceOrchestrator | None,  # 服务编排器实例
+    "_server_task": Any | None,     # 服务器任务引用
+    "_poses": list,                 # 姿态数据缓存
+    "_running": bool                # 运行状态标志
+}
 ```
 
-#### 3.2.2 返回的姿态数据结构
-
-通过 `get_latest_poses()` 返回的数据结构由 `PoseService` 定义，典型格式：
+#### 3.2.2 姿态数据格式（由 PoseService 返回）
 
 ```python
-[
-    {
-        "person_id": 0,
-        "confidence": 0.85,
-        "keypoints": [
-            {"name": "nose", "x": 0.5, "y": 0.3, "confidence": 0.9},
-            {"name": "left_shoulder", "x": 0.4, "y": 0.5, "confidence": 0.85},
-            # ... 17个关键点
-        ],
-        "bounding_box": {"x": 0.3, "y": 0.2, "width": 0.4, "height": 0.6},
-        "activity": "standing",
-        "timestamp": "2026-04-05T08:30:00"
-    }
-]
+# 来自 v1/src/services/pose_service.py 的 _parse_pose_outputs 方法
+{
+    "person_id": int,               # 人员唯一标识
+    "confidence": float,            # 检测置信度 (0.0-1.0)
+    "keypoints": [                  # 17个COCO格式关键点
+        {"name": "nose", "x": float, "y": float, "confidence": float},
+        {"name": "left_eye", ...},
+        # ... 共17个关键点
+    ],
+    "bounding_box": {               # 边界框
+        "x": float, "y": float,
+        "width": float, "height": float
+    },
+    "activity": str,                # 活动类型 (walking/standing/sitting/lying)
+    "timestamp": str                # ISO格式时间戳
+}
 ```
 
 ### 3.3 协议与接口
 
-#### 3.3.1 对外暴露的公共 API
+#### 3.3.1 依赖的底层接口契约
+
+| 组件 | 关键方法 | 契约说明 |
+|------|----------|----------|
+| `ServiceOrchestrator` | `initialize()` / `start()` / `shutdown()` | 生命周期管理 |
+| `ServiceOrchestrator` | `pose_service` (属性) | 必须提供 get_latest() 方法 |
+| `PoseService` | `get_latest()` | 返回姿态数据列表的异步方法 |
+| `Settings` | 通过 `get_settings()` 获取 | Pydantic 配置模型 |
+
+#### 3.3.2 异常处理策略
 
 ```python
-__all__ = ["WiFiDensePose", "__version__"]
-```
+# _async_start 中的导入错误处理（第66-73行）
+except ImportError:
+    raise ImportError(
+        "Core dependencies not found. Make sure you installed "
+        "from the repository root:\n"
+        "  cd wifi-densepose && pip install -e .\n"
+        "Or install the v1 package:\n"
+        "  cd wifi-densepose/v1 && pip install -e ."
+    )
 
-| 接口 | 类型 | 说明 |
-|------|------|------|
-| `WiFiDensePose` | Class | 主 facade 类 |
-| `__version__` | str | 包版本字符串 |
-
-#### 3.3.2 WiFiDensePose 类接口规范
-
-```python
-class WiFiDensePose:
-    def __init__(self, host: str = "0.0.0.0", port: int = 3000, **kwargs) -> None
-    def start(self) -> None                           # 同步启动
-    def stop(self) -> None                            # 同步停止
-    def get_latest_poses(self) -> list[dict]          # 获取最新姿态
-    def __enter__(self) -> "WiFiDensePose"            # 上下文进入
-    def __exit__(self, *exc) -> None                  # 上下文退出
-    @staticmethod
-    def version() -> str                              # 获取版本
-```
-
-### 3.4 命令与入口点
-
-#### 3.4.1 pyproject.toml 中的项目入口
-
-```toml
-[project.scripts]
-wifi-densepose = "src.cli:cli"
-wdp = "src.cli:cli"
-```
-
-这些 CLI 命令与 `wifi_densepose` 包是独立的入口，本文件提供的是编程式 API。
-
-#### 3.4.2 安装方式
-
-```bash
-# 方式1: 从仓库根目录安装
-pip install -e .
-
-# 方式2: 从 v1 子目录安装
-pip install -e ./v1
+# get_latest_poses 中的容错处理（第87-95行）
+if self._orchestrator is None:
+    return []
+try:
+    ...
+    return loop.run_until_complete(self._fetch_poses())
+except Exception:
+    return []
 ```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 直接依赖的文件
+### 4.1 直接依赖文件
 
-| 文件路径 | 导入内容 | 用途 |
-|----------|----------|------|
-| `v1/src/config/settings.py` | `get_settings`, `Settings` | 配置管理 |
-| `v1/src/services/orchestrator.py` | `ServiceOrchestrator` | 服务生命周期编排 |
-| `v1/src/services/pose_service.py` | `PoseService` (通过 orchestrator) | 姿态估计服务 |
+| 文件路径 | 用途 | 关键导入 |
+|----------|------|----------|
+| `wifi_densepose/__init__.py` | **本文件** | - |
+| `v1/src/config/settings.py` | 配置管理 | `get_settings()` |
+| `v1/src/services/orchestrator.py` | 服务编排 | `ServiceOrchestrator` |
+| `v1/src/services/pose_service.py` | 姿态估计服务 | `PoseService.get_latest()` |
 
 ### 4.2 间接依赖链
 
 ```
 wifi_densepose/__init__.py
-    │
-    ├──► v1/src/services/orchestrator.py
-    │    │
-    │    ├──► v1/src/config/settings.py
-    │    ├──► v1/src/services/health_check.py
-    │    ├──► v1/src/services/metrics.py
-    │    ├──► v1/src/api/dependencies.py
-    │    │    │
-    │    │    ├──► v1/src/services/pose_service.py
-    │    │    ├──► v1/src/services/stream_service.py
-    │    │    └──► v1/src/services/hardware_service.py
-    │    │
-    │    ├──► v1/src/api/websocket/connection_manager.py
-    │    └──► v1/src/api/websocket/pose_stream.py
-    │
-    └──► (通过 pose_service)
-         └──► v1/src/core/csi_processor.py
-         └──► v1/src/core/phase_sanitizer.py
-         └──► v1/src/models/densepose_head.py
-         └──► v1/src/models/modality_translation.py
+├── v1/src/services/orchestrator.py
+│   ├── v1/src/config/settings.py
+│   ├── v1/src/services/health_check.py
+│   ├── v1/src/services/metrics.py
+│   ├── v1/src/api/dependencies.py
+│   │   ├── v1/src/services/pose_service.py
+│   │   │   ├── v1/src/core/csi_processor.py
+│   │   │   ├── v1/src/core/phase_sanitizer.py
+│   │   │   ├── v1/src/models/densepose_head.py
+│   │   │   └── v1/src/models/modality_translation.py
+│   │   ├── v1/src/services/stream_service.py
+│   │   └── v1/src/services/hardware_service.py
+│   │       └── v1/src/core/router_interface.py
+│   └── v1/src/api/websocket/connection_manager.py
 ```
 
-### 4.3 配置依赖
+### 4.3 测试相关文件
 
-```
-pyproject.toml
-    │
-    ├──► 定义包元数据 (name="wifi-densepose", version="1.2.0")
-    ├──► 定义入口点 scripts
-    └──► 定义依赖列表
-
-v1/src/config/settings.py
-    │
-    ├──► 从环境变量/.env 加载配置
-    ├──► 数据库、Redis、硬件、CSI 处理等配置
-    └──► 被 ServiceOrchestrator 使用
-```
-
-### 4.4 测试相关文件
-
-| 测试文件 | 测试范围 |
+| 文件路径 | 测试类型 |
 |----------|----------|
+| `v1/tests/integration/test_pose_pipeline.py` | 姿态管道集成测试 |
 | `v1/tests/integration/test_full_system_integration.py` | 完整系统集成测试 |
-| `v1/tests/integration/test_pose_pipeline.py` | 姿态管道测试 |
 | `v1/tests/unit/test_csi_processor.py` | CSI 处理器单元测试 |
-| `v1/tests/unit/test_densepose_head.py` | DensePose 模型测试 |
+| `v1/tests/unit/test_densepose_head.py` | DensePose 模型单元测试 |
+
+### 4.4 关键代码行引用
+
+```python
+# wifi_densepose/__init__.py 关键行
+
+# 版本定义
+14: __version__ = "1.2.0"
+
+# 路径注入
+22-24: _v1_src 路径处理，确保可以导入 v1/src 模块
+
+# 类定义
+27-123: class WiFiDensePose
+
+# 同步启动接口
+48-53: def start(self) - 阻塞式启动
+
+# 异步启动实现
+55-73: async def _async_start(self) - 实际初始化逻辑
+
+# 同步停止接口
+75-83: def stop(self)
+
+# 姿态数据获取
+85-96: def get_latest_poses(self)
+97-104: async def _fetch_poses(self)
+
+# 上下文管理器支持
+110-115: __enter__ / __exit__
+
+# 事件循环工具
+126-134: _get_or_create_event_loop()
+
+# 公开 API
+137: __all__ = ["WiFiDensePose", "__version__"]
+```
 
 ---
 
@@ -369,47 +322,45 @@ v1/src/config/settings.py
 
 | 模块 | 用途 |
 |------|------|
-| `sys` | 路径操作 (`sys.path.insert`) |
-| `os` | 文件系统检查 (`os.path.isdir`) |
+| `sys` | 路径修改 (`sys.path.insert`) |
+| `os` | 文件系统操作 (`os.path.join`, `os.path.isdir`) |
 | `logging` | 日志记录 (`logging.getLogger`) |
-| `asyncio` | 异步运行时（动态导入） |
+| `asyncio` | 异步事件循环管理 |
 
-### 5.2 内部包依赖
+### 5.2 第三方依赖
+
+| 包 | 版本要求 | 用途 |
+|----|----------|------|
+| `fastapi` | >=0.104.0 | Web API 框架（底层服务使用） |
+| `pydantic` | >=2.5.0 | 配置验证（Settings） |
+| `pydantic-settings` | >=2.1.0 | 环境变量配置 |
+| `torch` | >=2.1.0 | 神经网络推理 |
+| `numpy` | >=1.24.0 | 数值计算 |
+| `scipy` | >=1.11.0 | 信号处理 |
+
+### 5.3 项目内部依赖
 
 ```python
-# 动态导入（在方法内部导入，避免循环依赖）
+# 运行时动态导入（在 _async_start 中）
 from src.config.settings import get_settings
 from src.services.orchestrator import ServiceOrchestrator
+
+# 运行时动态导入（在 _fetch_poses 中通过 pose_service 链式调用）
+# - src.services.pose_service.PoseService
+# - src.core.csi_processor.CSIProcessor
+# - src.models.densepose_head.DensePoseHead
+# - src.models.modality_translation.ModalityTranslationNetwork
 ```
-
-**注意**: 这些导入是在方法内部执行的（延迟导入），而不是在模块顶层。这确保了：
-1. 包可以在不完全配置的环境中导入
-2. 避免导入时的循环依赖问题
-3. 允许 v1 路径注入在导入前完成
-
-### 5.3 外部依赖（通过 v1 间接依赖）
-
-| 包 | 用途 |
-|----|------|
-| `fastapi` | Web API 框架 |
-| `uvicorn` | ASGI 服务器 |
-| `pydantic` | 配置验证 |
-| `sqlalchemy` | 数据库 ORM |
-| `torch` | 神经网络推理 |
-| `numpy` | 数值计算 |
-| `redis` | 缓存和消息队列 |
 
 ### 5.4 硬件交互
 
-通过 `ServiceOrchestrator` → `HardwareService` → `CSIExtractor` 链：
+通过 `HardwareService` 和 `CSIExtractor` 与以下硬件交互：
 
-```
-WiFiDensePose
-    └──► ServiceOrchestrator
-         └──► HardwareService
-              ├──► CSIData (来自 WiFi 路由器/ESP32)
-              └──► RouterInterface
-```
+| 硬件类型 | 接口 | 数据格式 |
+|----------|------|----------|
+| ESP32 | UDP / Serial | CSI 数据帧（文本或二进制） |
+| Atheros 路由器 | SSH | CSI 原始数据 |
+| 通用 WiFi 网卡 | 监控模式 | 802.11 帧 |
 
 ---
 
@@ -417,10 +368,27 @@ WiFiDensePose
 
 ### 6.1 已知风险
 
-#### 6.1.1 事件循环冲突风险
+#### 6.1.1 路径注入风险
 
 ```python
-# L126-134
+# 当前实现（第22-24行）
+_v1_src = os.path.join(os.path.dirname(os.path.dirname(__file__)), "v1")
+if os.path.isdir(_v1_src) and _v1_src not in sys.path:
+    sys.path.insert(0, _v1_src)
+```
+
+**风险**: 
+- 修改 `sys.path` 是全局操作，可能影响其他模块的导入行为
+- 如果用户同时安装了 `wifi-densepose` 包和从源码运行，可能导致导入冲突
+
+**建议**: 
+- 考虑使用 `importlib` 的自定义加载器替代直接修改 `sys.path`
+- 添加更严格的版本检查机制
+
+#### 6.1.2 事件循环管理风险
+
+```python
+# 当前实现（第126-134行）
 def _get_or_create_event_loop():
     try:
         return asyncio.get_event_loop()
@@ -430,163 +398,184 @@ def _get_or_create_event_loop():
         return loop
 ```
 
-**风险**: 在 Jupyter Notebook 或已运行事件循环的环境中，`get_event_loop()` 可能返回已关闭的循环，或 `run_until_complete()` 可能失败。
+**风险**:
+- 在 Jupyter Notebook 或某些异步环境中，可能产生事件循环冲突
+- `get_event_loop()` 在 Python 3.10+ 中已弃用，建议使用 `get_running_loop()`
 
-**缓解**: 当前实现捕获 `RuntimeError` 并创建新循环，但可能导致：
-- 多个循环并存
-- 任务调度混乱
-
-#### 6.1.2 静默失败风险
-
+**建议**:
 ```python
-# L85-96
-def get_latest_poses(self):
-    # ...
+# 改进版本
+def _get_or_create_event_loop():
     try:
-        # ...
-    except Exception:
-        return []  # 静默返回空列表
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        return loop
 ```
 
-**风险**: 任何异常都被捕获并返回空列表，用户无法区分：
-- 系统未检测到姿态
-- 系统发生错误
-
-#### 6.1.3 硬编码默认值风险
+#### 6.1.3 静默失败风险
 
 ```python
-# L35
-def __init__(self, host: str = "0.0.0.0", port: int = 3000, **kwargs):
+# get_latest_poses 中的异常处理（第94-95行）
+except Exception:
+    return []
 ```
 
-**风险**: 端口 3000 可能与用户其他服务冲突，且 `**kwargs` 被存储但未使用。
+**风险**:
+- 任何异常都返回空列表，调用方无法区分"无数据"和"系统错误"
+- 可能掩盖严重的运行时问题
 
-#### 6.1.4 版本不一致风险
+**建议**:
+- 提供详细的错误日志
+- 考虑返回包含错误信息的结果对象，或抛出特定异常
 
-```python
-# wifi_densepose/__init__.py L13
-__version__ = "1.2.0"
+### 6.2 边界情况
 
-# v1/src/__init__.py L32
-__version__ = "1.1.0"
-```
-
-**风险**: 两个版本号不一致，可能导致用户困惑。
-
-### 6.2 边界条件
-
-| 边界条件 | 行为 | 代码位置 |
-|----------|------|----------|
-| 未调用 `start()` 直接调用 `get_latest_poses()` | 返回空列表 | L87-88 |
-| `start()` 调用多次 | 每次重新初始化 orchestrator | L48-54 |
-| `stop()` 调用多次 | 静默执行，不抛异常 | L79 |
-| v1 目录不存在 | 路径注入跳过，导入可能失败 | L23 |
-| pose_service 无 `get_latest` 方法 | 返回空列表 | L100-101 |
+| 场景 | 当前行为 | 潜在问题 |
+|------|----------|----------|
+| `start()` 被调用两次 | 会重新初始化 orchestrator | 可能导致资源泄漏 |
+| `get_latest_poses()` 在 `start()` 前调用 | 返回空列表 | 符合预期但无警告 |
+| `stop()` 在 `start()` 前调用 | 调用 `orchestrator.shutdown()` 可能失败 | 需要空值检查 |
+| 异步事件循环已关闭 | 创建新的事件循环 | 可能与其他异步代码冲突 |
+| v1/src 目录不存在 | ImportError | 错误信息清晰 |
 
 ### 6.3 改进建议
 
-#### 6.3.1 增加状态暴露
+#### 6.3.1 状态管理增强
 
 ```python
-# 建议添加
-@property
-def is_running(self) -> bool:
-    return self._running
+# 建议添加状态枚举
+from enum import Enum, auto
 
-@property
-def is_initialized(self) -> bool:
-    return self._orchestrator is not None and self._orchestrator._initialized
+class SystemState(Enum):
+    IDLE = auto()
+    INITIALIZING = auto()
+    RUNNING = auto()
+    STOPPING = auto()
+    ERROR = auto()
+
+class WiFiDensePose:
+    def __init__(self, ...):
+        self._state = SystemState.IDLE
+        # ...
+    
+    @property
+    def state(self) -> SystemState:
+        return self._state
 ```
 
-#### 6.3.2 改进错误处理
+#### 6.3.2 配置验证增强
 
 ```python
-# 建议修改 get_latest_poses
-def get_latest_poses(self, raise_on_error: bool = False) -> list:
-    """Get latest poses.
+# 建议添加配置验证
+def start(self, timeout: float = 30.0):
+    """Start the sensing system with timeout.
     
     Args:
-        raise_on_error: If True, raise exception on error instead of returning empty list
+        timeout: Maximum seconds to wait for system ready
+        
+    Raises:
+        TimeoutError: If system not ready within timeout
+        RuntimeError: If system already running
     """
-    if self._orchestrator is None:
-        if raise_on_error:
-            raise RuntimeError("System not started. Call start() first.")
-        return []
-    # ...
+    if self._running:
+        raise RuntimeError("System is already running")
+    # ... 实现超时逻辑
 ```
 
-#### 6.3.3 统一版本管理
-
-建议从单一源读取版本：
+#### 6.3.3 健康检查接口
 
 ```python
-# 建议修改
-import importlib.metadata
-try:
-    __version__ = importlib.metadata.version("wifi-densepose")
-except importlib.metadata.PackageNotFoundError:
-    __version__ = "1.2.0"  # fallback
+# 建议添加健康检查
+async def health_check(self) -> dict:
+    """Check system health status.
+    
+    Returns:
+        {
+            "status": "healthy" | "degraded" | "unhealthy",
+            "services": {
+                "pose": "healthy" | "unavailable",
+                "hardware": "healthy" | "unavailable",
+                "stream": "healthy" | "unavailable"
+            },
+            "last_error": str | None
+        }
+    """
+    if not self._orchestrator:
+        return {"status": "unhealthy", "error": "Not initialized"}
+    return await self._orchestrator.get_service_status()
 ```
 
-#### 6.3.4 支持异步上下文管理器
+#### 6.3.4 类型注解完善
 
 ```python
-# 建议添加
-async def __aenter__(self):
-    await self._async_start()
-    return self
+# 当前 get_latest_poses 返回类型不明确
+# 建议添加完整类型注解
+from typing import TypedDict
 
-async def __aexit__(self, *exc):
-    await self._orchestrator.shutdown()
+class Keypoint(TypedDict):
+    name: str
+    x: float
+    y: float
+    confidence: float
+
+class Pose(TypedDict):
+    person_id: int
+    confidence: float
+    keypoints: list[Keypoint]
+    bounding_box: dict[str, float]
+    activity: str
+    timestamp: str
+
+def get_latest_poses(self) -> list[Pose]:
+    ...
 ```
 
-#### 6.3.5 配置验证
+### 6.4 性能考虑
 
-```python
-# 建议添加端口冲突检查
-def start(self):
-    import socket
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        sock.bind((self.host, self.port))
-        sock.close()
-    except socket.error:
-        raise RuntimeError(f"Port {self.port} is already in use")
-    # ...
-```
-
-### 6.4 测试建议
-
-| 测试场景 | 测试类型 | 验证点 |
-|----------|----------|--------|
-| 正常启动/停止 | 集成测试 | 服务正确初始化和关闭 |
-| 多次启动 | 单元测试 | 不重复初始化，状态正确 |
-| 未启动获取姿态 | 单元测试 | 返回空列表，不抛异常 |
-| 事件循环冲突 | 集成测试 | 在 Jupyter 环境正常工作 |
-| 路径注入 | 单元测试 | v1 路径正确添加到 sys.path |
-| 上下文管理器 | 单元测试 | `with` 语句正确进入/退出 |
+| 方面 | 当前状态 | 建议 |
+|------|----------|------|
+| 启动时间 | 依赖所有服务初始化 | 支持懒加载模式 |
+| 内存使用 | 全服务常驻内存 | 支持按需启动服务 |
+| 并发处理 | 单事件循环 | 支持多工作进程 |
+| 数据缓存 | 无显式缓存 | 添加姿态数据缓存 |
 
 ---
 
 ## 7. 附录
 
-### 7.1 代码行统计
+### 7.1 相关文档索引
 
-- 总行数: 137 行
-- 文档字符串: 11 行
-- 空行: 约 30 行
-- 实际代码: 约 96 行
+- `v1/docs/user_guide.md` - 用户指南，包含 WiFiDensePose 使用示例
+- `v1/docs/api_reference.md` - API 参考文档
+- `v1/docs/developer/architecture-overview.md` - 架构概述
+- `README.md` - 项目 README，包含 Quick Start
 
 ### 7.2 变更历史
 
-| 版本 | 变更 |
-|------|------|
-| 1.2.0 | 当前版本，添加 WiFiDensePose facade 类 |
-| 1.1.0 | v1 包版本 |
+| 版本 | 变更 | 日期 |
+|------|------|------|
+| 1.2.0 | 当前版本 | - |
+| 1.0.0 | 初始版本 | - |
 
-### 7.3 相关文档
+### 7.3 调试技巧
 
-- `README.md` - 项目主文档，包含 Quick Start
-- `v1/docs/user_guide.md` - 详细用户指南
-- `v1/src/services/orchestrator.py` - 服务编排器实现
-- `v1/src/config/settings.py` - 配置系统实现
+```python
+# 启用详细日志
+import logging
+logging.basicConfig(level=logging.DEBUG)
+
+# 检查导入路径
+import sys
+print(sys.path)
+
+# 验证 v1 模块可访问
+from src.config.settings import get_settings
+settings = get_settings()
+print(settings.dict())
+```
+
+---
+
+*文档结束*

@@ -69,6 +69,30 @@ void power_mgmt_stats(uint32_t *active_ms, uint32_t *sleep_ms, uint32_t *wake_co
 #include "esp_err.h"    // ESP-IDF 错误码
 ```
 
+### 3.3 接口契约与调用时序
+
+该头文件本身不持有状态，但它通过两个函数签名把 `power_mgmt.c` 的状态机暴露给上层：
+
+1. `power_mgmt_init(uint8_t duty_cycle_pct)`
+   - 由启动路径调用一次
+   - 调用者负责传入已经过 NVS/默认值裁剪的 duty cycle
+   - 失败时通过 `esp_err_t` 让调用方决定是否降级为常开模式
+2. `power_mgmt_stats(uint32_t *active_ms, uint32_t *sleep_ms, uint32_t *wake_count)`
+   - 由运行期诊断或遥测路径调用
+   - 三个输出指针允许部分为 `NULL`，说明实现侧必须逐项判空写回
+
+从接口形式看，这个模块是典型的“初始化 + 只读统计”模式，没有暴露运行时改参、停机或回调注册接口。它把复杂度留在 `.c` 实现文件里，把头文件保持成极小而稳定的 ABI 面。
+
+### 3.4 与固件主流程的集成位置
+
+根据注释和命名，`power_mgmt.h` 主要服务于电池供电 CSI 节点的 burst 采样模式：
+
+- 采集窗口内保持活跃，保证 WiFi CSI 抓取不中断
+- 窗口外允许 light sleep，降低节点平均功耗
+- 统计接口给运维或实验脚本回收 active/sleep 占比，反推占空比设置是否合理
+
+因此它不是一个通用 PM 框架，而是围绕“CSI 节点续航”这个单一目标做的窄接口封装。
+
 ---
 
 ## 四、关键代码路径与文件引用

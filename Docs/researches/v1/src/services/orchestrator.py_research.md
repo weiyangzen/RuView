@@ -2,60 +2,85 @@
 
 ## 场景与职责
 
-`ServiceOrchestrator` 是 WiFi-DensePose 系统的核心编排组件，负责管理所有服务的生命周期（初始化、启动、停止、重启），协调后台任务的执行，并提供统一的服务状态查询接口。该服务是系统的"总指挥"，确保各组件按正确顺序启动和关闭，维护系统整体的稳定性和一致性。
+`ServiceOrchestrator` 是 WiFi-DensePose 系统的核心服务编排器，负责管理所有应用服务的生命周期。作为系统的"大脑"，它协调核心服务（健康检查、指标）和应用服务（硬件、姿态、流）的初始化、启动、停止和监控，确保服务按正确顺序启动和优雅关闭。
 
-### 核心职责
-1. **服务生命周期管理**: 控制所有服务的初始化、启动、停止、重启流程
-2. **依赖顺序管理**: 确保服务按正确顺序启动（如 Hardware → Pose → Stream）
-3. **后台任务调度**: 管理健康检查循环、指标采集循环等后台任务
-4. **服务注册与发现**: 维护服务注册表，支持动态服务查询
-5. **优雅关闭**: 确保服务按正确顺序关闭，避免资源泄漏
+**核心职责：**
+- 服务生命周期管理（初始化、启动、停止）
+- 后台任务调度与监控
+- 服务依赖协调
+- 优雅关闭与资源清理
+- 服务状态查询与指标聚合
 
 ## 功能点目的
 
-### 1. 服务分层架构
+### 1. 服务分层管理
+
+将服务分为核心层和应用层，确保依赖顺序：
+
 ```
-Core Services (核心服务)
+核心层服务（先启动）
 ├── HealthCheckService    # 健康检查
-└── MetricsService        # 指标采集
+└── MetricsService        # 指标收集
 
-Application Services (应用服务)
+应用层服务（依赖核心层）
 ├── HardwareService       # 硬件接口
-├── PoseService          # 姿态估计
-├── StreamService        # 流服务
-└── PoseStreamHandler    # 姿态流处理器
-
-Infrastructure (基础设施)
-└── ConnectionManager    # WebSocket 连接管理
+├── PoseService           # 姿态估计
+├── StreamService         # 流处理
+└── PoseStreamHandler     # 姿态流处理器
 ```
 
-### 2. 生命周期状态机
-```
-UNINITIALIZED → INITIALIZING → INITIALIZED → STARTING → STARTED
-                                              ↓
-STOPPING → STOPPED ← SHUTTING_DOWN ← RUNNING
+### 2. 后台任务管理
+
+启动两类后台任务：
+
+| 任务 | 间隔 | 职责 |
+|------|------|------|
+| 健康检查循环 | `settings.health_check_interval` (默认 30s) | 定期执行健康检查 |
+| 指标收集循环 | 60s | 定期收集系统指标 |
+
+### 3. 上下文管理器支持
+
+提供异步上下文管理器，简化服务生命周期管理：
+
+```python
+async with orchestrator.service_context():
+    # 服务已初始化并启动
+    await run_application()
+# 退出时自动关闭所有服务
 ```
 
-### 3. 后台任务管理
-- **健康检查循环**: 定期执行系统健康检查
-- **指标采集循环**: 定期采集系统和应用指标
-- **姿态流推送**: 实时推送姿态数据到 WebSocket 客户端
+### 4. 服务操作接口
+
+提供统一的服务管理接口：
+
+```python
+# 重启单个服务
+await orchestrator.restart_service("hardware")
+
+# 重置所有服务
+await orchestrator.reset_services()
+
+# 获取服务状态
+status = await orchestrator.get_service_status()
+
+# 获取服务指标
+metrics = await orchestrator.get_service_metrics()
+```
 
 ## 具体技术实现
 
-### 关键数据结构
+### 核心数据结构
 
 ```python
-# 行 27-42: ServiceOrchestrator 初始化
 class ServiceOrchestrator:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self._services: Dict[str, Any] = {}        # 服务注册表
-        self._background_tasks: List[asyncio.Task] = []  # 后台任务列表
+        self._services: Dict[str, Any] = {}           # 服务注册表
+        self._background_tasks: List[asyncio.Task] = []  # 后台任务
         self._initialized = False
         self._started = False
         
-        # 核心服务（立即初始化）
+        # 核心服务
         self.health_service = HealthCheckService(settings)
         self.metrics_service = MetricsService(settings)
         
@@ -66,103 +91,88 @@ class ServiceOrchestrator:
         self.pose_stream_handler = None
 ```
 
-### 核心流程
+### 关键流程
 
-#### 1. 初始化流程（`initialize()`，行 44-77）
-```python
-async def initialize(self):
-    if self._initialized:
-        return  # 幂等性检查
-    
-    logger.info("Initializing services...")
-    
-    # 1. 初始化核心服务
-    await self.health_service.initialize()
-    await self.metrics_service.initialize()
-    
-    # 2. 初始化应用服务
-    await self._initialize_application_services()
-    
-    # 3. 注册所有服务
-    self._services = {
-        'health': self.health_service,
-        'metrics': self.metrics_service,
-        'hardware': self.hardware_service,
-        'pose': self.pose_service,
-        'stream': self.stream_service,
-        'pose_stream_handler': self.pose_stream_handler,
-        'connection_manager': connection_manager
-    }
-    
-    self._initialized = True
+#### 1. 初始化流程
+
+```
+initialize()
+├── 初始化核心服务
+│   ├── health_service.initialize()
+│   └── metrics_service.initialize()
+├── 初始化应用服务
+│   └── _initialize_application_services()
+│       ├── hardware_service = get_hardware_service()
+│       │   └── hardware_service.initialize()
+│       ├── pose_service = get_pose_service()
+│       │   └── pose_service.initialize()
+│       ├── stream_service = get_stream_service()
+│       │   └── stream_service.initialize()
+│       └── pose_stream_handler = PoseStreamHandler(...)
+├── 注册到服务字典
+│   └── _services = {
+│       'health': health_service,
+│       'metrics': metrics_service,
+│       'hardware': hardware_service,
+│       'pose': pose_service,
+│       'stream': stream_service,
+│       'pose_stream_handler': pose_stream_handler,
+│       'connection_manager': connection_manager
+│   }
+└── _initialized = True
 ```
 
-#### 2. 应用服务初始化（`_initialize_application_services()`，行 79-107）
-```python
-async def _initialize_application_services(self):
-    # 1. 硬件服务（数据输入层）
-    self.hardware_service = get_hardware_service()
-    await self.hardware_service.initialize()
-    
-    # 2. 姿态服务（处理层）
-    self.pose_service = get_pose_service()
-    await self.pose_service.initialize()
-    
-    # 3. 流服务（输出层）
-    self.stream_service = get_stream_service()
-    await self.stream_service.initialize()
-    
-    # 4. 姿态流处理器（组合服务）
-    self.pose_stream_handler = PoseStreamHandler(
-        connection_manager=connection_manager,
-        pose_service=self.pose_service,
-        stream_service=self.stream_service
-    )
+#### 2. 启动流程
+
+```
+start()
+├── 检查初始化状态
+│   └── 未初始化则调用 initialize()
+├── 启动核心服务
+│   ├── health_service.start()
+│   └── metrics_service.start()
+├── 启动应用服务
+│   └── _start_application_services()
+│       ├── hardware_service.start()
+│       ├── pose_service.start()
+│       └── stream_service.start()
+├── 启动后台任务
+│   └── _start_background_tasks()
+│       ├── 健康检查任务（如果 interval > 0）
+│       │   └── _health_check_loop()
+│       ├── 指标收集任务（如果 enabled）
+│       │   └── _metrics_collection_loop()
+│       └── 启动姿态流（如果 enabled）
+│           └── pose_stream_handler.start_streaming()
+└── _started = True
 ```
 
-#### 3. 启动流程（`start()`，行 109-137）
-```python
-async def start(self):
-    if not self._initialized:
-        await self.initialize()
-    
-    if self._started:
-        return  # 幂等性检查
-    
-    # 1. 启动核心服务
-    await self.health_service.start()
-    await self.metrics_service.start()
-    
-    # 2. 启动应用服务
-    await self._start_application_services()
-    
-    # 3. 启动后台任务
-    await self._start_background_tasks()
-    
-    self._started = True
+#### 3. 关闭流程
+
+```
+shutdown()
+├── 取消所有后台任务
+│   ├── task.cancel()
+│   └── await asyncio.gather(*tasks, return_exceptions=True)
+├── 停止姿态流
+│   └── pose_stream_handler.shutdown()
+├── 关闭连接管理器
+│   └── connection_manager.shutdown()
+├── 关闭应用服务（逆序）
+│   ├── stream_service.shutdown()
+│   ├── pose_service.shutdown()
+│   └── hardware_service.shutdown()
+├── 关闭核心服务
+│   ├── health_service.shutdown()
+│   └── metrics_service.shutdown()
+└── 重置状态标志
+    ├── _started = False
+    └── _initialized = False
 ```
 
-#### 4. 后台任务启动（`_start_background_tasks()`，行 160-181）
-```python
-async def _start_background_tasks(self):
-    # 1. 健康检查循环（条件启动）
-    if self.settings.health_check_interval > 0:
-        task = asyncio.create_task(self._health_check_loop())
-        self._background_tasks.append(task)
-    
-    # 2. 指标采集循环（条件启动）
-    if self.settings.metrics_enabled:
-        task = asyncio.create_task(self._metrics_collection_loop())
-        self._background_tasks.append(task)
-    
-    # 3. 姿态流推送（条件启动）
-    if self.settings.enable_real_time_processing:
-        await self.pose_stream_handler.start_streaming()
-```
+#### 4. 后台任务循环
 
-#### 5. 后台任务循环
-
-**健康检查循环**（`_health_check_loop()`，行 183-196）:
+**健康检查循环：**
 ```python
 async def _health_check_loop(self):
     while True:
@@ -176,13 +186,13 @@ async def _health_check_loop(self):
             await asyncio.sleep(self.settings.health_check_interval)
 ```
 
-**指标采集循环**（`_metrics_collection_loop()`，行 198-211）:
+**指标收集循环：**
 ```python
 async def _metrics_collection_loop(self):
     while True:
         try:
             await self.metrics_service.collect_metrics()
-            await asyncio.sleep(60)  # 每分钟采集一次
+            await asyncio.sleep(60)  # 每分钟收集一次
         except asyncio.CancelledError:
             break
         except Exception as e:
@@ -190,294 +200,317 @@ async def _metrics_collection_loop(self):
             await asyncio.sleep(60)
 ```
 
-#### 6. 优雅关闭流程（`shutdown()`，行 213-247）
-```python
-async def shutdown(self):
-    logger.info("Shutting down services...")
-    
-    # 1. 取消所有后台任务
-    for task in self._background_tasks:
-        if not task.done():
-            task.cancel()
-    await asyncio.gather(*self._background_tasks, return_exceptions=True)
-    
-    # 2. 停止姿态流推送
-    if self.pose_stream_handler:
-        await self.pose_stream_handler.shutdown()
-    
-    # 3. 关闭连接管理器
-    await connection_manager.shutdown()
-    
-    # 4. 关闭应用服务（逆序）
-    await self._shutdown_application_services()
-    
-    # 5. 关闭核心服务
-    await self.health_service.shutdown()
-    await self.metrics_service.shutdown()
-```
+### 服务重启实现
 
-#### 7. 应用服务关闭（`_shutdown_application_services()`，行 249-265）
-```python
-async def _shutdown_application_services(self):
-    # 逆序关闭：Stream → Pose → Hardware
-    if self.stream_service:
-        await self.stream_service.shutdown()
-    
-    if self.pose_service:
-        await self.pose_service.shutdown()
-    
-    if self.hardware_service:
-        await self.hardware_service.shutdown()
-```
-
-### 服务管理操作
-
-#### 服务重启（`restart_service()`，行 267-294）
 ```python
 async def restart_service(self, service_name: str):
     service = self._services.get(service_name)
     if not service:
         raise ValueError(f"Service not found: {service_name}")
     
-    # 1. 停止服务
+    # 停止服务
     if hasattr(service, 'stop'):
         await service.stop()
     elif hasattr(service, 'shutdown'):
         await service.shutdown()
     
-    # 2. 重新初始化
+    # 重新初始化
     if hasattr(service, 'initialize'):
         await service.initialize()
     
-    # 3. 启动服务
+    # 启动服务
     if hasattr(service, 'start'):
         await service.start()
 ```
 
-#### 服务重置（`reset_services()`，行 296-318）
-```python
-async def reset_services(self):
-    # 重置各服务状态
-    if self.hardware_service:
-        await self.hardware_service.reset()
-    if self.pose_service:
-        await self.pose_service.reset()
-    if self.stream_service:
-        await self.stream_service.reset()
-    
-    # 重置连接管理器
-    await connection_manager.reset()
-```
-
-### 上下文管理器支持（行 387-395）
-```python
-@asynccontextmanager
-async def service_context(self):
-    """Context manager for service lifecycle."""
-    try:
-        await self.initialize()
-        await self.start()
-        yield self
-    finally:
-        await self.shutdown()
-```
-
-使用示例:
-```python
-async with orchestrator.service_context():
-    # 服务已启动，执行业务逻辑
-    pass
-# 自动关闭服务
-```
-
 ## 关键代码路径与文件引用
 
-### 内部依赖
+### 依赖关系
+
 ```
 orchestrator.py
 ├── src.config.settings.Settings
 ├── src.services.health_check.HealthCheckService
 ├── src.services.metrics.MetricsService
-├── src.api.dependencies.get_hardware_service
-├── src.api.dependencies.get_pose_service
-├── src.api.dependencies.get_stream_service
+├── src.api.dependencies
+│   ├── get_hardware_service
+│   ├── get_pose_service
+│   └── get_stream_service
 ├── src.api.websocket.connection_manager
+│   └── connection_manager
 └── src.api.websocket.pose_stream.PoseStreamHandler
 ```
 
-### 被调用路径
-```
-src/main.py (推测)
-└── 应用入口创建 ServiceOrchestrator 并启动
+### 被调用方
 
-src/api/routes/system.py (推测)
-└── 系统管理端点调用 restart_service, reset_services
-```
+| 模块 | 用途 |
+|------|------|
+| `src/main.py` | 应用启动入口 |
+| `src/api/routes/system.py` | 系统管理 API |
+| `src/api/lifespan.py` | FastAPI 生命周期管理 |
 
-### 服务启动顺序
+### 关键方法清单
 
-| 顺序 | 阶段 | 服务/任务 | 依赖 |
-|-----|------|----------|------|
-| 1 | 核心初始化 | HealthCheckService | 无 |
-| 2 | 核心初始化 | MetricsService | 无 |
-| 3 | 应用初始化 | HardwareService | 无 |
-| 4 | 应用初始化 | PoseService | HardwareService |
-| 5 | 应用初始化 | StreamService | 无 |
-| 6 | 应用初始化 | PoseStreamHandler | PoseService, StreamService |
-| 7 | 核心启动 | HealthCheckService | 初始化完成 |
-| 8 | 核心启动 | MetricsService | 初始化完成 |
-| 9 | 应用启动 | HardwareService | 初始化完成 |
-| 10 | 应用启动 | PoseService | 初始化完成 |
-| 11 | 应用启动 | StreamService | 初始化完成 |
-| 12 | 后台任务 | Health Check Loop | HealthCheckService |
-| 13 | 后台任务 | Metrics Collection Loop | MetricsService |
-| 14 | 后台任务 | Pose Streaming | PoseStreamHandler |
+| 方法 | 行号 | 职责 |
+|------|------|------|
+| `__init__` | 27 | 初始化服务引用和状态标志 |
+| `initialize` | 44 | 初始化所有服务 |
+| `_initialize_application_services` | 79 | 初始化应用层服务 |
+| `start` | 109 | 启动所有服务和后台任务 |
+| `_start_application_services` | 139 | 启动应用层服务 |
+| `_start_background_tasks` | 160 | 启动后台任务循环 |
+| `_health_check_loop` | 183 | 健康检查后台循环 |
+| `_metrics_collection_loop` | 198 | 指标收集后台循环 |
+| `shutdown` | 213 | 优雅关闭所有服务 |
+| `_shutdown_application_services` | 249 | 关闭应用层服务 |
+| `restart_service` | 267 | 重启单个服务 |
+| `reset_services` | 296 | 重置所有服务状态 |
+| `get_service_status` | 320 | 获取所有服务状态 |
+| `get_service_metrics` | 335 | 获取所有服务指标 |
+| `get_service_info` | 351 | 获取服务信息 |
+| `service_context` | 387 | 异步上下文管理器 |
 
 ## 依赖与外部交互
 
-### 配置依赖
-
-| 配置项 | 来源 | 用途 |
-|-------|------|------|
-| `health_check_interval` | `Settings` | 健康检查间隔 |
-| `metrics_enabled` | `Settings` | 是否启用指标采集 |
-| `enable_real_time_processing` | `Settings` | 是否启用实时处理/流推送 |
-
-### 服务接口契约
-
-各服务需实现以下接口以支持编排：
+### 依赖注入系统交互
 
 ```python
-class ServiceProtocol(Protocol):
-    async def initialize(self) -> None: ...
-    async def start(self) -> None: ...
-    async def stop(self) -> None: ...  # 或 shutdown
-    async def reset(self) -> None: ...  # 可选
-    async def get_status(self) -> Dict[str, Any]: ...
+from src.api.dependencies import (
+    get_hardware_service,
+    get_pose_service,
+    get_stream_service
+)
+
+# 延迟获取服务实例（单例模式）
+self.hardware_service = get_hardware_service()
+self.pose_service = get_pose_service()
+self.stream_service = get_stream_service()
+```
+
+### WebSocket 组件交互
+
+```python
+from src.api.websocket.connection_manager import connection_manager
+from src.api.websocket.pose_stream import PoseStreamHandler
+
+# 创建姿态流处理器
+self.pose_stream_handler = PoseStreamHandler(
+    connection_manager=connection_manager,
+    pose_service=self.pose_service,
+    stream_service=self.stream_service
+)
+
+# 关闭时清理
+await connection_manager.shutdown()
+await self.pose_stream_handler.shutdown()
+```
+
+### 服务状态查询
+
+```python
+async def get_service_status(self) -> Dict[str, Any]:
+    status = {}
+    for name, service in self._services.items():
+        try:
+            if hasattr(service, 'get_status'):
+                status[name] = await service.get_status()
+            else:
+                status[name] = {"status": "unknown"}
+        except Exception as e:
+            status[name] = {"status": "error", "error": str(e)}
+    return status
 ```
 
 ## 风险、边界与改进建议
 
-### 当前风险
+### 潜在风险
 
-#### 1. **启动失败级联**
-- **风险**: 若 HardwareService 初始化失败，整个系统启动失败
-- **当前缓解**: 启动异常时调用 `shutdown()` 清理已初始化资源
-- **建议**: 支持"优雅降级"模式，非核心服务失败时继续启动
+1. **启动顺序依赖**
+   - 应用服务依赖核心服务，但代码中无显式依赖检查
+   - 建议：添加依赖图验证，确保启动顺序正确
 
-#### 2. **后台任务泄漏**
-- **风险**: 若 `restart_service` 中停止服务时后台任务未正确取消，可能导致重复任务
-- **当前**: 后台任务由 Orchestrator 统一管理，服务重启不涉及任务管理
-- **建议**: 明确服务级后台任务的生命周期归属
+2. **后台任务异常处理**
+   - 异常仅记录日志，任务继续运行
+   - 可能导致无限错误循环
+   - 建议：添加指数退避和熔断机制
 
-#### 3. **循环依赖风险**
-- **风险**: `pose_stream_handler` 依赖 `pose_service` 和 `stream_service`，若后者依赖前者可能形成循环
-- **当前**: 依赖方向合理（Handler → Services），无循环
+3. **关闭顺序问题**
+   - 服务关闭顺序固定，可能不满足某些场景
+   - 建议：支持配置关闭优先级
 
-#### 4. **关闭顺序硬编码**
-- **风险**: 关闭顺序与启动顺序相反，但硬编码在 `_shutdown_application_services` 中
-- **建议**: 使用依赖图自动计算关闭顺序
+4. **服务重启状态不一致**
+   ```python
+   # 重启时可能失败在中间状态
+   await service.stop()      # 成功
+   await service.initialize() # 失败！
+   # 服务处于未初始化状态
+   ```
+   - 建议：实现事务性重启，失败时回滚
+
+5. **全局连接管理器引用**
+   ```python
+   from src.api.websocket.connection_manager import connection_manager
+   ```
+   - 使用全局单例，难以测试和替换
+   - 建议：通过依赖注入传入
 
 ### 边界条件
 
-| 边界条件 | 处理方式 |
-|---------|---------|
-| 重复初始化 | 幂等性检查，直接返回 |
-| 重复启动 | 幂等性检查，直接返回 |
-| 未初始化即启动 | 自动调用 initialize() |
-| 后台任务异常 | 捕获并记录，继续循环 |
-| 服务不存在 | `restart_service` 抛出 ValueError |
-| 关闭时任务已完成 | 检查 `task.done()` 避免重复取消 |
+| 场景 | 处理逻辑 |
+|------|----------|
+| 重复初始化 | 记录警告，直接返回 |
+| 重复启动 | 记录警告，直接返回 |
+| 服务启动失败 | 调用 shutdown() 清理，然后抛出异常 |
+| 后台任务取消 | 捕获 CancelledError，优雅退出 |
+| 未知服务重启 | 抛出 ValueError |
+| 服务无 get_status | 返回 {"status": "unknown"} |
+
+### 性能考虑
+
+1. **串行初始化**
+   - 服务按顺序初始化，未利用并发
+   - 建议：无依赖的服务并发初始化
+   ```python
+   await asyncio.gather(
+       health_service.initialize(),
+       metrics_service.initialize()
+   )
+   ```
+
+2. **状态查询串行执行**
+   ```python
+   for name, service in self._services.items():
+       status[name] = await service.get_status()  # 串行
+   ```
+   - 建议：并发查询所有服务状态
+
+3. **后台任务数量**
+   - 每个任务一个 asyncio.Task
+   - 大量服务时任务数增加
+   - 建议：使用任务池统一管理
 
 ### 改进建议
 
-#### 1. **依赖图自动管理**
-```python
-class ServiceDependencyGraph:
-    def __init__(self):
-        self.dependencies = {
-            'health': [],
-            'metrics': [],
-            'hardware': [],
-            'pose': ['hardware'],
-            'stream': [],
-            'pose_stream_handler': ['pose', 'stream']
-        }
-    
-    def get_startup_order(self) -> List[str]:
-        # 拓扑排序计算启动顺序
-        return topological_sort(self.dependencies)
-    
-    def get_shutdown_order(self) -> List[str]:
-        # 逆序关闭
-        return reversed(self.get_startup_order())
-```
+1. **依赖图管理**
+   ```python
+   class ServiceDependencyGraph:
+       def __init__(self):
+           self.dependencies = {
+               'health': [],
+               'metrics': [],
+               'hardware': ['metrics'],
+               'pose': ['hardware', 'metrics'],
+               'stream': ['pose', 'metrics'],
+           }
+       
+       def get_startup_order(self) -> List[str]:
+           """拓扑排序获取启动顺序"""
+           return topological_sort(self.dependencies)
+   ```
 
-#### 2. **健康启动检查**
-```python
-async def start(self):
-    # ... 现有启动逻辑 ...
-    
-    # 启动后健康检查
-    health = await self.health_service.get_overall_health()
-    if health["status"] == "unhealthy":
-        await self.shutdown()
-        raise RuntimeError("System failed health check after startup")
-```
+2. **服务状态机**
+   ```python
+   class ServiceState(Enum):
+       CREATED = auto()
+       INITIALIZING = auto()
+       INITIALIZED = auto()
+       STARTING = auto()
+       RUNNING = auto()
+       STOPPING = auto()
+       STOPPED = auto()
+       ERROR = auto()
+   
+   class ManagedService:
+       def __init__(self, service):
+           self.service = service
+           self.state = ServiceState.CREATED
+           self._lock = asyncio.Lock()
+       
+       async def transition_to(self, new_state: ServiceState):
+           async with self._lock:
+               # 验证状态转换合法性
+               if not self._is_valid_transition(self.state, new_state):
+                   raise InvalidStateTransition()
+               self.state = new_state
+   ```
 
-#### 3. **启动超时控制**
-```python
-async def initialize(self):
-    try:
-        await asyncio.wait_for(self._do_initialize(), timeout=60.0)
-    except asyncio.TimeoutError:
-        await self.shutdown()
-        raise RuntimeError("Service initialization timed out")
-```
+3. **健康检查熔断器**
+   ```python
+   class CircuitBreaker:
+       def __init__(self, failure_threshold=5, recovery_timeout=60):
+           self.failure_count = 0
+           self.failure_threshold = failure_threshold
+           self.recovery_timeout = recovery_timeout
+           self.state = "CLOSED"  # CLOSED, OPEN, HALF_OPEN
+       
+       async def call(self, func):
+           if self.state == "OPEN":
+               if time.time() - self.last_failure_time > self.recovery_timeout:
+                   self.state = "HALF_OPEN"
+               else:
+                   raise CircuitOpenError()
+           
+           try:
+               result = await func()
+               self._on_success()
+               return result
+           except Exception as e:
+               self._on_failure()
+               raise
+   ```
 
-#### 4. **服务状态持久化**
-```python
-async def save_state(self):
-    """保存服务状态到数据库，支持故障恢复"""
-    state = {
-        'initialized': self._initialized,
-        'started': self._started,
-        'service_statuses': await self.get_service_status()
-    }
-    await self.state_store.save(state)
-```
+4. **优雅关闭超时**
+   ```python
+   async def shutdown(self, timeout=30.0):
+       try:
+           await asyncio.wait_for(self._do_shutdown(), timeout=timeout)
+       except asyncio.TimeoutError:
+           logger.error(f"Shutdown timed out after {timeout}s, forcing exit")
+           # 强制清理
+           for task in self._background_tasks:
+               if not task.done():
+                   task.cancel()
+   ```
 
-#### 5. **动态服务注册**
-```python
-async def register_service(self, name: str, service: Any, 
-                         dependencies: List[str] = None):
-    """运行时动态注册新服务"""
-    # 验证依赖已存在
-    for dep in dependencies or []:
-        if dep not in self._services:
-            raise ValueError(f"Dependency {dep} not found")
-    
-    self._services[name] = service
-    
-    # 自动初始化并启动（如果系统已启动）
-    if self._started:
-        await service.initialize()
-        await service.start()
-```
+5. **服务注册表**
+   ```python
+   class ServiceRegistry:
+       def __init__(self):
+           self._services: Dict[str, Any] = {}
+           self._metadata: Dict[str, ServiceMetadata] = {}
+       
+       def register(self, name: str, service: Any, metadata: ServiceMetadata):
+           self._services[name] = service
+           self._metadata[name] = metadata
+       
+       def discover(self, capability: str) -> List[str]:
+           """按能力发现服务"""
+           return [
+               name for name, meta in self._metadata.items()
+               if capability in meta.capabilities
+           ]
+   ```
 
-#### 6. **启动进度报告**
-```python
-async def initialize(self):
-    total_steps = 6
-    for i, step in enumerate(self._get_init_steps()):
-        await step()
-        self._emit_progress(f"Initializing {step.name}", (i + 1) / total_steps)
-```
+6. **启动/关闭钩子**
+   ```python
+   class ServiceOrchestrator:
+       def __init__(self):
+           self._startup_hooks: List[Callable] = []
+           self._shutdown_hooks: List[Callable] = []
+       
+       def on_startup(self, func: Callable):
+           self._startup_hooks.append(func)
+       
+       def on_shutdown(self, func: Callable):
+           self._shutdown_hooks.append(func)
+       
+       async def start(self):
+           # ... 现有启动逻辑
+           for hook in self._startup_hooks:
+               await hook()
+   ```
 
-### 文件元数据
-- **文件大小**: 14,371 bytes
-- **行数**: 395 行
-- **类数量**: 1（ServiceOrchestrator）
-- **方法数量**: 19 个
-- **复杂度**: 高（协调多个服务，管理复杂状态机）
-- **维护优先级**: 极高（系统核心组件）
+---
+
+**文档生成时间**: 2026-04-05  
+**对应代码版本**: v1/src/services/orchestrator.py (395 lines)

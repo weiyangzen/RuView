@@ -114,6 +114,62 @@ return {
 
 **说明**：实际实现需要解析 `cat /proc/stat && free && iwconfig` 的输出
 
+## 具体技术实现
+
+### 构造阶段的配置落盘
+
+`RouterInterface.__init__()` 先调用 `_validate_config(config)`，之后把配置字段拆到实例属性：
+
+- `host` / `port`
+- `username` / `password`
+- `command_timeout`
+- `connection_timeout`
+- `max_retries`
+- `retry_delay`
+
+这种“拆平”设计避免后续方法频繁从 `self.config` 取值，也让测试可以直接断言实例字段。
+
+### SSH 连接与状态位
+
+`connect()` 的行为是一次性建立 `asyncssh.connect(...)`，成功后同时设置：
+
+- `self.ssh_client`
+- `self.is_connected = True`
+
+失败则统一清空连接状态并返回 `False`。这意味着该类把“是否可操作”绑定到一个布尔位，而不是每次调用再探测连接活性。优点是快，缺点是如果远端在建连后半途中断，`is_connected` 可能短暂滞后于真实网络状态。
+
+### 命令执行重试模型
+
+`execute_command()` 的关键流程是：
+
+1. 先检查 `is_connected`
+2. 进入 `for attempt in range(self.max_retries)`
+3. 调用 `self.ssh_client.run(command, timeout=self.command_timeout)`
+4. 非零返回码立即转成 `RouterConnectionError`
+5. 仅对 `ConnectionError` 做 sleep+retry
+6. 其他异常直接包装成 `RouterConnectionError`
+
+这里的设计很明确：它认为“网络瞬断”值得重试，“命令语义错误”不值得重试。这个分层是合理的，但也意味着 `asyncssh` 抛出的异常类型如果不落在 `ConnectionError` 上，就会直接走失败路径。
+
+### 三类业务调用的实现差异
+
+1. `get_csi_data()`
+   - 真正执行命令：`iwlist scan | grep CSI`
+   - 然后调用 `_parse_csi_response()`
+   - 当前解析函数固定抛错，所以这个接口在产品语义上是“显式未完成”
+
+2. `get_router_status()`
+   - 真正执行命令：`cat /proc/stat && free && iwconfig`
+   - 但 `_parse_status_response()` 仍返回 mock 字典
+   - 因此它是“命令真实、解析假的”半实现状态
+
+3. `configure_csi_monitoring()`
+   - 唯一具备真实防注入校验的路径
+   - 只允许整数 `channel` 且范围 `1-196`
+   - 再拼接 `iwconfig wlan0 channel {channel}`
+
+从成熟度看，这三个接口并不对齐，配置路径最像真实实现，采集路径最像占位实现。
+
 ## 关键代码路径与文件引用
 
 ### 类关系图
