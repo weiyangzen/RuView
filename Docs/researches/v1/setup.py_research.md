@@ -2,51 +2,17 @@
 
 ## 场景与职责
 
-`v1/setup.py` 是 WiFi-DensePose 项目的**向后兼容安装脚本**。虽然项目已迁移到现代的 `pyproject.toml` 配置，但该文件被保留以支持：
+`v1/setup.py` 是 WiFi-DensePose 项目的传统 Python 包安装脚本，基于 `setuptools` 构建系统。该文件明确声明为**向后兼容**而维护，主配置已迁移至项目根目录的 `pyproject.toml`（符合 PEP 621 标准）。
 
-1. **遗留工具兼容**: 支持仍依赖 `setup.py` 的旧版 pip 和构建工具
-2. **可编辑安装**: 支持 `pip install -e .` 开发模式安装
-3. **动态版本获取**: 从 `src/__init__.py` 动态读取版本号
-4. **入口点定义**: 定义 CLI 命令 `wifi-densepose` 和 `wdp`
-
-该文件在项目的构建和分发流程中扮演**兼容层**角色，确保项目能在各种环境中正确安装。
+**核心职责：**
+1. **向后兼容支持**：为旧版 pip/setuptools 提供安装入口
+2. **动态元数据生成**：从其他文件读取版本、依赖等信息
+3. **包配置定义**：定义包结构、入口点、分类器等元数据
 
 ## 功能点目的
 
-### 1. 动态版本管理
-- **目的**: 自动从 `src/__init__.py` 读取版本号，避免多处维护版本
-- **实现**: 通过 `get_version()` 函数解析 `__version__` 变量
-- **回退机制**: 如果版本文件不存在，默认返回 `"1.0.0"`
+### 1. 动态版本获取 (`get_version`)
 
-### 2. 依赖管理
-- **目的**: 定义项目运行所需的 Python 包依赖
-- **实现**: 
-  - 优先从 `requirements.txt` 读取
-  - 提供默认依赖列表（87 个核心包）
-- **分类**: 核心依赖、开发依赖、可选依赖（docs/gpu/monitoring/deployment）
-
-### 3. 包发现与包含
-- **目的**: 自动发现源代码包并包含数据文件
-- **实现**: 使用 `setuptools.find_packages()` 和 `package_data`
-- **包含**: YAML/JSON 配置、模型文件（.pth/.onnx/.pt）
-
-### 4. CLI 入口点
-- **目的**: 提供命令行工具访问
-- **实现**: 定义 `console_scripts` 入口点
-- **命令**: 
-  - `wifi-densepose` → `src.cli:cli`
-  - `wdp` → `src.cli:cli`（快捷别名）
-
-### 5. Python 版本检查
-- **目的**: 确保运行时环境满足最低要求
-- **实现**: 检查 `sys.version_info >= (3, 9)`
-- **行为**: 不满足时调用 `sys.exit()` 终止安装
-
-## 具体技术实现
-
-### 核心函数实现
-
-#### 版本获取
 ```python
 def get_version():
     """Get version from src/__init__.py"""
@@ -59,7 +25,27 @@ def get_version():
     return "1.0.0"
 ```
 
-#### 依赖读取
+**目的**：避免版本号硬编码，实现单一数据源 (Single Source of Truth)
+**实现**：通过正则式解析 `src/__init__.py` 中的 `__version__` 变量
+**回退**：文件不存在时返回默认版本 "1.0.0"
+
+### 2. 长描述获取 (`get_long_description`)
+
+```python
+def get_long_description():
+    """Get long description from README.md"""
+    readme_file = here / "README.md"
+    if readme_file.exists():
+        with open(readme_file, 'r', encoding='utf-8') as f:
+            return f.read()
+    return "WiFi-based human pose estimation..."
+```
+
+**目的**：为 PyPI 发布提供项目描述
+**实现**：读取项目根目录 README.md
+
+### 3. 依赖管理 (`get_requirements`)
+
 ```python
 def get_requirements():
     """Get requirements from requirements.txt or use defaults"""
@@ -67,211 +53,284 @@ def get_requirements():
     if requirements_file.exists():
         with open(requirements_file, 'r') as f:
             return [line.strip() for line in f if line.strip() and not line.startswith('#')]
-    # 返回 87 个默认依赖...
+    # Default requirements (should match pyproject.toml)
+    return ["fastapi>=0.104.0", "uvicorn[standard]>=0.24.0", ...]
 ```
 
-### 依赖分类详情
+**目的**：支持从 requirements.txt 动态读取依赖
+**默认依赖列表**：包含 40+ 个核心依赖项，覆盖：
+- Web 框架：FastAPI, Uvicorn, Pydantic
+- 数据库：SQLAlchemy, Alembic, asyncpg, psycopg2-binary
+- 缓存：Redis, aioredis
+- 机器学习：PyTorch, torchvision, NumPy, OpenCV
+- 信号处理：SciPy, Matplotlib, Pandas
+- 网络：Scapy, PySerial, Paramiko
+- 任务队列：Celery, Kombu
+- 安全：python-jose, passlib
 
-#### 核心依赖（87 个包）
-| 类别 | 关键包 | 版本要求 |
-|-----|-------|---------|
-| Web 框架 | fastapi, uvicorn | >=0.104.0, >=0.24.0 |
-| 数据验证 | pydantic, pydantic-settings | >=2.5.0, >=2.1.0 |
-| 数据库 | sqlalchemy, alembic, asyncpg, psycopg2-binary | >=2.0.0 |
-| 缓存 | redis, aioredis | >=5.0.0, >=2.0.0 |
-| 机器学习 | torch, torchvision | >=2.1.0, >=0.16.0 |
-| 数据处理 | numpy, opencv-python, pillow, scikit-learn, scipy, pandas | 各 >= 指定版本 |
-| 网络 | scapy, httpx | >=2.5.0, >=0.25.0 |
-| 安全 | python-jose[cryptography], passlib[bcrypt] | >=3.3.0, >=1.7.4 |
-| 任务队列 | celery, kombu | >=5.3.0 |
+### 4. 开发依赖 (`get_dev_requirements`)
 
-#### 开发依赖（13 个包）
-- 测试: pytest, pytest-asyncio, pytest-cov, pytest-mock, pytest-xdist
-- 代码质量: black, isort, flake8, mypy, pre-commit, bandit, safety
+```python
+def get_dev_requirements():
+    """Get development requirements"""
+    return [
+        "pytest>=7.4.0",
+        "pytest-asyncio>=0.21.0",
+        "pytest-cov>=4.1.0",
+        ...
+    ]
+```
 
-#### 可选依赖
-- **docs**: sphinx, sphinx-rtd-theme, myst-parser
-- **gpu**: nvidia-ml-py
-- **monitoring**: grafana-api, influxdb-client, elasticsearch
-- **deployment**: gunicorn, docker, kubernetes
+**包含工具**：pytest 测试框架、black 格式化、isort 导入排序、flake8 代码检查、mypy 类型检查、pre-commit 钩子、bandit 安全扫描、safety 依赖安全检查
 
-### Setup 配置详解
+## 具体技术实现
+
+### 核心 setup() 调用分析
 
 ```python
 setup(
     name="wifi-densepose",
-    version=get_version(),  # 动态获取: 1.1.0
-    packages=find_packages(include=["src", "src.*"]),
-    package_dir={"": "."},  # 包根目录为当前目录
+    version=get_version(),           # 动态获取: 1.1.0 (来自 src/__init__.py)
+    description="WiFi-based human pose estimation...",
+    long_description=get_long_description(),
+    long_description_content_type="text/markdown",
     
-    # 包含的数据文件
+    # 作者信息
+    author="rUv",
+    author_email="ruv@ruv.net",
+    
+    # URLs
+    url="https://github.com/ruvnet/wifi-densepose",
+    project_urls={
+        "Documentation": "...",
+        "Source": "...",
+        "Tracker": "...",
+    },
+    
+    # 包配置
+    packages=find_packages(include=["src", "src.*"]),
+    package_dir={"": "."},
+    
+    # 数据文件包含
     package_data={
         "src": ["*.yaml", "*.yml", "*.json", "*.toml", "*.cfg", "*.ini"],
-        "src.models": ["*.pth", "*.onnx", "*.pt"],  # ML 模型文件
-        "src.config": ["*.yaml", "*.yml", "*.json"],
+        "src.models": ["*.pth", "*.onnx", "*.pt"],      # 模型权重文件
+        "src.config": ["*.yaml", "*.yml", "*.json"],    # 配置文件
     },
+    include_package_data=True,
     
     # Python 版本要求
     python_requires=">=3.9",
     
     # 依赖配置
-    install_requires=get_requirements(),  # 87 个核心依赖
+    install_requires=get_requirements(),
     extras_require={
-        "dev": get_dev_requirements(),      # 13 个开发依赖
-        "docs": [...],                       # 4 个文档依赖
-        "gpu": [...],                        # 1 个 GPU 依赖
-        "monitoring": [...],                 # 3 个监控依赖
-        "deployment": [...],                 # 3 个部署依赖
+        "dev": get_dev_requirements(),
+        "docs": ["sphinx>=7.2.0", ...],
+        "gpu": ["torch>=2.1.0", "nvidia-ml-py>=12.535.0"],
+        "monitoring": ["grafana-api", "influxdb-client", "elasticsearch"],
+        "deployment": ["gunicorn", "docker", "kubernetes"],
     },
     
-    # CLI 入口点
+    # 入口点
     entry_points={
         "console_scripts": [
-            "wifi-densepose=src.cli:cli",
-            "wdp=src.cli:cli",
+            "wifi-densepose=src.cli:cli",    # 主 CLI 命令
+            "wdp=src.cli:cli",                # 短别名
         ],
+        "wifi_densepose.plugins": [],        # 插件扩展点
     },
     
-    # 元数据
+    # 分类器 (PyPI)
     classifiers=[
         "Development Status :: 4 - Beta",
+        "Intended Audience :: Developers",
+        "Intended Audience :: Science/Research",
+        "License :: OSI Approved :: MIT License",
         "Programming Language :: Python :: 3.9",
         "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
-        # ... 更多分类器
+        "Topic :: Scientific/Engineering :: Artificial Intelligence",
+        ...
     ],
+    
+    license="MIT",
+    zip_safe=False,      # 包含数据文件，不安全压缩
+    platforms=["any"],
 )
 ```
 
-## 关键代码路径与文件引用
+### Python 版本检查
 
-### 文件依赖关系
-```
-v1/setup.py
-├── 读取 ──> v1/src/__init__.py    (获取 __version__ = "1.1.0")
-├── 读取 ──> v1/README.md          (获取 long_description)
-├── 读取 ──> v1/requirements.txt   (获取依赖列表)
-└── 引用 ──> v1/src/cli.py:cli     (CLI 入口点)
-```
-
-### 项目结构关联
-```
-/home/sansha/Github/RuView/
-├── pyproject.toml          # 现代配置（主要）
-├── requirements.txt        # 依赖列表
-├── README.md              # 项目说明
-└── v1/
-    ├── setup.py           # 本文件（向后兼容）
-    ├── __init__.py        # 包标记
-    └── src/
-        ├── __init__.py    # 版本定义 (1.1.0)
-        ├── cli.py         # CLI 实现
-        └── ...
-```
-
-## 依赖与外部交互
-
-### 构建时依赖
-| 工具/库 | 用途 | 来源 |
-|--------|------|------|
-| setuptools | 包构建和安装 | Python 标准工具 |
-| Path (pathlib) | 路径操作 | Python 标准库 |
-| os, sys | 系统操作 | Python 标准库 |
-
-### 运行时依赖（通过 install_requires）
-- **Web 服务**: FastAPI + Uvicorn 提供 ASGI 服务
-- **数据库**: SQLAlchemy + Alembic + PostgreSQL 驱动
-- **机器学习**: PyTorch + torchvision 用于 DensePose
-- **缓存**: Redis 用于速率限制和会话
-- **安全**: python-jose + passlib 用于 JWT 和密码哈希
-
-### 外部文件交互
-1. **读取 `src/__init__.py`**: 解析版本号
-2. **读取 `README.md`**: 获取包描述
-3. **读取 `requirements.txt`**: 获取依赖列表
-
-## 风险、边界与改进建议
-
-### 当前风险
-
-#### 1. 配置重复风险
-- **问题**: `setup.py` 和 `pyproject.toml` 可能包含重复或冲突的配置
-- **影响**: 可能导致构建不一致
-- **缓解**: 文件头部注释已说明 "The main configuration is in pyproject.toml"
-
-#### 2. 版本解析脆弱性
-- **问题**: `get_version()` 使用简单的字符串解析，如果 `src/__init__.py` 格式改变可能失败
-- **当前代码**:
-  ```python
-  if line.startswith('__version__'):
-      return line.split('=')[1].strip().strip('"').strip("'")
-  ```
-- **风险**: 无法处理多行赋值或复杂表达式
-
-#### 3. 依赖列表维护
-- **问题**: 默认依赖列表（87 个包）硬编码在文件中
-- **风险**: 可能与 `pyproject.toml` 或 `requirements.txt` 不同步
-
-### 边界情况
-
-#### 1. 文件缺失处理
-| 缺失文件 | 行为 | 回退值 |
-|---------|------|-------|
-| `src/__init__.py` | 返回默认版本 | `"1.0.0"` |
-| `README.md` | 返回默认描述 | 硬编码字符串 |
-| `requirements.txt` | 使用默认依赖 | 87 个包的硬编码列表 |
-
-#### 2. Python 版本检查
 ```python
 if sys.version_info < (3, 9):
     sys.exit("Python 3.9 or higher is required")
 ```
-- 在 Python 3.8 或更早版本上安装时会直接退出
+
+**强制要求**：Python 3.9+（与 pyproject.toml 一致）
+
+## 关键代码路径与文件引用
+
+### 文件读取依赖
+
+| 函数 | 读取文件 | 用途 | 回退值 |
+|------|---------|------|--------|
+| `get_version()` | `src/__init__.py` | 解析 `__version__` | "1.0.0" |
+| `get_long_description()` | `README.md` | PyPI 描述 | 默认描述字符串 |
+| `get_requirements()` | `requirements.txt` | 运行时依赖 | 硬编码默认列表 |
+
+### 与 pyproject.toml 的对比
+
+| 配置项 | setup.py | pyproject.toml | 状态 |
+|--------|----------|----------------|------|
+| 版本 | 动态读取 src/__init__.py | `version = "1.2.0"` | ⚠️ 不一致 |
+| 依赖 | 40+ 项硬编码 | 类似列表 | ✅ 基本一致 |
+| Python 要求 | >=3.9 | >=3.9 | ✅ 一致 |
+| 入口点 | wifi-densepose, wdp | 相同 | ✅ 一致 |
+| extras | dev, docs, gpu, monitoring, deployment | 相同 | ✅ 一致 |
+
+### 版本号不一致问题
+
+```
+pyproject.toml:     version = "1.2.0"
+src/__init__.py:    __version__ = "1.1.0"
+setup.py 读取:      返回 "1.1.0"
+```
+
+**风险**：如果使用 setup.py 构建，发布的版本将是 1.1.0，而 pyproject.toml 声明为 1.2.0
+
+## 依赖与外部交互
+
+### 构建时依赖
+
+```python
+from setuptools import setup, find_packages
+import os
+import sys
+from pathlib import Path
+```
+
+### 运行时依赖 (40+ 包)
+
+**核心框架**：
+- `fastapi>=0.104.0` - 现代 Web 框架
+- `uvicorn[standard]>=0.24.0` - ASGI 服务器
+- `pydantic>=2.5.0`, `pydantic-settings>=2.1.0` - 数据验证
+
+**数据库**：
+- `sqlalchemy>=2.0.0` - ORM
+- `alembic>=1.13.0` - 数据库迁移
+- `asyncpg>=0.29.0` - 异步 PostgreSQL
+- `psycopg2-binary>=2.9.0` - 同步 PostgreSQL
+
+**机器学习**：
+- `torch>=2.1.0`, `torchvision>=0.16.0` - PyTorch 深度学习
+- `numpy>=1.24.0` - 数值计算
+- `opencv-python>=4.8.0` - 计算机视觉
+- `scikit-learn>=1.3.0` - 机器学习工具
+
+**网络与硬件**：
+- `scapy>=2.5.0` - 网络包处理
+- `pyserial>=3.5` - 串口通信
+- `paramiko>=3.3.0` - SSH 连接
+
+**任务队列**：
+- `celery>=5.3.0`, `kombu>=5.3.0` - 分布式任务队列
+
+### 可选依赖组
+
+```python
+extras_require = {
+    "dev": [...],        # 开发工具
+    "docs": [...],       # 文档构建
+    "gpu": [...],        # GPU 支持
+    "monitoring": [...], # 监控工具
+    "deployment": [...], # 部署工具
+}
+```
+
+## 风险、边界与改进建议
+
+### 主要风险
+
+1. **配置双轨制风险**：
+   - setup.py 与 pyproject.toml 并存
+   - 可能导致构建行为不一致
+   - 维护成本增加
+
+2. **版本号不一致**：
+   - pyproject.toml: 1.2.0
+   - src/__init__.py: 1.1.0
+   - 可能发布错误版本
+
+3. **路径依赖风险**：
+   ```python
+   here = Path(__file__).parent.absolute()
+   os.chdir(here)
+   ```
+   - 修改工作目录可能影响其他操作
+
+4. **动态执行风险**：
+   - `get_version()` 通过字符串解析获取版本
+   - 如果 `__init__.py` 格式变化，解析可能失败
+
+### 边界情况
+
+1. **文件缺失处理**：
+   - `src/__init__.py` 不存在 → 返回 "1.0.0"
+   - `README.md` 不存在 → 返回默认描述
+   - `requirements.txt` 不存在 → 使用硬编码依赖
+
+2. **编码问题**：
+   - README.md 使用 utf-8 编码读取
+   - 如果文件使用其他编码，可能出错
+
+3. **构建环境**：
+   - 需要 setuptools 支持
+   - 旧版 pip 可能无法识别 pyproject.toml
 
 ### 改进建议
 
-#### 1. 版本解析增强
-```python
-def get_version():
-    """更健壮的版本解析"""
-    version_file = here / "src" / "__init__.py"
-    if version_file.exists():
-        content = version_file.read_text()
-        # 使用正则表达式匹配
-        import re
-        match = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', content, re.M)
-        if match:
-            return match.group(1)
-    return "1.0.0"
-```
+1. **统一版本管理**：
+   ```python
+   # 建议：使用 importlib.metadata
+   from importlib.metadata import version
+   __version__ = version("wifi-densepose")
+   ```
 
-#### 2. 配置单一来源
-考虑完全迁移到 `pyproject.toml`，将 `setup.py` 简化为：
-```python
-from setuptools import setup
-setup()  # 所有配置从 pyproject.toml 读取
-```
+2. **迁移至纯 pyproject.toml**：
+   - 删除 setup.py
+   - 使用 `pip install build` + `python -m build`
 
-#### 3. 依赖同步检查
-添加 CI 检查确保 `setup.py`、 `pyproject.toml` 和 `requirements.txt` 的依赖一致：
-```python
-# 在 CI 中运行
-python -c "from setup import get_requirements; print('\n'.join(get_requirements()))" > setup_reqs.txt
-diff setup_reqs.txt requirements.txt
-```
+3. **保留 setup.py 的最小化**：
+   ```python
+   # 如果必须保留，简化为：
+   from setuptools import setup
+   setup()  # 所有配置从 pyproject.toml 读取
+   ```
 
-#### 4. 类型注解
-为函数添加类型注解：
-```python
-from pathlib import Path
-from typing import List
+4. **版本同步检查**：
+   ```python
+   # 添加 CI 检查
+   import tomllib
+   with open("pyproject.toml", "rb") as f:
+       pyproject_version = tomllib.load(f)["project"]["version"]
+   # 与 src/__init__.py 中的版本比较
+   ```
 
-def get_version() -> str: ...
-def get_requirements() -> List[str]: ...
-def get_dev_requirements() -> List[str]: ...
-```
+5. **移除工作目录修改**：
+   ```python
+   # 危险代码
+   os.chdir(here)
+   # 改为使用绝对路径，不修改全局状态
+   ```
 
 ### 维护优先级
-- **中**: 该文件对向后兼容很重要，但主要配置已迁移到 `pyproject.toml`
-- 建议定期验证与 `pyproject.toml` 的一致性
+
+| 优先级 | 任务 | 影响 |
+|--------|------|------|
+| 高 | 同步版本号 | 避免发布错误版本 |
+| 高 | 移除 os.chdir() | 避免副作用 |
+| 中 | 添加 setup.py 弃用警告 | 引导用户使用现代方式 |
+| 低 | 完全迁移至 pyproject.toml | 长期技术债务清理 |

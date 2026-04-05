@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:06:31 +0800
+Generated at: 2026-04-05 08:08:06 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1107,13 +1107,13 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/services/stream.service.js
 - [x] [FILE] ui/services/training.service.js
 - [x] [FILE] ui/services/websocket-client.js
-- [ ] [FILE] ui/services/websocket.service.js
+- [x] [FILE] ui/services/websocket.service.js
 - [x] [FILE] ui/start-ui.sh
 - [x] [FILE] ui/tests/test-runner.js
 - [ ] [FILE] ui/utils/backend-detector.js
 - [ ] [FILE] ui/utils/mock-server.js
 - [ ] [FILE] ui/utils/pose-renderer.js
-- [ ] [FILE] v1/__init__.py
+- [x] [FILE] v1/__init__.py
 - [x] [FILE] v1/data/proof/generate_reference_signal.py
 - [x] [FILE] v1/data/proof/sample_csi_data.json
 - [x] [FILE] v1/data/proof/sample_csi_meta.json
@@ -1130,7 +1130,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/scripts/validate-integration.sh
 - [x] [FILE] v1/setup.py
 - [ ] [FILE] v1/src/__init__.py
-- [ ] [FILE] v1/src/api/__init__.py
+- [x] [FILE] v1/src/api/__init__.py
 - [ ] [FILE] v1/src/api/dependencies.py
 - [ ] [FILE] v1/src/api/main.py
 - [ ] [FILE] v1/src/api/middleware/__init__.py
