@@ -1,452 +1,421 @@
 # test_pose_pipeline.py 深度研究文档
 
-## 1. 场景与职责
+## 场景与职责
 
-### 1.1 文件定位
-- **路径**: `v1/tests/integration/test_pose_pipeline.py`
-- **类型**: 集成测试文件
-- **测试框架**: pytest + asyncio
-- **代码行数**: 577 行
+`test_pose_pipeline.py` 是 WiFi-DensePose 系统的姿态估计管道集成测试模块，负责验证从 CSI 数据到姿态估计结果的完整端到端流程。该测试采用异步编程模型 (asyncio)，模拟真实生产环境中的并发处理场景。
 
-### 1.2 核心职责
-本测试文件负责验证 WiFi-DensePose 系统的姿态估计管道（Pose Estimation Pipeline）的端到端功能。该管道实现了从 CSI 数据到人体姿态估计结果的完整异步处理流程，包括 CSI 数据处理、姿态估计、区域管理等多个阶段。
+### 核心职责
+1. **端到端姿态估计验证**：验证 CSI 数据经过完整处理后能产生有效的姿态估计结果
+2. **管道初始化测试**：验证各组件的正确初始化和依赖加载
+3. **多帧处理测试**：验证连续多帧数据的处理能力
+4. **错误处理测试**：验证异常情况下的系统行为
+5. **性能测试**：验证吞吐量、并发处理和内存稳定性
+6. **数据流测试**：验证数据在管道各阶段的正确转换
 
-### 1.3 业务场景
-- **实时人体检测**: 验证系统能否从 WiFi CSI 信号中检测并定位人体
-- **多区域管理**: 测试不同监控区域的人员分布统计
-- **姿态估计服务**: 验证关键点和边界框的检测准确性
-- **并发处理**: 验证多帧并行处理能力
-- **性能基准**: 确保系统满足实时性要求（>5 FPS）
+### 系统定位
+该测试位于 `v1/tests/integration/` 目录，专注于姿态估计管道的集成验证。与 `test_inference_pipeline.py` 不同，该测试更关注高层业务逻辑（姿态估计结果）而非底层神经网络输出（DensePose 特征）。
 
 ---
 
-## 2. 功能点目的
+## 功能点目的
 
-### 2.1 测试覆盖功能
+### 1. 管道初始化测试 (`test_pipeline_initialization_should_fail_initially`)
+**目的**：验证管道各组件的正确初始化顺序和状态管理
 
-| 测试类 | 测试方法 | 功能目的 | 关键验证点 |
-|-------|---------|---------|-----------|
-| TestPosePipelineIntegration | `test_pipeline_initialization_should_fail_initially` | 管道初始化验证 | CSI 处理器、姿态估计器初始化状态 |
-| TestPosePipelineIntegration | `test_end_to_end_pose_estimation_should_fail_initially` | 端到端姿态估计 | PoseResult 结构完整性、元数据正确性 |
-| TestPosePipelineIntegration | `test_pipeline_with_multiple_frames_should_fail_initially` | 多帧连续处理 | 帧 ID 唯一性、路由器 ID 正确性 |
-| TestPosePipelineIntegration | `test_pipeline_error_handling_should_fail_initially` | 错误处理机制 | 未初始化异常、处理禁用异常 |
-| TestPosePipelineIntegration | `test_confidence_threshold_filtering_should_fail_initially` | 置信度阈值过滤 | 高低阈值人员检测数量对比 |
-| TestPipelinePerformance | `test_pipeline_throughput_should_fail_initially` | 吞吐量性能 | FPS > 5, 10 帧 < 5 秒 |
-| TestPipelinePerformance | `test_concurrent_frame_processing_should_fail_initially` | 并发帧处理 | 多任务并行执行、结果唯一性 |
-| TestPipelinePerformance | `test_memory_usage_stability_should_fail_initially` | 内存稳定性 | 50 帧处理内存增长 < 200MB |
-| TestPipelineDataFlow | `test_data_transformation_chain_should_fail_initially` | 数据转换链 | CSI → Features → Poses → Zones |
-| TestPipelineDataFlow | `test_pipeline_state_consistency_should_fail_initially` | 状态一致性 | 相同输入产生一致输出 |
+**验证点**：
+- 初始状态为未初始化
+- CSI 处理器和姿态估计器需要显式初始化
+- 初始化后状态正确更新
 
-### 2.2 管道阶段说明
+### 2. 端到端姿态估计测试 (`test_end_to_end_pose_estimation_should_fail_initially`)
+**目的**：验证完整的姿态估计流程
 
-```
-CSI 数据输入 (CSIData dataclass)
-    ↓
-MockCSIProcessor.process_csi_data()  [特征提取、质量评分]
-    ↓
-特征矩阵 (64×32) + 质量元数据
-    ↓
-MockPoseEstimator.estimate_poses()  [姿态估计、关键点检测]
-    ↓
-人员列表 (Persons) + 边界框 + 关键点
-    ↓
-MockZoneManager.assign_persons_to_zones()  [区域分配]
-    ↓
-PoseResult (姿态估计结果)
-```
+**验证点**：
+- 返回 `PoseResult` 对象
+- 包含时间戳、帧 ID、人员列表、区域摘要
+- 处理时间大于 0
+- 元数据包含 CSI 质量、信号强度、模型版本等信息
+
+### 3. 多帧处理测试 (`test_pipeline_with_multiple_frames_should_fail_initially`)
+**目的**：验证连续多帧的处理能力
+
+**验证点**：
+- 能处理 5 帧连续数据
+- 每帧有唯一的帧 ID
+- 支持多路由器数据源 (router_001, router_002)
+
+### 4. 错误处理测试 (`test_pipeline_error_handling_should_fail_initially`)
+**目的**：验证异常情况下的错误处理
+
+**验证点**：
+- 未初始化管道抛出 `RuntimeError`
+- 禁用 CSI 处理器时抛出 `RuntimeError`
+- 错误消息包含明确的错误原因
+
+### 5. 置信度阈值过滤测试 (`test_confidence_threshold_filtering_should_fail_initially`)
+**目的**：验证置信度阈值对检测结果的影响
+
+**验证点**：
+- 高阈值 (0.9) 检测人数 ≤ 低阈值 (0.1) 检测人数
+- 所有检测结果满足当前阈值要求
+
+### 6. 吞吐量测试 (`test_pipeline_throughput_should_fail_initially`)
+**目的**：验证管道处理性能
+
+**验证点**：
+- FPS > 5.0 (每秒至少处理 5 帧)
+- 10 帧处理时间 < 5 秒
+
+### 7. 并发处理测试 (`test_concurrent_frame_processing_should_fail_initially`)
+**目的**：验证并发帧处理能力
+
+**验证点**：
+- 能并发处理 5 个帧
+- 所有帧 ID 唯一
+
+### 8. 内存稳定性测试 (`test_memory_usage_stability_should_fail_initially`)
+**目的**：验证长时间运行的内存稳定性
+
+**验证点**：
+- 处理 50 帧后内存增长 < 200MB
+- 周期性内存检查增长 < 100MB
+
+### 9. 数据转换链测试 (`test_data_transformation_chain_should_fail_initially`)
+**目的**：验证数据在管道各阶段的正确转换
+
+**验证点**：
+- CSI 处理输出包含特征和质量分数
+- 姿态估计输出包含人员列表和处理时间
+- 区域分配输出正确统计各区域人数
+
+### 10. 状态一致性测试 (`test_pipeline_state_consistency_should_fail_initially`)
+**目的**：验证相同输入产生一致输出
+
+**验证点**：
+- 相同 CSI 数据多次处理结果一致
+- 处理时间在合理范围 (10ms - 200ms)
 
 ---
 
-## 3. 具体技术实现
+## 具体技术实现
 
-### 3.1 关键流程
+### 关键流程
 
-#### 3.1.1 端到端姿态估计流程
-```python
-# 阶段1: CSI 数据处理
-processed_data = await csi_processor.process_csi_data(csi_data)
-# - 输入: CSIData (timestamp, router_id, amplitude, phase, frequency, bandwidth)
-# - 输出: {
-#     "features": 64×32 特征矩阵,
-#     "quality_score": 0.85,
-#     "signal_strength": -45.2 dBm,
-#     "noise_level": -78.1 dBm
-#   }
-
-# 阶段2: 姿态估计
-pose_data = await pose_estimator.estimate_poses(features)
-# - 输入: 特征矩阵 (64, 32)
-# - 输出: {
-#     "persons": [{
-#         "person_id": "person_0",
-#         "confidence": 0.85,
-#         "bounding_box": {"x", "y", "width", "height"},
-#         "keypoints": [{"name", "x", "y", "confidence"}],
-#         "activity": "standing"
-#     }],
-#     "processing_time_ms": 45.2
-# }
-
-# 阶段3: 区域分配
-zone_summary = zone_manager.assign_persons_to_zones(pose_data["persons"])
-# - 输入: 人员列表
-# - 输出: {"zone1": 2, "zone2": 1, "zone3": 0}
-
-# 阶段4: 结果组装
-return PoseResult(
-    timestamp=start_time,
-    frame_id=f"frame_{timestamp_ms}",
-    persons=pose_data["persons"],
-    zone_summary=zone_summary,
-    processing_time_ms=elapsed_ms,
-    confidence_scores=[p["confidence"] for p in persons],
-    metadata={"csi_quality", "signal_strength", "model_version", "router_id"}
-)
+```
+CSI Data (CSIData dataclass)
+    ↓
+MockCSIProcessor.process_csi_data()
+    - 异步处理模拟
+    - 生成特征矩阵 (64x32)
+    - 计算质量分数、信号强度、噪声水平
+    ↓
+MockPoseEstimator.estimate_poses()
+    - 异步模型加载检查
+    - 生成 0-3 个人的姿态数据
+    - 包含边界框、关键点、活动状态
+    ↓
+MockZoneManager.assign_persons_to_zones()
+    - 计算人员中心点
+    - 根据区域边界分配人员
+    - 生成区域统计摘要
+    ↓
+PoseResult (dataclass)
+    - timestamp: 处理时间戳
+    - frame_id: 唯一帧标识
+    - persons: 人员列表
+    - zone_summary: 区域统计
+    - processing_time_ms: 处理耗时
+    - confidence_scores: 置信度列表
+    - metadata: 元数据字典
 ```
 
-#### 3.1.2 区域分配算法
-```python
-def assign_persons_to_zones(self, persons: List[Dict]) -> Dict[str, int]:
-    zone_summary = {zone_id: 0 for zone_id in self.zones.keys()}
-    
-    for person in persons:
-        bbox = person["bounding_box"]
-        person_center_x = bbox["x"] + bbox["width"] / 2
-        person_center_y = bbox["y"] + bbox["height"] / 2
-        
-        # 点包含检测
-        for zone_id, zone in self.zones.items():
-            x1, y1, x2, y2 = zone["bounds"]  # [0, 0, 400, 600]
-            if x1 <= person_center_x <= x2 and y1 <= person_center_y <= y2:
-                zone_summary[zone_id] += 1
-                person["zone_id"] = zone_id
-                break
-    
-    return zone_summary
-```
+### 数据结构
 
-#### 3.1.3 置信度阈值过滤
-```python
-# 高阈值过滤 (0.9)
-pose_estimator.set_confidence_threshold(0.9)
-result_high = await pose_pipeline.process_frame(csi_data)
-high_confidence_count = len(result_high.persons)
-
-# 低阈值过滤 (0.1)
-pose_estimator.set_confidence_threshold(0.1)
-result_low = await pose_pipeline.process_frame(csi_data)
-low_confidence_count = len(result_low.persons)
-
-# 验证: 低阈值应检测不少于高阈值的人数
-assert low_confidence_count >= high_confidence_count
-```
-
-### 3.2 数据结构
-
-#### 3.2.1 CSI 数据结构
+#### CSIData (输入数据)
 ```python
 @dataclass
 class CSIData:
-    timestamp: datetime          # UTC 时间戳
-    router_id: str              # 路由器标识 (e.g., "router_001")
-    amplitude: np.ndarray       # 振幅矩阵 (64, 32)
-    phase: np.ndarray          # 相位矩阵 (64, 32)
-    frequency: float           # 中心频率 (Hz), e.g., 5.8e9
-    bandwidth: float          # 带宽 (Hz), e.g., 80e6
-    antenna_count: int        # 天线数量
-    subcarrier_count: int     # 子载波数量
+    timestamp: datetime        # 数据时间戳
+    router_id: str            # 路由器标识
+    amplitude: np.ndarray     # 幅度数据 (64, 32)
+    phase: np.ndarray         # 相位数据 (64, 32)
+    frequency: float          # 频率 (5.8 GHz)
+    bandwidth: float          # 带宽 (80 MHz)
+    antenna_count: int        # 天线数量 (4)
+    subcarrier_count: int     # 子载波数量 (64)
 ```
 
-#### 3.2.2 姿态估计结果结构
+#### PoseResult (输出结果)
 ```python
 @dataclass
 class PoseResult:
-    timestamp: datetime         # 处理开始时间
-    frame_id: str              # 唯一帧标识
-    persons: List[Dict]        # 检测到的人员列表
-    zone_summary: Dict[str, int]  # 各区域人员统计
-    processing_time_ms: float  # 处理耗时 (毫秒)
-    confidence_scores: List[float]  # 置信度列表
-    metadata: Dict[str, Any]   # 元数据 (CSI 质量、信号强度等)
+    timestamp: datetime           # 处理时间戳
+    frame_id: str                # 帧标识
+    persons: List[Dict]          # 人员列表
+    zone_summary: Dict[str, int] # 区域统计
+    processing_time_ms: float    # 处理耗时
+    confidence_scores: List[float] # 置信度
+    metadata: Dict[str, Any]     # 元数据
 ```
 
-#### 3.2.3 人员数据结构
+#### Person 结构
 ```python
-person: Dict[str, Any] = {
-    "person_id": "person_0",           # 人员唯一标识
-    "confidence": 0.85,                # 检测置信度 [0, 1]
-    "bounding_box": {                  # 边界框 (像素坐标)
-        "x": 100.0,                    # 左上角 x
-        "y": 150.0,                    # 左上角 y
-        "width": 80.0,                 # 宽度
-        "height": 180.0                # 高度
+{
+    "person_id": str,           # 人员标识
+    "confidence": float,        # 置信度 (0.3-0.95)
+    "bounding_box": {           # 边界框
+        "x": float, "y": float,
+        "width": float, "height": float
     },
-    "keypoints": [                     # 关键点列表
-        {"name": "head", "x": 200.0, "y": 100.0, "confidence": 0.9},
-        {"name": "torso", "x": 200.0, "y": 250.0, "confidence": 0.85}
+    "keypoints": [              # 关键点列表
+        {"name": str, "x": float, "y": float, "confidence": float}
     ],
-    "activity": "standing"             # 活动状态
+    "activity": str             # 活动状态 (standing/sitting)
 }
 ```
 
-### 3.3 区域配置
+### Mock 组件实现
 
-```python
-zones = {
-    "zone1": {"id": "zone1", "name": "Zone 1", "bounds": [0, 0, 400, 600]},
-    "zone2": {"id": "zone2", "name": "Zone 2", "bounds": [400, 0, 800, 600]},
-    "zone3": {"id": "zone3", "name": "Zone 3", "bounds": [0, 300, 800, 600]}
-}
-```
-
----
-
-## 4. 关键代码路径与文件引用
-
-### 4.1 Mock 组件实现
-
-#### 4.1.1 MockCSIProcessor
+#### MockCSIProcessor
 ```python
 class MockCSIProcessor:
-    """模拟 CSI 数据处理器"""
+    def __init__(self):
+        self.is_initialized = False
+        self.processing_enabled = True
     
-    async def process_csi_data(self, csi_data: CSIData) -> Dict[str, Any]:
-        # 模拟 10ms 处理延迟
+    async def initialize(self):
+        self.is_initialized = True
+    
+    async def process_csi_data(self, csi_data: CSIData) -> Dict:
+        # 模拟 10ms 处理时间
         await asyncio.sleep(0.01)
-        
         return {
-            "features": np.random.rand(64, 32).tolist(),  # 模拟特征
-            "quality_score": 0.85,                        # 质量评分
-            "signal_strength": -45.2,                     # 信号强度 (dBm)
-            "noise_level": -78.1,                         # 噪声水平 (dBm)
+            "features": np.random.rand(64, 32).tolist(),
+            "quality_score": 0.85,
+            "signal_strength": -45.2,
+            "noise_level": -78.1,
             "processed_at": datetime.utcnow().isoformat()
         }
 ```
 
-#### 4.1.2 MockPoseEstimator
+#### MockPoseEstimator
 ```python
 class MockPoseEstimator:
-    """模拟姿态估计器"""
+    def __init__(self):
+        self.is_loaded = False
+        self.model_version = "1.0.0"
+        self.confidence_threshold = 0.5
     
-    async def estimate_poses(self, features: np.ndarray) -> Dict[str, Any]:
-        # 模拟 50ms 推理延迟
+    async def load_model(self):
+        await asyncio.sleep(0.1)  # 模拟加载时间
+        self.is_loaded = True
+    
+    async def estimate_poses(self, features: np.ndarray) -> Dict:
+        # 模拟 50ms 推理时间
         await asyncio.sleep(0.05)
-        
-        # 随机生成 0-3 个人员
         num_persons = np.random.randint(0, 4)
-        persons = []
-        
-        for i in range(num_persons):
-            confidence = np.random.uniform(0.3, 0.95)
-            if confidence >= self.confidence_threshold:
-                persons.append({
-                    "person_id": f"person_{i}",
-                    "confidence": confidence,
-                    "bounding_box": {...},
-                    "keypoints": [...],
-                    "activity": "standing" if np.random.random() > 0.2 else "sitting"
-                })
-        
-        return {
-            "persons": persons,
-            "processing_time_ms": np.random.uniform(20, 80),
-            "model_version": "1.0.0"
-        }
+        # 生成人员数据...
 ```
 
-### 4.2 生产环境对应组件
-
-| Mock 组件 | 生产环境对应 | 文件路径 |
-|----------|-------------|---------|
-| MockCSIProcessor | CSIProcessor | `v1/src/core/csi_processor.py` |
-| MockPoseEstimator | PoseService | `v1/src/services/pose_service.py` |
-| MockZoneManager | ZoneService | (待确认) |
-| PosePipeline | Orchestrator | `v1/src/services/orchestrator.py` |
+#### MockZoneManager
+```python
+class MockZoneManager:
+    def __init__(self):
+        self.zones = {
+            "zone1": {"id": "zone1", "name": "Zone 1", "bounds": [0, 0, 400, 600]},
+            "zone2": {"id": "zone2", "name": "Zone 2", "bounds": [400, 0, 800, 600]},
+            "zone3": {"id": "zone3", "name": "Zone 3", "bounds": [0, 300, 800, 600]}
+        }
+    
+    def assign_persons_to_zones(self, persons: List[Dict]) -> Dict[str, Any]:
+        # 根据人员中心点分配区域
+        # 返回区域统计
+```
 
 ---
 
-## 5. 依赖与外部交互
+## 关键代码路径与文件引用
 
-### 5.1 直接依赖
+### 测试文件
+- **主文件**: `v1/tests/integration/test_pose_pipeline.py` (577 lines)
 
+### Mock 组件定义
+所有 Mock 组件都定义在测试文件内部，没有外部依赖：
+- `MockCSIProcessor` (行 43-75)
+- `MockPoseEstimator` (行 78-142)
+- `MockZoneManager` (行 144-173)
+
+### 测试类结构
 ```python
-import pytest          # 测试框架
-import asyncio         # 异步编程
-import numpy as np     # 数值计算
+class TestPosePipelineIntegration:
+    """集成测试主类"""
+    - test_pipeline_initialization_should_fail_initially
+    - test_end_to_end_pose_estimation_should_fail_initially
+    - test_pipeline_with_multiple_frames_should_fail_initially
+    - test_pipeline_error_handling_should_fail_initially
+    - test_confidence_threshold_filtering_should_fail_initially
+
+class TestPipelinePerformance:
+    """性能测试类"""
+    - test_pipeline_throughput_should_fail_initially
+    - test_concurrent_frame_processing_should_fail_initially
+    - test_memory_usage_stability_should_fail_initially
+
+class TestPipelineDataFlow:
+    """数据流测试类"""
+    - test_data_transformation_chain_should_fail_initially
+    - test_pipeline_state_consistency_should_fail_initially
+```
+
+### 关键 fixture
+```python
+@pytest.fixture
+def csi_processor():
+    return MockCSIProcessor()
+
+@pytest.fixture
+def pose_estimator():
+    return MockPoseEstimator()
+
+@pytest.fixture
+def zone_manager():
+    return MockZoneManager()
+
+@pytest.fixture
+async def pose_pipeline(csi_processor, pose_estimator, zone_manager):
+    """创建完整的姿态估计管道"""
+    class PosePipeline:
+        async def initialize(self):
+            await self.csi_processor.initialize()
+            await self.pose_estimator.load_model()
+            self.is_initialized = True
+        
+        async def process_frame(self, csi_data: CSIData) -> PoseResult:
+            # 完整处理流程
+            ...
+    
+    pipeline = PosePipeline(csi_processor, pose_estimator, zone_manager)
+    await pipeline.initialize()
+    return pipeline
+```
+
+---
+
+## 依赖与外部交互
+
+### 直接依赖
+```python
+import pytest
+import asyncio
+import numpy as np
 from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
+import json
 from dataclasses import dataclass
 ```
 
-### 5.2 异步测试机制
+### 外部库依赖
+| 库 | 用途 |
+|----|------|
+| pytest | 测试框架 |
+| pytest-asyncio | 异步测试支持 |
+| numpy | 数值计算和随机数据生成 |
+| asyncio | 异步编程 |
 
-```python
-# pytest-asyncio 插件用于异步测试
-@pytest.mark.asyncio
-async def test_end_to_end_pose_estimation_should_fail_initially(...):
-    result = await pose_pipeline.process_frame(sample_csi_data)
-    assert isinstance(result, PoseResult)
-```
+### 无内部代码依赖
+该测试完全使用 Mock 对象，不依赖任何实际的生产代码。这使得测试：
+- 运行速度快
+- 不依赖外部服务
+- 可在隔离环境中运行
 
-### 5.3 性能测试依赖
-
-```python
-# psutil 用于内存监控
-import psutil
-import os
-
-process = psutil.Process(os.getpid())
-initial_memory = process.memory_info().rss
-# ... 执行测试 ...
-final_memory = process.memory_info().rss
-total_increase = final_memory - initial_memory
-```
+### 测试命名约定
+所有测试方法都遵循 `_should_fail_initially` 后缀约定，表明这是 TDD 风格的测试，初始状态应该失败，随着功能实现逐渐通过。
 
 ---
 
-## 6. 风险、边界与改进建议
+## 风险、边界与改进建议
 
-### 6.1 已知风险
+### 已知风险
 
-#### 6.1.1 测试用例命名风险
-所有测试方法名包含 `_should_fail_initially` 后缀，表明这些是 TDD 风格的初始失败测试。这意味着：
-- 测试预期在生产代码实现前会失败
-- 测试名称暗示了开发阶段状态
-- 需要配套的生产代码实现
+#### 1. Mock 与实际实现不一致
+- **问题**: Mock 组件可能无法完全模拟真实组件的行为
+- **影响**: 测试通过但生产环境失败
+- **缓解**: 定期同步 Mock 与实际实现，添加契约测试
 
-#### 6.1.2 Mock 数据局限性
+#### 2. 异步测试复杂性
+- **问题**: 异步测试可能引入竞态条件
+- **影响**: 测试不稳定 (flaky tests)
+- **缓解**: 使用 `asyncio.gather` 确保并发执行，添加适当的等待时间
+
+#### 3. 性能测试环境依赖
+- **问题**: 性能测试结果受运行环境影响
+- **影响**: 在不同机器上表现不一致
+- **缓解**: 使用相对指标而非绝对阈值，在 CI 中使用标准化环境
+
+### 边界情况
+
+#### 1. 数据边界
+- 空人员列表 (0 人)
+- 最大人员数量 (3 人)
+- 异常区域坐标 (超出边界)
+
+#### 2. 时间边界
+- 处理超时
+- 并发请求过多
+- 内存压力下的性能下降
+
+#### 3. 状态边界
+- 重复初始化
+- 未初始化就处理
+- 并发初始化
+
+### 改进建议
+
+#### 1. 测试覆盖增强
 ```python
-# 当前使用随机数据模拟
-features = np.random.rand(64, 32).tolist()
-num_persons = np.random.randint(0, 4)
+# 建议添加的测试用例
+def test_pipeline_with_zero_persons():
+    """测试无人员检测场景"""
+    pass
+
+def test_pipeline_with_maximum_persons():
+    """测试最大人员数量场景"""
+    pass
+
+def test_pipeline_recovery_after_error():
+    """测试错误恢复能力"""
+    pass
+
+def test_pipeline_graceful_shutdown():
+    """测试优雅关闭"""
+    pass
 ```
-- 无法验证真实 CSI 到姿态的映射关系
-- 随机性导致测试结果不可复现
-- 缺乏真实场景的数据分布验证
 
-#### 6.1.3 异步并发风险
+#### 2. Mock 增强
+- 添加可配置的延迟模拟网络波动
+- 模拟更多错误场景 (连接断开、超时等)
+- 添加日志验证
+
+#### 3. 性能测试改进
+- 使用统计方法而非固定阈值
+- 添加性能回归检测
+- 记录性能趋势
+
+#### 4. 代码改进
 ```python
-# 并发测试可能受事件循环影响
-tasks = [process_single_frame(i) for i in range(5)]
-results = await asyncio.gather(*tasks)
-```
-- 共享状态可能导致竞态条件
-- 测试执行顺序可能影响结果
-
-### 6.2 边界条件
-
-| 边界条件 | 当前行为 | 风险等级 |
-|---------|---------|---------|
-| 0 人员检测 | 返回空列表 | 低 |
-| 大量人员 (>10) | 未测试 | 中 |
-| 区域边界人员 | 中心点判断 | 中 |
-| 重叠区域 | 首个匹配区域 | 中 |
-| 极高置信度阈值 (0.99) | 可能无检测 | 低 |
-| 极低置信度阈值 (0.01) | 大量误检 | 中 |
-
-### 6.3 改进建议
-
-#### 6.3.1 测试数据改进
-```python
-# 建议: 使用固定种子保证可复现
-np.random.seed(42)
-
-# 建议: 添加真实 CSI 数据集测试
+# 建议：提取共享的管道创建逻辑
 @pytest.fixture
-def real_csi_dataset():
-    return load_csi_dataset("test_data/sample_csi.npy")
+async def pose_pipeline_factory():
+    """管道工厂，支持自定义配置"""
+    async def _create(**config):
+        # 创建可配置的管道
+        pass
+    return _create
 ```
 
-#### 6.3.2 测试覆盖增强
-```python
-# 建议添加:
-def test_pipeline_with_overlapping_zones():
-    """测试重叠区域的人员分配策略"""
-    pass
-
-def test_pipeline_person_tracking_across_frames():
-    """测试跨帧人员跟踪一致性"""
-    pass
-
-def test_pipeline_with_missing_csi_data():
-    """测试 CSI 数据缺失处理"""
-    pass
-```
-
-#### 6.3.3 性能基准细化
-```python
-# 建议: 添加更细粒度的性能指标
-performance_metrics = {
-    "csi_processing_ms": [],
-    "pose_estimation_ms": [],
-    "zone_assignment_ms": [],
-    "total_latency_ms": [],
-    "memory_usage_mb": []
-}
-```
-
-#### 6.3.4 生产代码同步
-当前测试使用 Mock 实现，需要确保与生产代码的接口一致性：
-
-```python
-# 建议: 添加接口契约测试
-def test_mock_csi_processor_matches_production_interface():
-    """验证 Mock 与生产 CSIProcessor 接口一致"""
-    from src.core.csi_processor import CSIProcessor
-    # 验证方法签名、返回值结构一致
-```
-
-### 6.4 监控与可观测性建议
-
-```python
-# 建议添加管道性能监控
-pipeline_metrics = {
-    "frames_processed": 0,
-    "frames_dropped": 0,
-    "avg_processing_time_ms": 0.0,
-    "persons_detected_per_frame": [],
-    "zone_occupancy_history": []
-}
-```
-
----
-
-## 7. 附录
-
-### 7.1 测试执行命令
-
-```bash
-# 运行所有姿态管道测试
-cd v1 && python -m pytest tests/integration/test_pose_pipeline.py -v
-
-# 运行特定测试类
-python -m pytest tests/integration/test_pose_pipeline.py::TestPosePipelineIntegration -v
-
-# 运行性能测试
-python -m pytest tests/integration/test_pose_pipeline.py::TestPipelinePerformance -v
-
-# 带覆盖率报告
-python -m pytest tests/integration/test_pose_pipeline.py --cov=src --cov-report=html
-```
-
-### 7.2 相关文件
-
-| 文件 | 说明 |
-|-----|-----|
-| `v1/src/services/pose_service.py` | 生产环境姿态估计服务 |
-| `v1/src/core/csi_processor.py` | CSI 数据处理核心 |
-| `v1/src/services/orchestrator.py` | 管道编排服务 |
-| `v1/tests/fixtures/csi_data.py` | CSI 测试数据 fixtures |
-
-### 7.3 频率参数说明
-
-```python
-# 5.8 GHz WiFi (常见配置)
-frequency = 5.8e9  # 5.8 GHz
-bandwidth = 80e6   # 80 MHz (WiFi 5/6)
-
-# 2.4 GHz WiFi (备选配置)
-frequency = 2.4e9  # 2.4 GHz
-bandwidth = 20e6   # 20 MHz
-```
+### 维护注意事项
+1. **Mock 同步**: 当实际组件 API 变更时，同步更新 Mock
+2. **阈值调整**: 根据实际运行环境调整性能阈值
+3. **测试稳定性**: 监控 flaky tests，及时修复不稳定的测试
+4. **文档更新**: 当管道流程变更时，更新测试文档

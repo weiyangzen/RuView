@@ -1,487 +1,487 @@
 # test_rate_limiting.py 深度研究文档
 
-## 1. 场景与职责
+## 场景与职责
 
-### 1.1 文件定位
-- **路径**: `v1/tests/integration/test_rate_limiting.py`
-- **类型**: 集成测试文件
-- **测试框架**: pytest + asyncio + FastAPI
-- **代码行数**: 565 行
+`test_rate_limiting.py` 是 WiFi-DensePose 系统的限流功能集成测试模块，负责验证 API 的速率限制、节流和配额管理功能。该测试确保系统能够防止滥用、保护资源，并为不同用户提供公平的访问控制。
 
-### 1.2 核心职责
-本测试文件负责验证 WiFi-DensePose API 的限流（Rate Limiting）功能的正确性和鲁棒性。限流是 API 网关的核心安全机制，用于防止滥用、保障服务可用性和公平分配资源。
+### 核心职责
+1. **基础限流验证**：验证每分钟/每小时的请求限制
+2. **中间件集成测试**：验证 FastAPI 限流中间件的正确工作
+3. **限流策略测试**：验证滑动窗口和令牌桶等高级限流算法
+4. **客户端识别测试**：验证基于 API Key、用户 ID、IP 的客户端识别
+5. **性能测试**：验证高并发场景下的限流准确性
+6. **内存管理测试**：验证限流数据的自动清理机制
 
-### 1.3 业务场景
-- **API 滥用防护**: 防止单个客户端过度请求导致服务降级
-- **公平使用**: 确保所有客户端获得合理的 API 访问配额
-- **分级限流**: 支持匿名用户、认证用户、管理员的不同限流策略
-- **端点级限流**: 对敏感操作（如校准）实施更严格的限制
-- **客户端识别**: 基于 API Key、用户 ID、IP 地址的多维度识别
+### 系统定位
+该测试位于 `v1/tests/integration/` 目录，与实际的限流中间件 (`v1/src/api/middleware/rate_limit.py`) 对应。测试采用 Mock 实现来验证限流逻辑，同时保持与生产代码的接口一致性。
 
 ---
 
-## 2. 功能点目的
+## 功能点目的
 
-### 2.1 测试覆盖功能
+### 1. 基础限流测试 - 正常请求 (`test_rate_limit_within_bounds_should_fail_initially`)
+**目的**：验证在正常限制范围内的请求被允许
 
-| 测试类 | 测试方法 | 功能目的 | 关键验证点 |
-|-------|---------|---------|-----------|
-| TestRateLimitingBasic | `test_rate_limit_within_bounds_should_fail_initially` | 正常请求限流通过 | 剩余配额、重置时间 |
-| TestRateLimitingBasic | `test_rate_limit_per_minute_exceeded_should_fail_initially` | 每分钟限流触发 | 429 状态码、Retry-After |
-| TestRateLimitingBasic | `test_rate_limit_per_hour_exceeded_should_fail_initially` | 每小时限流触发 | 长时间窗口限制 |
-| TestRateLimitingBasic | `test_blocked_client_should_fail_initially` | 黑名单机制 | 客户端封禁/解封 |
-| TestRateLimitingBasic | `test_endpoint_specific_rate_limiting_should_fail_initially` | 端点级限流 | 不同端点独立计数 |
-| TestRateLimitMiddleware | `test_middleware_allows_normal_requests_should_fail_initially` | 中间件正常放行 | 限流响应头 |
-| TestRateLimitMiddleware | `test_middleware_blocks_excessive_requests_should_fail_initially` | 中间件拦截超限 | 429 响应、响应头 |
-| TestRateLimitMiddleware | `test_middleware_client_identification_should_fail_initially` | 客户端识别 | API Key、User、IP |
-| TestRateLimitingStrategies | `test_sliding_window_limiter_should_fail_initially` | 滑动窗口算法 | 窗口内请求计数 |
-| TestRateLimitingStrategies | `test_token_bucket_limiter_should_fail_initially` | 令牌桶算法 | 令牌消耗/补充 |
-| TestRateLimitingStrategies | `test_token_bucket_refill_should_fail_initially` | 令牌补充机制 | 时间衰减补充 |
-| TestRateLimitingPerformance | `test_concurrent_rate_limit_checks_should_fail_initially` | 并发限流检查 | 多客户端独立计数 |
-| TestRateLimitingPerformance | `test_rate_limiter_memory_cleanup_should_fail_initially` | 内存清理 | 过期数据清理 |
+**验证点**：
+- 限制内请求返回 `allowed: True`
+- 响应包含 `remaining_minute` 和 `remaining_hour` 字段
 
-### 2.2 限流策略对比
+### 2. 每分钟限流测试 (`test_rate_limit_per_minute_exceeded_should_fail_initially`)
+**目的**：验证每分钟请求限制生效
 
-| 策略 | 算法复杂度 | 突发处理能力 | 适用场景 |
-|-----|-----------|-------------|---------|
-| 固定窗口 | O(1) | 差（窗口边界突发）| 简单计数 |
-| 滑动窗口 | O(n) | 好 | 精确限流 |
-| 令牌桶 | O(1) | 优秀 | 平滑流量 |
-| 漏桶 | O(1) | 差 | 严格匀速 |
+**验证点**：
+- 达到限制后请求被拒绝
+- 响应包含 `retry_after: 60`
+- 响应包含当前请求数和限制值
+
+### 3. 每小时限流测试 (`test_rate_limit_per_hour_exceeded_should_fail_initially`)
+**目的**：验证每小时请求限制生效
+
+**验证点**：
+- 达到小时限制后请求被拒绝
+- 响应包含 `retry_after: 3600`
+
+### 4. 客户端封禁测试 (`test_blocked_client_should_fail_initially`)
+**目的**：验证客户端封禁机制
+
+**验证点**：
+- 被封禁客户端的请求被拒绝
+- 解封后请求恢复正常
+
+### 5. 端点特定限流测试 (`test_endpoint_specific_rate_limiting_should_fail_initially`)
+**目的**：验证不同端点有独立的限流计数
+
+**验证点**：
+- `/api/pose/current` 和 `/api/stream/status` 有独立计数
+- 一个端点达到限制不影响另一个端点
+
+### 6. 中间件正常请求测试 (`test_middleware_allows_normal_requests_should_fail_initially`)
+**目的**：验证限流中间件允许正常请求通过
+
+**验证点**：
+- 正常请求返回 200 状态码
+- 响应头包含限流信息 (X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset)
+
+### 7. 中间件限流测试 (`test_middleware_blocks_excessive_requests_should_fail_initially`)
+**目的**：验证中间件正确拦截超限请求
+
+**验证点**：
+- 超限请求返回 429 状态码
+- 响应头包含 Retry-After
+- X-RateLimit-Remaining 为 0
+
+### 8. 客户端识别测试 (`test_middleware_client_identification_should_fail_initially`)
+**目的**：验证多种客户端识别方式
+
+**验证点**：
+- API Key 识别 (X-API-Key 头)
+- 用户 ID 识别 (request.state.user)
+- IP 地址识别
+
+### 9. 滑动窗口限流测试 (`test_sliding_window_limiter_should_fail_initially`)
+**目的**：验证滑动窗口算法的正确性
+
+**验证点**：
+- 窗口期内请求被正确计数
+- 超出窗口的旧请求被清理
+- 达到限制后请求被拒绝
+
+### 10. 令牌桶限流测试 (`test_token_bucket_limiter_should_fail_initially`)
+**目的**：验证令牌桶算法的正确性
+
+**验证点**：
+- 令牌消耗正确
+- 令牌耗尽后请求被拒绝
+- 响应包含剩余令牌数
+
+### 11. 令牌桶补充测试 (`test_token_bucket_refill_should_fail_initially`)
+**目的**：验证令牌随时间自动补充
+
+**验证点**：
+- 等待后令牌被补充
+- 补充后可以再次请求
+
+### 12. 并发限流测试 (`test_concurrent_rate_limit_checks_should_fail_initially`)
+**目的**：验证高并发场景下的限流准确性
+
+**验证点**：
+- 50 个并发请求都能正确处理
+- 不同客户端的请求独立计数
+
+### 13. 内存清理测试 (`test_rate_limiter_memory_cleanup_should_fail_initially`)
+**目的**：验证限流数据的自动清理
+
+**验证点**：
+- 旧请求记录被清理
+- 内存使用保持合理
 
 ---
 
-## 3. 具体技术实现
+## 具体技术实现
 
-### 3.1 关键流程
+### 关键流程
 
-#### 3.1.1 限流检查流程
-```python
-def check_rate_limit(self, client_id: str, endpoint: str = None) -> Dict[str, Any]:
-    # 1. 检查黑名单
-    if client_id in self.blocked_clients:
-        return {"allowed": False, "reason": "Client blocked", "retry_after": 3600}
-    
-    # 2. 清理过期请求记录
-    self._cleanup_old_requests(client_key)
-    
-    # 3. 计算当前窗口内请求数
-    recent_requests = [req for req in history if req > minute_ago]
-    hour_requests = len(history)
-    
-    # 4. 检查限流阈值
-    if len(recent_requests) >= requests_per_minute:
-        return {"allowed": False, "reason": "Rate limit exceeded (per minute)"}
-    
-    if hour_requests >= requests_per_hour:
-        return {"allowed": False, "reason": "Rate limit exceeded (per hour)"}
-    
-    # 5. 记录本次请求
-    self.request_history[client_key].append(now)
-    
-    return {
-        "allowed": True,
-        "remaining_minute": requests_per_minute - len(recent_requests) - 1,
-        "remaining_hour": requests_per_hour - hour_requests - 1
-    }
+#### 基础限流流程
+```
+Request → check_rate_limit(client_id, endpoint)
+    ↓
+Client blocked? → Yes → Return blocked response
+    ↓ No
+Cleanup old requests
+    ↓
+Count recent requests (last minute)
+    ↓
+Count hour requests
+    ↓
+Check per-minute limit exceeded? → Yes → Return limit exceeded
+    ↓ No
+Check per-hour limit exceeded? → Yes → Return limit exceeded
+    ↓ No
+Record request timestamp
+    ↓
+Return allowed response with remaining quota
 ```
 
-#### 3.1.2 滑动窗口算法
+#### 中间件限流流程
+```
+HTTP Request → RateLimitMiddleware.dispatch()
+    ↓
+Exempt path? → Yes → Pass through
+    ↓ No
+Get client ID
+    ↓
+Client blocked? → Yes → Return 429
+    ↓ No
+Get user type (anonymous/authenticated/admin)
+    ↓
+Check rate limits
+    ↓
+Limit exceeded? → Yes → Log violation, block if repeated, Return 429
+    ↓ No
+Record request
+    ↓
+Process request
+    ↓
+Add rate limit headers to response
+    ↓
+Return response
+```
+
+#### 滑动窗口算法
 ```python
 class SlidingWindowLimiter:
-    def check_limit(self, client_id: str) -> Dict[str, Any]:
+    def check_limit(self, client_id: str) -> Dict:
         now = time.time()
-        cutoff_time = now - self.window_size
         
-        # 移除窗口外请求
+        # 清理窗口外的旧请求
+        cutoff_time = now - self.window_size
         self.request_times[client_id] = [
             req_time for req_time in self.request_times[client_id]
             if req_time > cutoff_time
         ]
         
-        # 检查限流
+        # 检查是否达到限制
         if len(self.request_times[client_id]) >= self.max_requests:
             oldest_request = min(self.request_times[client_id])
             retry_after = int(oldest_request + self.window_size - now)
-            return {"allowed": False, "retry_after": max(retry_after, 1)}
+            return {"allowed": False, "retry_after": retry_after}
         
         # 记录请求
         self.request_times[client_id].append(now)
-        return {"allowed": True, "remaining": self.max_requests - len(self.request_times[client_id])}
+        return {"allowed": True, "remaining": ...}
 ```
 
-#### 3.1.3 令牌桶算法
+#### 令牌桶算法
 ```python
 class TokenBucketLimiter:
-    def check_limit(self, client_id: str) -> Dict[str, Any]:
+    def check_limit(self, client_id: str) -> Dict:
         now = time.time()
+        
+        if client_id not in self.buckets:
+            self.buckets[client_id] = {
+                "tokens": self.capacity,
+                "last_refill": now
+            }
+        
         bucket = self.buckets[client_id]
         
-        # 补充令牌
+        # 根据时间补充令牌
         time_elapsed = now - bucket["last_refill"]
         tokens_to_add = time_elapsed * self.refill_rate
         bucket["tokens"] = min(self.capacity, bucket["tokens"] + tokens_to_add)
         bucket["last_refill"] = now
         
-        # 检查并消耗令牌
+        # 检查令牌
         if bucket["tokens"] < 1:
-            return {
-                "allowed": False,
-                "retry_after": int((1 - bucket["tokens"]) / self.refill_rate)
-            }
+            return {"allowed": False, "retry_after": ...}
         
+        # 消耗令牌
         bucket["tokens"] -= 1
         return {"allowed": True, "tokens_remaining": bucket["tokens"]}
 ```
 
-#### 3.1.4 中间件集成流程
-```python
-async def __call__(self, request: Request, call_next):
-    # 1. 获取客户端标识
-    client_id = self._get_client_id(request)
-    endpoint = request.url.path
-    
-    # 2. 检查限流
-    limit_result = self.rate_limiter.check_rate_limit(client_id, endpoint)
-    
-    if not limit_result["allowed"]:
-        # 3. 返回 429 Too Many Requests
-        response = Response(
-            content=f"Rate limit exceeded: {limit_result['reason']}",
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS
-        )
-        response.headers["Retry-After"] = str(limit_result["retry_after"])
-        return response
-    
-    # 4. 处理请求并添加限流头
-    response = await call_next(request)
-    response.headers["X-RateLimit-Limit"] = str(self.rate_limiter.requests_per_minute)
-    response.headers["X-RateLimit-Remaining"] = str(limit_result["remaining_minute"])
-    return response
-```
+### 数据结构
 
-### 3.2 数据结构
-
-#### 3.2.1 限流器状态
+#### MockRateLimiter
 ```python
 class MockRateLimiter:
     def __init__(self, requests_per_minute: int = 60, requests_per_hour: int = 1000):
         self.requests_per_minute = requests_per_minute
         self.requests_per_hour = requests_per_hour
-        self.request_history: Dict[str, List[datetime]] = {}  # 客户端请求历史
-        self.blocked_clients: Set[str] = set()                # 黑名单
+        self.request_history = {}      # {client_key: [timestamp, ...]}
+        self.blocked_clients = set()   # {client_id, ...}
 ```
 
-#### 3.2.2 限流响应
+#### 限流响应格式
 ```python
-# 允许通过
+# 允许请求
 {
     "allowed": True,
-    "remaining_minute": 57,      # 剩余每分钟配额
-    "remaining_hour": 987,       # 剩余每小时配额
-    "reset_time": datetime       # 重置时间
+    "remaining_minute": int,
+    "remaining_hour": int,
+    "reset_time": datetime
 }
 
-# 拒绝请求
+# 拒绝请求 (每分钟限制)
 {
     "allowed": False,
     "reason": "Rate limit exceeded (per minute)",
-    "retry_after": 60,           # 建议等待秒数
-    "current_requests": 60,      # 当前请求数
-    "limit": 60                  # 限制阈值
+    "retry_after": 60,
+    "current_requests": int,
+    "limit": int
+}
+
+# 拒绝请求 (客户端被封禁)
+{
+    "allowed": False,
+    "reason": "Client blocked",
+    "retry_after": 3600
 }
 ```
 
-#### 3.2.3 HTTP 响应头
+#### 中间件响应头
 ```python
-# 标准限流响应头
-X-RateLimit-Limit: 60           # 限流上限
-X-RateLimit-Remaining: 57       # 剩余配额
-X-RateLimit-Reset: 1699123456   # 重置时间戳
-X-RateLimit-Window: 60          # 窗口大小
-Retry-After: 60                 # 429 响应中建议等待时间
+{
+    "X-RateLimit-Limit": str,      # 限制总数
+    "X-RateLimit-Remaining": str,   # 剩余请求数
+    "X-RateLimit-Reset": str,       # 重置时间戳
+    "Retry-After": str             # 重试等待时间 (429 响应)
+}
 ```
 
-### 3.3 客户端识别策略
+### 限流配置
 
+#### 用户类型限制
 ```python
-def _get_client_id(self, request: Request) -> str:
-    # 优先级1: API Key
-    api_key = request.headers.get("X-API-Key")
-    if api_key:
-        return f"api:{api_key}"
-    
-    # 优先级2: 认证用户
-    if hasattr(request.state, "user") and request.state.user:
-        return f"user:{request.state.user.get('id', 'unknown')}"
-    
-    # 优先级3: IP 地址
-    return f"ip:{request.client.host}"
+rate_limits = {
+    "anonymous": {
+        "requests": 60,      # 默认配置
+        "window": 60,
+        "burst": 10
+    },
+    "authenticated": {
+        "requests": 1000,    # 认证用户更高限制
+        "window": 60,
+        "burst": 50
+    },
+    "admin": {
+        "requests": 10000,   # 管理员几乎无限制
+        "window": 60,
+        "burst": 100
+    }
+}
 ```
 
----
-
-## 4. 关键代码路径与文件引用
-
-### 4.1 Mock 实现
-
-#### 4.1.1 MockRateLimiter
+#### 端点特定限制
 ```python
-class MockRateLimiter:
-    """模拟限流器 - 双窗口（分钟/小时）策略"""
-    
-    def check_rate_limit(self, client_id: str, endpoint: str = None) -> Dict[str, Any]:
-        # 实现双窗口限流逻辑
-        # - 每分钟限制: requests_per_minute
-        # - 每小时限制: requests_per_hour
-        pass
-    
-    def _cleanup_old_requests(self, client_key: str):
-        # 清理超过 1 小时的旧请求记录
-        pass
+path_limits = {
+    "/api/v1/pose/current": {"requests": 60, "window": 60},    # 1 req/sec
+    "/api/v1/pose/analyze": {"requests": 10, "window": 60},   # 10 req/min
+    "/api/v1/pose/calibrate": {"requests": 1, "window": 300}, # 1 req/5min
+    "/api/v1/stream/start": {"requests": 5, "window": 60},    # 5 req/min
+    "/api/v1/stream/stop": {"requests": 5, "window": 60},     # 5 req/min
+}
 ```
 
-### 4.2 生产环境实现
-
-| Mock 组件 | 生产环境对应 | 文件路径 |
-|----------|-------------|---------|
-| MockRateLimiter | RateLimiter | `v1/src/middleware/rate_limit.py` |
-| RateLimitMiddleware | RateLimitMiddleware | `v1/src/api/middleware/rate_limit.py` |
-| SlidingWindowLimiter | SlidingWindowCounter | `v1/src/middleware/rate_limit.py` |
-| TokenBucketLimiter | TokenBucket | `v1/src/middleware/rate_limit.py` |
-
-### 4.3 生产限流中间件 (v1/src/middleware/rate_limit.py)
-
+#### 豁免路径
 ```python
-class RateLimiter:
-    """生产环境限流器"""
-    
-    def __init__(self, settings: Settings):
-        self.enabled = settings.enable_rate_limiting
-        self.default_limit = settings.rate_limit_requests
-        self.authenticated_limit = settings.rate_limit_authenticated_requests
-        self.window_size = settings.rate_limit_window
-        self._sliding_windows: Dict[str, SlidingWindowCounter] = {}
-        self._token_buckets: Dict[str, TokenBucket] = {}
-```
-
-### 4.4 API 限流中间件 (v1/src/api/middleware/rate_limit.py)
-
-```python
-class RateLimitMiddleware(BaseHTTPMiddleware):
-    """FastAPI 限流中间件"""
-    
-    def __init__(self, app):
-        super().__init__(app)
-        self.rate_limits = {
-            "anonymous": {"requests": 100, "window": 3600, "burst": 10},
-            "authenticated": {"requests": 1000, "window": 3600, "burst": 50},
-            "admin": {"requests": 10000, "window": 3600, "burst": 100}
-        }
-        self.path_limits = {
-            "/api/v1/pose/current": {"requests": 60, "window": 60},
-            "/api/v1/pose/analyze": {"requests": 10, "window": 60},
-            "/api/v1/pose/calibrate": {"requests": 1, "window": 300},
-            "/api/v1/stream/start": {"requests": 5, "window": 60},
-        }
+exempt_paths = {
+    "/health",
+    "/ready",
+    "/live",
+    "/version",
+    "/metrics"
+}
 ```
 
 ---
 
-## 5. 依赖与外部交互
+## 关键代码路径与文件引用
 
-### 5.1 直接依赖
+### 测试文件
+- **主文件**: `v1/tests/integration/test_rate_limiting.py` (565 lines)
 
+### 生产代码对应
+- **限流中间件**: `v1/src/api/middleware/rate_limit.py` (325 lines)
+
+### Mock 组件定义
+- `MockRateLimiter` (行 17-108)
+- `SlidingWindowLimiter` (行 369-412)
+- `TokenBucketLimiter` (行 414-456)
+- `RateLimitMiddleware` (行 241-291)
+
+### 测试类结构
 ```python
-import pytest              # 测试框架
-import asyncio             # 异步编程
+class TestRateLimitingBasic:
+    """基础限流测试"""
+    - test_rate_limit_within_bounds_should_fail_initially
+    - test_rate_limit_per_minute_exceeded_should_fail_initially
+    - test_rate_limit_per_hour_exceeded_should_fail_initially
+    - test_blocked_client_should_fail_initially
+    - test_endpoint_specific_rate_limiting_should_fail_initially
+
+class TestRateLimitMiddleware:
+    """中间件集成测试"""
+    - test_middleware_allows_normal_requests_should_fail_initially
+    - test_middleware_blocks_excessive_requests_should_fail_initially
+    - test_middleware_client_identification_should_fail_initially
+
+class TestRateLimitingStrategies:
+    """限流策略测试"""
+    - test_sliding_window_limiter_should_fail_initially
+    - test_token_bucket_limiter_should_fail_initially
+    - test_token_bucket_refill_should_fail_initially
+
+class TestRateLimitingPerformance:
+    """性能测试"""
+    - test_concurrent_rate_limit_checks_should_fail_initially
+    - test_rate_limiter_memory_cleanup_should_fail_initially
+```
+
+---
+
+## 依赖与外部交互
+
+### 直接依赖
+```python
+import pytest
+import asyncio
 from datetime import datetime, timedelta
 from typing import Dict, Any, List
 from unittest.mock import AsyncMock, MagicMock, patch
 import time
 
-from fastapi import HTTPException, status, Request, Response  # FastAPI 组件
+from fastapi import HTTPException, status, Request, Response
 ```
 
-### 5.2 配置依赖
+### 外部库依赖
+| 库 | 用途 |
+|----|------|
+| pytest | 测试框架 |
+| pytest-asyncio | 异步测试支持 |
+| fastapi | FastAPI 组件 (Request, Response, status) |
+| asyncio | 异步编程 |
 
+### 生产代码依赖
+测试中的 `RateLimitMiddleware` Mock 基于实际生产代码的接口设计：
+- 使用相同的响应头名称
+- 使用相同的 HTTP 状态码 (429)
+- 使用相同的客户端识别逻辑
+
+### 客户端识别逻辑
 ```python
-# 从 settings 加载限流配置
-class Settings:
-    enable_rate_limiting: bool = True
-    rate_limit_requests: int = 100              # 匿名用户
-    rate_limit_authenticated_requests: int = 1000  # 认证用户
-    rate_limit_window: int = 3600               # 1 小时窗口
-```
-
-### 5.3 外部存储（生产环境）
-
-```python
-# 生产环境建议使用 Redis 存储限流数据
-redis_client = redis.Redis(host='localhost', port=6379, db=0)
-
-# Redis 限流实现示例
-key = f"rate_limit:{client_id}"
-current = redis_client.incr(key)
-if current == 1:
-    redis_client.expire(key, window_size)
-if current > limit:
-    raise RateLimitExceeded()
+def _get_client_id(self, request: Request) -> str:
+    # 1. 检查 API Key
+    api_key = request.headers.get("X-API-Key")
+    if api_key:
+        return f"api:{api_key}"
+    
+    # 2. 检查用户 ID (来自认证)
+    if hasattr(request.state, "user") and request.state.user:
+        return f"user:{request.state.user.get('id', 'unknown')}"
+    
+    # 3. 回退到 IP 地址
+    return f"ip:{request.client.host}"
 ```
 
 ---
 
-## 6. 风险、边界与改进建议
+## 风险、边界与改进建议
 
-### 6.1 已知风险
+### 已知风险
 
-#### 6.1.1 内存泄漏风险（当前实现）
+#### 1. 分布式环境限制
+- **问题**: 当前实现使用内存存储，无法在分布式环境中共享限流状态
+- **影响**: 多实例部署时限流不准确
+- **缓解**: 生产环境应使用 Redis 等共享存储
+
+#### 2. 时钟漂移
+- **问题**: 依赖系统时钟计算时间窗口
+- **影响**: 时钟调整可能导致限流异常
+- **缓解**: 使用单调时钟 (time.monotonic())
+
+#### 3. 内存泄漏风险
+- **问题**: 大量不同客户端可能导致内存增长
+- **影响**: 长期运行可能 OOM
+- **缓解**: 定期清理过期数据，设置最大客户端数
+
+### 边界情况
+
+#### 1. 时间边界
+- 窗口边界处的请求计数
+- 夏令时切换
+- 闰秒处理
+
+#### 2. 并发边界
+- 同时到达的多个请求
+- 清理操作与请求检查的竞态条件
+
+#### 3. 配置边界
+- 限制值为 0
+- 窗口时间为 0
+- 极大限制值 (溢出)
+
+### 改进建议
+
+#### 1. 生产环境增强
 ```python
-# 当前使用内存存储请求历史
-self.request_history: Dict[str, List[datetime]] = {}
-
-# 风险: 大量客户端会导致内存无限增长
-# 缓解: _cleanup_old_requests 定期清理，但仍有窗口期
-```
-
-#### 6.1.2 分布式环境不一致
-```python
-# 当前实现仅在单实例内存中维护状态
-# 分布式部署时，各实例限流状态不共享
-# 可能导致实际限流阈值 = 实例数 × 配置阈值
-```
-
-#### 6.1.3 时钟漂移问题
-```python
-# 基于系统时间的滑动窗口
-now = datetime.utcnow()
-minute_ago = now - timedelta(minutes=1)
-
-# 风险: 多服务器时钟不同步导致限流判断错误
-```
-
-### 6.2 边界条件
-
-| 边界条件 | 当前行为 | 风险等级 |
-|---------|---------|---------|
-| 客户端 ID 冲突 | 不同识别方式可能映射到同一 ID | 中 |
-| 窗口边界突发 | 滑动窗口边界可能允许 2×limit 请求 | 中 |
-| 极高并发 (>1000 req/s) | 未测试 | 高 |
-| 长时间运行 (>24h) | 内存历史持续增长 | 中 |
-| 负向时间调整 | 可能导致限流误判 | 低 |
-
-### 6.3 改进建议
-
-#### 6.3.1 Redis 后端支持
-```python
-# 建议: 添加 Redis 后端实现分布式限流
+# 建议：添加 Redis 支持
 class RedisRateLimiter:
     def __init__(self, redis_client):
         self.redis = redis_client
     
-    def check_rate_limit(self, client_id: str) -> Dict[str, Any]:
-        key = f"ratelimit:{client_id}"
-        pipe = self.redis.pipeline()
-        now = time.time()
-        pipe.zremrangebyscore(key, 0, now - self.window)
-        pipe.zcard(key)
-        pipe.zadd(key, {str(now): now})
-        pipe.expire(key, self.window)
-        _, current_count, _, _ = pipe.execute()
-        # ...
+    async def check_rate_limit(self, client_id: str) -> Dict:
+        # 使用 Redis 实现分布式限流
+        pass
 ```
 
-#### 6.3.2 限流策略配置化
+#### 2. 测试覆盖增强
 ```python
-# 建议: 支持动态限流策略配置
-rate_limit_policies = {
-    "default": {"algorithm": "sliding_window", "limit": 100, "window": 3600},
-    "burst": {"algorithm": "token_bucket", "capacity": 50, "refill_rate": 10},
-    "strict": {"algorithm": "fixed_window", "limit": 10, "window": 60}
-}
+# 建议添加的测试用例
+def test_rate_limit_with_clock_drift():
+    """测试时钟漂移场景"""
+    pass
+
+def test_rate_limit_under_high_load():
+    """测试高负载场景"""
+    pass
+
+def test_rate_limit_with_redis_backend():
+    """测试 Redis 后端"""
+    pass
 ```
 
-#### 6.3.3 限流事件监控
-```python
-# 建议: 添加限流事件日志和指标
-rate_limit_metrics = {
-    "requests_allowed": Counter(),
-    "requests_denied": Counter(),
-    "active_clients": Gauge(),
-    "average_latency": Histogram()
-}
+#### 3. 监控与告警
+- 记录限流触发次数
+- 监控不同客户端的请求模式
+- 异常流量告警
 
-def log_rate_limit_event(client_id: str, allowed: bool, reason: str):
-    logger.info("rate_limit_event", extra={
-        "client_id": client_id,
-        "allowed": allowed,
-        "reason": reason,
-        "timestamp": datetime.utcnow().isoformat()
-    })
-```
+#### 4. 配置热更新
+- 支持运行时调整限流配置
+- 无需重启服务
 
-#### 6.3.4 自适应限流
-```python
-# 建议: 基于系统负载动态调整限流阈值
-class AdaptiveRateLimiter:
-    def adjust_limit(self, system_load: float):
-        if system_load > 0.8:
-            self.current_limit = int(self.base_limit * 0.5)
-        elif system_load < 0.3:
-            self.current_limit = int(self.base_limit * 1.5)
-```
-
-### 6.4 生产环境检查清单
-
-- [ ] 启用 Redis 后端实现分布式限流
-- [ ] 配置合理的限流阈值（基于容量规划）
-- [ ] 设置限流监控告警
-- [ ] 实现限流旁路机制（紧急情况）
-- [ ] 定期审查限流日志识别异常模式
-- [ ] 配置 CDN/边缘限流减轻源站压力
-
----
-
-## 7. 附录
-
-### 7.1 HTTP 状态码
-
-| 状态码 | 含义 | 使用场景 |
-|-------|-----|---------|
-| 200 | OK | 正常请求通过 |
-| 429 | Too Many Requests | 限流触发 |
-| 503 | Service Unavailable | 服务过载（备用）|
-
-### 7.2 测试执行命令
-
-```bash
-# 运行所有限流测试
-cd v1 && python -m pytest tests/integration/test_rate_limiting.py -v
-
-# 运行特定算法测试
-python -m pytest tests/integration/test_rate_limiting.py::TestRateLimitingStrategies -v
-
-# 运行性能测试
-python -m pytest tests/integration/test_rate_limiting.py::TestRateLimitingPerformance -v
-
-# 带异步支持
-python -m pytest tests/integration/test_rate_limiting.py -v --asyncio-mode=auto
-```
-
-### 7.3 相关配置
-
-```python
-# .env 文件示例
-ENABLE_RATE_LIMITING=true
-RATE_LIMIT_REQUESTS=100
-RATE_LIMIT_AUTHENTICATED_REQUESTS=1000
-RATE_LIMIT_WINDOW=3600
-
-# Redis 配置（生产环境）
-REDIS_URL=redis://localhost:6379/0
-```
-
-### 7.4 相关 ADR
-
-- ADR-XXX: Rate Limiting Architecture (待确认)
-- ADR-XXX: Distributed Rate Limiting Strategy (待确认)
+### 维护注意事项
+1. **配置同步**: 确保测试配置与生产配置一致
+2. **阈值调整**: 根据实际流量调整限流阈值
+3. **日志监控**: 监控限流触发情况，识别潜在问题
+4. **性能基准**: 定期测试限流逻辑的性能开销

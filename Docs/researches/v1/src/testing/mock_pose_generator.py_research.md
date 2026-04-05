@@ -1,49 +1,76 @@
-# v1/src/testing/mock_pose_generator.py 研究文档
+# v1/src/testing/mock_pose_generator.py 深度研究文档
 
-## 1. 场景与职责
+## 场景与职责
 
-### 1.1 文件定位
+`mock_pose_generator.py` 是 WiFi-DensePose 项目中用于生成合成人姿态估计数据的测试工具模块。该模块提供了一系列函数来模拟真实的人体姿态检测结果，包括关键点、边界框、活动分类和区域占用统计，**仅用于开发和测试环境**。
 
-`v1/src/testing/mock_pose_generator.py` 是 WiFi-DensePose 项目的姿态估计测试基础设施，专门用于生成合成人体姿态数据。该模块使开发者能够在没有训练好的深度学习模型和真实 CSI 数据的情况下，开发和测试姿态估计算法、API 接口和前端展示功能。
-
-### 1.2 核心职责
-
-- **人体姿态生成**: 生成符合 COCO 格式的 17 个人体关键点
-- **边界框生成**: 生成人体检测边界框（归一化坐标）
-- **活动分类模拟**: 模拟人体活动状态（站立、行走、坐下、躺卧）
-- **区域占用统计**: 生成区域人员占用数据
-- **历史数据模拟**: 生成时间序列姿态统计数据
-- **活动记录生成**: 模拟近期活动检测记录
-
-### 1.3 使用场景
-
-| 场景 | 详细说明 |
-|------|----------|
-| **模型开发** | 在没有训练好的 DensePose 模型时，开发姿态估计算法流程 |
-| **API 开发** | 开发 REST API 和 WebSocket 接口，验证数据格式 |
-| **前端开发** | 前端开发者无需后端模型即可开发 UI 组件 |
-| **集成测试** | 验证端到端数据流：CSI → 姿态 → API → 前端 |
-| **演示环境** | 向客户演示产品功能，无需配置硬件 |
-| **负载测试** | 生成大量并发姿态数据，测试系统性能 |
+### 核心职责
+1. **单人体姿态生成**: 生成包含 17 个 COCO 格式关键点的单人姿态数据
+2. **多人体姿态生成**: 支持生成多个人体的姿态检测数据
+3. **区域占用模拟**: 模拟不同区域的 occupancy 统计信息
+4. **历史数据生成**: 生成时间序列的历史姿态数据用于测试分析接口
+5. **活动统计模拟**: 生成检测成功率和活动分布等统计信息
 
 ---
 
-## 2. 功能点目的
+## 功能点目的
 
-### 2.1 核心功能函数
+### 1. 关键点生成 (`generate_mock_keypoints()`)
 
-| 函数 | 返回类型 | 功能描述 |
-|------|----------|----------|
-| `generate_mock_keypoints()` | `List[Dict[str, Any]]` | 生成 17 个 COCO 格式关键点 |
-| `generate_mock_bounding_box()` | `Dict[str, float]` | 生成人体边界框 |
-| `generate_mock_poses()` | `List[Dict[str, Any]]` | 生成完整姿态检测结果列表 |
-| `generate_mock_zone_occupancy()` | `Dict[str, Any]` | 生成区域占用数据 |
-| `generate_mock_zones_summary()` | `Dict[str, Any]` | 生成多区域汇总数据 |
-| `generate_mock_historical_data()` | `Dict[str, Any]` | 生成历史统计数据 |
-| `generate_mock_recent_activities()` | `List[Dict[str, Any]]` | 生成近期活动记录 |
-| `generate_mock_statistics()` | `Dict[str, Any]` | 生成姿态估计统计信息 |
+生成 17 个 COCO 格式的关键点，覆盖人体主要关节：
+- 面部: nose, left_eye, right_eye, left_ear, right_ear
+- 上肢: left_shoulder, right_shoulder, left_elbow, right_elbow, left_wrist, right_wrist
+- 下肢: left_hip, right_hip, left_knee, right_knee, left_ankle, right_ankle
 
-### 2.2 COCO 关键点定义
+每个关键点包含: name, x (归一化坐标), y (归一化坐标), confidence (置信度)
+
+### 2. 边界框生成 (`generate_mock_bounding_box()`)
+
+生成归一化的边界框坐标 (x, y, width, height)，模拟人体检测框。
+
+### 3. 姿态检测生成 (`generate_mock_poses()`)
+
+生成完整的姿态检测数据，包含：
+- person_id: 人员标识
+- confidence: 整体检测置信度
+- keypoints: 17 个关键点列表
+- bounding_box: 边界框
+- activity: 活动类别 (standing/sitting/walking/lying)
+- timestamp: ISO 格式时间戳
+
+### 4. 区域占用数据 (`generate_mock_zone_occupancy()`)
+
+模拟特定区域的人员占用情况，用于测试 occupancy 监控功能。
+
+### 5. 区域汇总 (`generate_mock_zones_summary()`)
+
+生成多个区域的 occupancy 汇总统计。
+
+### 6. 历史数据生成 (`generate_mock_historical_data()`)
+
+生成时间序列的历史数据，支持：
+- 指定时间范围
+- 可配置聚合间隔
+- 可选原始数据包含
+
+### 7. 近期活动 (`generate_mock_recent_activities()`)
+
+生成近期检测到的活动列表，带时间戳和持续时间。
+
+### 8. 统计信息 (`generate_mock_statistics()`)
+
+生成姿态估计的汇总统计，包括：
+- 检测总数/成功数/失败数
+- 成功率
+- 平均置信度
+- 处理时间
+- 活动分布
+
+---
+
+## 具体技术实现
+
+### 关键点名称定义 (COCO 格式)
 
 ```python
 keypoint_names = [
@@ -54,512 +81,296 @@ keypoint_names = [
 ]
 ```
 
-符合 [COCO 人体姿态估计数据集](https://cocodataset.org/#keypoints-eval) 标准。
+### 随机值生成策略
 
----
+| 数据类型 | 生成方式 | 范围 |
+|---------|---------|------|
+| 关键点坐标 | `random.uniform(0.1, 0.9)` | 避免边缘区域 |
+| 关键点置信度 | `random.uniform(0.5, 0.95)` | 模拟中等偏高置信度 |
+| 边界框位置 | `random.uniform(0.1, 0.6)` | 确保框在图像内 |
+| 边界框尺寸 | `random.uniform(0.2, 0.4)` (w), `random.uniform(0.3, 0.5)` (h) | 合理人体比例 |
+| 活动类别 | `random.choice([...])` | standing/sitting/walking/lying |
+| 人员数量 | `random.randint(1, min(3, max_persons))` | 1-3 人 |
 
-## 3. 具体技术实现
+### 数据结构示例
 
-### 3.1 数据结构定义
-
-#### 3.1.1 关键点结构
-
+#### 姿态检测数据格式
 ```python
 {
-    "name": str,        # 关键点名称，如 "nose"
-    "x": float,         # 归一化 x 坐标 [0.0, 1.0]
-    "y": float,         # 归一化 y 坐标 [0.0, 1.0]
-    "confidence": float # 置信度 [0.5, 0.95]
+    "person_id": 0,
+    "confidence": 0.75,
+    "keypoints": [
+        {"name": "nose", "x": 0.5, "y": 0.3, "confidence": 0.9},
+        # ... 16 more keypoints
+    ],
+    "bounding_box": {"x": 0.3, "y": 0.2, "width": 0.25, "height": 0.5},
+    "activity": "standing",
+    "timestamp": "2026-04-05T08:31:43.027018"
 }
 ```
 
-#### 3.1.2 边界框结构
-
+#### 历史数据聚合格式
 ```python
 {
-    "x": float,      # 左上角 x 坐标 [0.1, 0.6]
-    "y": float,      # 左上角 y 坐标 [0.1, 0.6]
-    "width": float,  # 宽度 [0.2, 0.4]
-    "height": float  # 高度 [0.3, 0.5]
-}
-```
-
-#### 3.1.3 姿态检测结果结构
-
-```python
-{
-    "person_id": int,           # 人员标识符
-    "confidence": float,        # 整体置信度 [0.3, 0.95]
-    "keypoints": List[Dict],    # 17 个关键点
-    "bounding_box": Dict,       # 边界框
-    "activity": str,            # 活动类型
-    "timestamp": str            # ISO 格式时间戳
-}
-```
-
-### 3.2 核心算法实现
-
-#### 3.2.1 关键点生成算法
-
-```python
-def generate_mock_keypoints() -> List[Dict[str, Any]]:
-    keypoints = []
-    for name in keypoint_names:  # 17 个关键点
-        keypoints.append({
-            "name": name,
-            "x": random.uniform(0.1, 0.9),      # 避免边缘
-            "y": random.uniform(0.1, 0.9),
-            "confidence": random.uniform(0.5, 0.95),
-        })
-    return keypoints
-```
-
-**设计考量**:
-- 坐标范围 `[0.1, 0.9]` 避免关键点出现在图像边缘
-- 置信度范围 `[0.5, 0.95]` 模拟真实检测的不确定性
-- 完全随机分布，不保证人体解剖学合理性
-
-#### 3.2.2 边界框生成算法
-
-```python
-def generate_mock_bounding_box() -> Dict[str, float]:
-    x = random.uniform(0.1, 0.6)      # 确保 x + width <= 1.0
-    y = random.uniform(0.1, 0.6)      # 确保 y + height <= 1.0
-    width = random.uniform(0.2, 0.4)
-    height = random.uniform(0.3, 0.5)  # 人体通常 taller than wide
-    return {"x": x, "y": y, "width": width, "height": height}
-```
-
-**边界约束**:
-- `x + width <= 1.0` 通过限制 x 范围为 `[0.1, 0.6]` 和 width 为 `[0.2, 0.4]` 隐式保证
-- `height` 范围大于 `width`，模拟人体直立姿态
-
-#### 3.2.3 姿态列表生成算法
-
-```python
-def generate_mock_poses(max_persons: int = 3) -> List[Dict[str, Any]]:
-    _show_banner()  # 显示警告
-    
-    num_persons = random.randint(1, min(3, max_persons))  # 1-3 人
-    poses = []
-    
-    for i in range(num_persons):
-        pose = {
-            "person_id": i,
-            "confidence": random.uniform(0.3, 0.95),
-            "keypoints": generate_mock_keypoints(),
-            "bounding_box": generate_mock_bounding_box(),
-            "activity": random.choice(["standing", "sitting", "walking", "lying"]),
-            "timestamp": datetime.now().isoformat(),
-        }
-        poses.append(pose)
-    
-    return poses
-```
-
-### 3.3 高级数据生成
-
-#### 3.3.1 区域占用数据
-
-```python
-def generate_mock_zone_occupancy(zone_id: str) -> Dict[str, Any]:
-    count = random.randint(0, 5)  # 0-5 人
-    persons = []
-    
-    for i in range(count):
-        persons.append({
-            "person_id": f"person_{i}",
-            "confidence": random.uniform(0.7, 0.95),
-            "activity": random.choice(["standing", "sitting", "walking"]),
-        })
-    
-    return {
-        "count": count,
-        "max_occupancy": 10,
-        "persons": persons,
-        "timestamp": datetime.now(),
+    "timestamp": datetime_obj,
+    "total_persons": 5,
+    "zones": {
+        "zone_1": {"occupancy": 2, "avg_confidence": 0.85},
+        "zone_2": {"occupancy": 1, "avg_confidence": 0.78},
     }
+}
 ```
 
-#### 3.3.2 历史数据生成
+### 时间处理
 
 ```python
-def generate_mock_historical_data(
-    start_time: datetime,
-    end_time: datetime,
-    zone_ids: Optional[List[str]] = None,
-    aggregation_interval: int = 300,  # 5 分钟
-    include_raw_data: bool = False,
-) -> Dict[str, Any]:
-    # 时间序列数据生成
-    current_time = start_time
-    aggregated_data = []
-    
-    while current_time < end_time:
-        data_point = {
-            "timestamp": current_time,
-            "total_persons": random.randint(0, 8),
-            "zones": {},
-        }
-        
-        for zone_id in zones:
-            data_point["zones"][zone_id] = {
-                "occupancy": random.randint(0, 3),
-                "avg_confidence": random.uniform(0.7, 0.95),
-            }
-        
-        aggregated_data.append(data_point)
-        current_time += timedelta(seconds=aggregation_interval)
-    
-    return {
-        "aggregated_data": aggregated_data,
-        "raw_data": raw_data if include_raw_data else None,
-        "total_records": len(aggregated_data),
-    }
+from datetime import datetime, timedelta
+
+# 当前时间
+datetime.now().isoformat()
+
+# 历史时间偏移
+datetime.now() - timedelta(minutes=random.randint(0, 60))
+
+# 时间序列生成
+current_time += timedelta(seconds=aggregation_interval)
 ```
 
-### 3.4 警告机制
+### 全局状态管理
 
 ```python
-# 全局状态
-_banner_shown = False
+_banner_shown = False  # 模块级状态，确保警告只显示一次
 
 def _show_banner() -> None:
-    """显示 Mock 模式警告横幅（每会话一次）"""
     global _banner_shown
     if not _banner_shown:
         logger.warning(MOCK_POSE_BANNER)
         _banner_shown = True
 ```
 
-警告横幅内容：
-```
-================================================================================
-  WARNING: MOCK POSE MODE ACTIVE - Using synthetic pose data
+---
 
-  All pose detections are randomly generated and do NOT represent real humans.
-  For real pose estimation, provide trained model weights and real CSI data.
-  See docs/hardware-setup.md for configuration instructions.
-================================================================================
+## 关键代码路径与文件引用
+
+### 函数定义位置
+
+| 函数 | 行号 | 说明 |
+|-----|------|------|
+| `generate_mock_keypoints()` | 41-63 | 生成 17 个 COCO 关键点 |
+| `generate_mock_bounding_box()` | 66-77 | 生成边界框 |
+| `generate_mock_poses()` | 80-108 | 生成完整姿态数据 |
+| `generate_mock_zone_occupancy()` | 111-137 | 区域占用数据 |
+| `generate_mock_zones_summary()` | 140-173 | 多区域汇总 |
+| `generate_mock_historical_data()` | 176-233 | 历史时间序列数据 |
+| `generate_mock_recent_activities()` | 236-265 | 近期活动列表 |
+| `generate_mock_statistics()` | 268-301 | 统计汇总 |
+
+### 调用方依赖
+
+| 调用模块 | 调用函数 | 使用场景 |
+|---------|---------|---------|
+| `src/testing/__init__.py` | `generate_mock_poses`, `generate_mock_keypoints`, `generate_mock_bounding_box` | 模块导出 |
+| `src/services/pose_service.py:403-404` | `generate_mock_poses` | `_generate_mock_poses()` 方法 |
+| `src/services/pose_service.py:528-531` | `generate_mock_poses` | `estimate_poses()` API 方法 |
+| `src/services/pose_service.py:596-597` | `generate_mock_zone_occupancy` | `get_zone_occupancy()` API |
+| `src/services/pose_service.py:620-621` | `generate_mock_zones_summary` | `get_zones_summary()` API |
+| `src/services/pose_service.py:653-660` | `generate_mock_historical_data` | `get_historical_data()` API |
+| `src/services/pose_service.py:682-683` | `generate_mock_recent_activities` | `get_recent_activities()` API |
+| `src/services/pose_service.py:745-746` | `generate_mock_statistics` | `get_statistics()` API |
+
+### 调用流程
+
+```
+src/services/pose_service.py
+├── _estimate_poses() [第 387-404 行]
+│   └── if self.settings.mock_pose_data:
+│       └── from src.testing.mock_pose_generator import generate_mock_poses
+│       └── generate_mock_poses(max_persons=self.settings.pose_max_persons)
+│
+├── estimate_poses() [第 491-580 行]
+│   └── if csi_data is None and self.settings.mock_pose_data:
+│       └── from src.testing.mock_pose_generator import generate_mock_poses
+│       └── generate_mock_poses(max_persons=...)
+│
+├── get_zone_occupancy() [第 588-610 行]
+│   └── if self.settings.mock_pose_data:
+│       └── from src.testing.mock_pose_generator import generate_mock_zone_occupancy
+│       └── generate_mock_zone_occupancy(zone_id)
+│
+├── get_zones_summary() [第 612-642 行]
+│   └── if self.settings.mock_pose_data:
+│       └── from src.testing.mock_pose_generator import generate_mock_zones_summary
+│       └── generate_mock_zones_summary()
+│
+├── get_historical_data() [第 644-672 行]
+│   └── if self.settings.mock_pose_data:
+│       └── from src.testing.mock_pose_generator import generate_mock_historical_data
+│       └── generate_mock_historical_data(...)
+│
+├── get_recent_activities() [第 674-690 行]
+│   └── if self.settings.mock_pose_data:
+│       └── from src.testing.mock_pose_generator import generate_mock_recent_activities
+│       └── generate_mock_recent_activities(...)
+│
+└── get_statistics() [第 737-773 行]
+    └── if self.settings.mock_pose_data:
+        └── from src.testing.mock_pose_generator import generate_mock_statistics
+        └── generate_mock_statistics(start_time, end_time)
 ```
 
 ---
 
-## 4. 关键代码路径与文件引用
+## 依赖与外部交互
 
-### 4.1 调用方（上游依赖）
+### 外部依赖
 
-| 调用方文件 | 调用行号 | 调用函数 | 调用场景 |
-|------------|----------|----------|----------|
-| `v1/src/services/pose_service.py` | 403-404 | `generate_mock_poses` | `_generate_mock_poses()` 方法 |
-| `v1/src/services/pose_service.py` | 528-531 | `generate_mock_poses` | `estimate_poses()` API 方法 |
-| `v1/src/services/pose_service.py` | 596-597 | `generate_mock_zone_occupancy` | `get_zone_occupancy()` API |
-| `v1/src/services/pose_service.py` | 620-621 | `generate_mock_zones_summary` | `get_zones_summary()` API |
-| `v1/src/services/pose_service.py` | 653-660 | `generate_mock_historical_data` | `get_historical_data()` API |
-| `v1/src/services/pose_service.py` | 682-683 | `generate_mock_recent_activities` | `get_recent_activities()` API |
-| `v1/src/services/pose_service.py` | 745-746 | `generate_mock_statistics` | `get_statistics()` API |
+| 依赖包 | 用途 |
+|-------|------|
+| `random` | 随机数生成 |
+| `logging` | 警告日志输出 |
+| `typing` | 类型注解 (Dict, List, Any, Optional) |
+| `datetime` | 时间戳生成 (datetime, timedelta) |
 
-### 4.2 调用流程图
+### 内部依赖
 
-```
-PoseService (mock_pose_data=True)
-│
-├─> _generate_mock_poses()
-│   └─> from src.testing.mock_pose_generator import generate_mock_poses
-│   └─> generate_mock_poses(max_persons=settings.pose_max_persons)
-│       ├─> _show_banner()
-│       ├─> generate_mock_keypoints()  # 17 个关键点
-│       └─> generate_mock_bounding_box()
-│
-├─> estimate_poses() [API 端点]
-│   └─> generate_mock_poses()  # 直接生成，绕过模型推理
-│
-├─> get_zone_occupancy() [API 端点]
-│   └─> generate_mock_zone_occupancy(zone_id)
-│
-├─> get_zones_summary() [API 端点]
-│   └─> generate_mock_zones_summary()
-│
-├─> get_historical_data() [API 端点]
-│   └─> generate_mock_historical_data(start_time, end_time, ...)
-│
-├─> get_recent_activities() [API 端点]
-│   └─> generate_mock_recent_activities(zone_id, limit)
-│
-└─> get_statistics() [API 端点]
-    └─> generate_mock_statistics(start_time, end_time)
-```
+无直接内部依赖，为纯工具函数模块。
 
-### 4.3 API 端点映射
+### 配置关联
 
-| API 端点 | Service 方法 | Mock 生成函数 |
-|----------|--------------|---------------|
-| `GET /api/v1/poses` | `estimate_poses()` | `generate_mock_poses()` |
-| `GET /api/v1/zones/{id}/occupancy` | `get_zone_occupancy()` | `generate_mock_zone_occupancy()` |
-| `GET /api/v1/zones/summary` | `get_zones_summary()` | `generate_mock_zones_summary()` |
-| `GET /api/v1/poses/historical` | `get_historical_data()` | `generate_mock_historical_data()` |
-| `GET /api/v1/activities/recent` | `get_recent_activities()` | `generate_mock_recent_activities()` |
-| `GET /api/v1/poses/statistics` | `get_statistics()` | `generate_mock_statistics()` |
+通过调用方 `pose_service.py` 读取以下配置：
+
+| 配置项 | 类型 | 说明 |
+|-------|------|------|
+| `settings.mock_pose_data` | bool | 是否启用 mock 姿态数据 |
+| `settings.pose_max_persons` | int | 最大检测人数限制 |
 
 ---
 
-## 5. 依赖与外部交互
+## 风险、边界与改进建议
 
-### 5.1 外部依赖
+### 风险识别
 
-| 依赖库 | 用途 | 类型 |
-|--------|------|------|
-| `random` | 随机数生成 | 标准库 |
-| `logging` | 警告日志输出 | 标准库 |
-| `datetime` | 时间戳生成 | 标准库 |
-| `typing` | 类型注解 | 标准库 |
+1. **随机数可重复性问题**
+   - 风险等级: 中
+   - 描述: 使用全局 `random` 模块，无法设置种子，测试结果不可复现
+   - 代码位置: 多处使用 `random.uniform()`, `random.randint()`, `random.choice()`
+   - 影响: 单元测试无法获得确定性输出，调试困难
 
-### 5.2 被依赖关系
+2. **关键点物理不合理性**
+   - 风险等级: 中
+   - 描述: 关键点坐标完全随机生成，不符合人体解剖结构约束
+   - 示例: 可能出现肘部位置远离躯干的不合理姿态
+   - 影响: 基于 mock 数据的测试无法验证姿态合理性检查逻辑
 
-```
-mock_pose_generator
-    │
-    ├─> 被 PoseService 多处调用（条件导入）
-    │   - _generate_mock_poses()
-    │   - estimate_poses()
-    │   - get_zone_occupancy()
-    │   - get_zones_summary()
-    │   - get_historical_data()
-    │   - get_recent_activities()
-    │   - get_statistics()
-    │
-    └─> 通过 src.testing.__init__ 暴露公共 API
-```
+3. **时间戳一致性问题**
+   - 风险等级: 低
+   - 描述: 多次调用 `datetime.now()` 可能产生微秒级差异
+   - 代码位置: 第 103 行、第 136 行等
 
-### 5.3 与 PoseService 的集成
+4. **全局状态污染**
+   - 风险等级: 低
+   - 描述: `_banner_shown` 全局变量在模块级别维护
+   - 影响: 无法在不同测试用例间重置警告状态
 
-```python
-# v1/src/services/pose_service.py
+### 边界条件
 
-class PoseService:
-    def __init__(self, settings: Settings, domain_config: DomainConfig):
-        self.settings = settings
-        # ...
-    
-    def _generate_mock_poses(self) -> List[Dict[str, Any]]:
-        """严格的 Mock 模式检查"""
-        if not self.settings.mock_pose_data:
-            raise NotImplementedError(
-                "Mock pose generation is disabled. Real pose estimation requires "
-                "CSI data from configured hardware and trained model weights."
-            )
-        from src.testing.mock_pose_generator import generate_mock_poses
-        return generate_mock_poses(max_persons=self.settings.pose_max_persons)
-```
+| 边界 | 说明 | 当前处理 |
+|-----|------|---------|
+| max_persons=0 | 生成 0 人 | 未处理，实际生成 1-3 人 |
+| 负时间范围 | end_time < start_time | 未验证，while 循环可能无限执行 |
+| 零聚合间隔 | aggregation_interval=0 | 未验证，可能导致除零或无限循环 |
+| 大量人员 | max_persons > 100 | 未限制，可能生成过多数据 |
 
----
+### 改进建议
 
-## 6. 风险、边界与改进建议
+1. **可重复随机数生成**
+   ```python
+   import random
+   from typing import Optional
 
-### 6.1 风险评估
+   _rng: Optional[random.Random] = None
 
-| 风险等级 | 风险描述 | 详细说明 |
-|----------|----------|----------|
-| **高** | Mock 数据进入生产环境 | `mock_pose_data=True` 配置错误会导致 API 返回虚假数据 |
-| **高** | 关键点解剖学不合理 | 完全随机生成，不保证人体结构合理性 |
-| **中** | 时间戳精度问题 | `datetime.now()` 在并发环境下可能产生相同时间戳 |
-| **中** | 随机种子不可控 | 无法重现特定测试场景 |
-| **低** | 性能问题 | 大量人员生成时效率较低 |
+   def set_seed(seed: int):
+       global _rng
+       _rng = random.Random(seed)
 
-### 6.2 边界条件
+   def _get_rng() -> random.Random:
+       return _rng if _rng is not None else random
 
-#### 6.2.1 输入边界
+   def generate_mock_keypoints():
+       rng = _get_rng()
+       keypoints.append({
+           "x": rng.uniform(0.1, 0.9),
+           "y": rng.uniform(0.1, 0.9),
+           "confidence": rng.uniform(0.5, 0.95),
+       })
+   ```
 
-| 参数 | 类型 | 边界检查 | 超出边界行为 |
-|------|------|----------|--------------|
-| `max_persons` | int | `min(3, max_persons)` | 强制限制为 3 人 |
-| `zone_id` | str | 无 | 任意字符串均可 |
-| `limit` | int | 无 | 无上限，可能导致大数据量 |
-| `aggregation_interval` | int | 无 | 负值导致时间倒退 |
+2. **人体结构约束**
+   ```python
+   # 定义关键点间的相对位置约束
+   KEYPOINT_CONSTRAINTS = {
+       "left_elbow": {"parent": "left_shoulder", "max_dist": 0.3},
+       "left_wrist": {"parent": "left_elbow", "max_dist": 0.25},
+       # ...
+   }
 
-#### 6.2.2 输出边界
+   def generate_mock_keypoints_constrained():
+       # 先生成躯干关键点
+       # 再根据约束生成四肢关键点
+       pass
+   ```
 
-| 字段 | 范围 | 说明 |
-|------|------|------|
-| `keypoints.x/y` | [0.1, 0.9] | 归一化坐标 |
-| `confidence` | [0.3, 0.95] | 整体置信度 |
-| `keypoint.confidence` | [0.5, 0.95] | 关键点置信度 |
-| `bounding_box.width` | [0.2, 0.4] | 相对宽度 |
-| `bounding_box.height` | [0.3, 0.5] | 相对高度 |
+3. **参数验证**
+   ```python
+   def generate_mock_poses(max_persons: int = 3):
+       if max_persons < 1:
+           raise ValueError("max_persons must be >= 1")
+       num_persons = random.randint(1, min(3, max_persons))
+       # ...
 
-### 6.3 改进建议
+   def generate_mock_historical_data(..., aggregation_interval: int = 300):
+       if aggregation_interval <= 0:
+           raise ValueError("aggregation_interval must be positive")
+       if end_time <= start_time:
+           raise ValueError("end_time must be after start_time")
+       # ...
+   ```
 
-#### 6.3.1 解剖学合理性
+4. **批量时间戳**
+   ```python
+   def generate_mock_poses(max_persons: int = 3) -> List[Dict[str, Any]]:
+       timestamp = datetime.now().isoformat()  # 统一时间戳
+       for i in range(num_persons):
+           pose = {
+               # ...
+               "timestamp": timestamp,  # 所有人体使用同一时间戳
+           }
+   ```
 
-```python
-# 建议：添加人体结构约束
-def generate_anatomically_valid_keypoints() -> List[Dict[str, Any]]:
-    """生成符合人体解剖学的关键点"""
-    # 1. 先生成根节点（髋关节中点）
-    root_x = random.uniform(0.3, 0.7)
-    root_y = random.uniform(0.5, 0.8)
-    
-    # 2. 基于人体比例生成其他关键点
-    keypoints = []
-    for name in keypoint_names:
-        if name == "nose":
-            # 鼻子在头部上方
-            x = root_x + random.uniform(-0.05, 0.05)
-            y = root_y - random.uniform(0.4, 0.5)
-        elif "shoulder" in name:
-            # 肩膀在躯干两侧
-            offset = 0.15 if "left" in name else -0.15
-            x = root_x + offset
-            y = root_y - 0.25
-        # ... 其他关键点
-        
-        keypoints.append({"name": name, "x": x, "y": y, "confidence": random.uniform(0.5, 0.95)})
-    
-    return keypoints
-```
+5. **状态重置机制**
+   ```python
+   def reset_mock_state():
+       """Reset module state for testing."""
+       global _banner_shown
+       _banner_shown = False
+       global _rng
+       _rng = None
+   ```
 
-#### 6.3.2 随机种子控制
-
-```python
-# 建议：支持确定性生成
-import random
-from contextlib import contextmanager
-
-@contextmanager
-def seeded_random(seed: int):
-    """临时设置随机种子的上下文管理器"""
-    state = random.getstate()
-    random.seed(seed)
-    try:
-        yield
-    finally:
-        random.setstate(state)
-
-def generate_mock_poses(max_persons: int = 3, seed: Optional[int] = None) -> List[Dict[str, Any]]:
-    with seeded_random(seed) if seed is not None else nullcontext():
-        # ... 原有实现
-```
-
-#### 6.3.3 环境安全增强
-
-```python
-# 建议：添加多层环境检查
-import os
-import functools
-
-def require_mock_mode(func):
-    """装饰器：确保只在 Mock 模式下执行"""
-    @functools.wraps(func)
-    def wrapper(*args, **kwargs):
-        env = os.getenv("ENVIRONMENT", "development")
-        if env == "production":
-            raise RuntimeError(
-                f"{func.__name__} cannot be used in production environment. "
-                "This is a testing utility that generates synthetic data."
-            )
-        
-        # 额外检查：是否显式启用了 mock 模式
-        mock_enabled = os.getenv("ENABLE_MOCK_DATA", "false").lower() == "true"
-        if env != "development" and not mock_enabled:
-            raise RuntimeError(
-                f"Mock data generation requires ENABLE_MOCK_DATA=true in {env}"
-            )
-        
-        return func(*args, **kwargs)
-    return wrapper
-
-@require_mock_mode
-def generate_mock_poses(max_persons: int = 3) -> List[Dict[str, Any]]:
-    # ... 原有实现
-```
-
-#### 6.3.4 时间戳精度改进
-
-```python
-# 建议：使用单调时钟或 UUID
-def generate_mock_poses(max_persons: int = 3) -> List[Dict[str, Any]]:
-    import uuid
-    
-    for i in range(num_persons):
-        pose = {
-            # ... 其他字段
-            "timestamp": datetime.now().isoformat(),
-            "frame_id": str(uuid.uuid4())[:8],  # 添加唯一帧标识
-        }
-```
-
-#### 6.3.5 批量生成优化
-
-```python
-# 建议：添加批量生成功能
-from typing import Iterator
-
-def generate_mock_poses_stream(
-    max_persons: int = 3,
-    duration_seconds: int = 60,
-    fps: int = 30
-) -> Iterator[List[Dict[str, Any]]]:
-    """生成姿态数据流，模拟实时采集"""
-    import time
-    
-    interval = 1.0 / fps
-    for _ in range(duration_seconds * fps):
-        yield generate_mock_poses(max_persons)
-        time.sleep(interval)
-```
-
-### 6.4 相关文档
-
-- **ADR-011**: Python Proof-of-Reality Mock Elimination
-- **COCO Keypoint Format**: https://cocodataset.org/#keypoints-eval
-- **v1/docs/developer/testing-guide.md**: 测试开发指南
+6. **更丰富的活动模拟**
+   - 添加活动持续时间模型
+   - 支持活动转换概率 (如 standing → walking)
+   - 根据活动类型调整姿态分布 (sitting 时 hip 关键点位置较低)
 
 ---
 
-## 7. 总结
+## 文件元信息
 
-`mock_pose_generator.py` 是 WiFi-DensePose 项目中功能丰富的测试基础设施，为姿态估计系统提供了完整的合成数据生成能力。
-
-### 7.1 设计优点
-
-1. **功能全面**: 覆盖姿态、边界框、活动、统计等多种数据类型
-2. **标准兼容**: 采用 COCO 关键点格式，与主流模型兼容
-3. **易于集成**: 纯函数设计，易于在 Service 层调用
-4. **安全隔离**: 警告横幅和延迟导入模式防止生产环境误用
-
-### 7.2 局限性
-
-1. **缺乏解剖学约束**: 关键点完全随机，不符合人体结构
-2. **时间连续性差**: 连续帧之间无关联，无法测试时序算法
-3. **安全性依赖配置**: 仅靠 `mock_pose_data` 标志控制，无环境强制检查
-4. **不可重现**: 缺乏随机种子控制，测试调试困难
-
-### 7.3 关键指标
-
-| 指标 | 数值 |
-|------|------|
-| 代码行数 | 301 行 |
-| 公共函数 | 8 个 |
-| 关键点数量 | 17 个（COCO 格式）|
-| 生产调用方 | 7 处（均在 PoseService）|
-| 外部依赖 | 4 个（均为标准库）|
-| 活动类型 | 4 种（standing, sitting, walking, lying）|
-
-### 7.4 架构位置
-
-```
-前端 UI
-    │
-    ▼
-API 层 (FastAPI)
-    │
-    ├─> PoseService (mock_pose_data=True)
-    │   ├─> _estimate_poses() ──> generate_mock_poses()
-    │   ├─> get_zone_occupancy() ──> generate_mock_zone_occupancy()
-    │   ├─> get_historical_data() ──> generate_mock_historical_data()
-    │   └─> ...
-    │
-    └─> (mock_pose_data=False)
-        └─> DensePoseHead + ModalityTranslationNetwork
-            └─> 真实模型推理
-```
+- **文件路径**: `/home/sansha/Github/RuView/v1/src/testing/mock_pose_generator.py`
+- **文件大小**: 9,156 bytes
+- **行数**: 301 行
+- **导出函数**: 8 个
+- **关键点数量**: 17 (COCO 格式)
+- **活动类型**: 4 种 (standing, sitting, walking, lying)
+- **研究文档版本**: 1.0

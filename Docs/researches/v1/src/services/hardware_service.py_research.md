@@ -2,297 +2,263 @@
 
 ## 场景与职责
 
-`HardwareService` 是 WiFi-DensePose 系统的硬件接口服务层，负责管理与 WiFi 路由器的连接、CSI（Channel State Information）数据收集和硬件状态监控。该服务作为硬件抽象层，屏蔽了底层路由器接口的复杂性，为上层应用提供统一的硬件数据访问接口。
+`HardwareService` 是 WiFi-DensePose 系统的硬件接口服务层，负责管理与 WiFi 路由器的连接、CSI（Channel State Information）数据采集和硬件健康监控。它是系统与物理硬件之间的桥梁，将底层的 CSI 数据抽象为上层可用的数据流。
 
 **核心职责：**
-- 路由器连接管理：通过 SSH 连接到多个 WiFi 路由器
-- CSI 数据收集：定期从路由器获取 CSI 数据
-- 硬件健康监控：监控路由器连接状态，自动重连
-- 数据缓冲管理：维护最近采集的 CSI 数据样本
-- 统计信息收集：记录数据采集的成功率和采样率
-
-**适用场景：**
-- 生产环境：连接真实的 WiFi 路由器进行 CSI 数据采集
-- 开发/测试环境：通过 `mock_hardware` 模式使用模拟数据
+1. **路由器连接管理** - 通过 SSH 连接到多个 WiFi 路由器
+2. **CSI 数据采集** - 定期从路由器获取 CSI 数据
+3. **数据缓冲管理** - 维护最近采集的数据样本缓冲区
+4. **健康监控** - 监控路由器连接状态，自动重连
+5. **统计信息** - 跟踪采集成功率、采样率等指标
 
 ## 功能点目的
 
-| 功能点 | 目的 | 关键配置 |
-|--------|------|----------|
-| 路由器初始化 | 根据 DomainConfig 配置初始化所有启用的路由器接口 | `router_id`, `ip_address`, `ssh_port`, `interface` |
-| 数据收集循环 | 后台异步任务，定期从所有路由器收集 CSI 数据 | `hardware_polling_interval` (默认 0.1s) |
-| 健康监控循环 | 每 30 秒检查一次路由器连接健康状态，自动重连 | 固定 30s 间隔 |
-| 数据缓冲区 | 维护最近 1000 个 CSI 样本，支持快速查询 | `max_recent_samples` |
-| 统计跟踪 | 记录总样本数、成功/失败样本数、平均采样率 | 运行时统计 |
+### 1. 路由器接口管理
+
+通过 `RouterInterface` 类与路由器建立连接，支持：
+- SSH 连接管理
+- 多路由器并发管理
+- 模拟模式（开发/测试时使用）
+
+### 2. CSI 数据采集
+
+- **轮询机制**：按配置的间隔定期采集数据
+- **异步处理**：使用 asyncio 实现非阻塞数据采集
+- **错误处理**：采集失败时记录错误并继续
+
+### 3. 数据缓冲与处理
+
+- **循环缓冲区**：维护最多 1000 个最近样本
+- **元数据记录**：记录时间戳、路由器 ID、数据形状等信息
+- **格式转换**：numpy 数组转 JSON 序列化
+
+### 4. 健康监控
+
+- **连接健康检查**：每 30 秒检查一次路由器状态
+- **自动重连**：检测到连接断开时自动重连
+- **统计更新**：计算平均采样率
 
 ## 具体技术实现
 
-### 关键数据结构
+### 核心数据结构
 
 ```python
-# 行 37-44: 数据采集统计
-self.stats = {
-    "total_samples": 0,
-    "successful_samples": 0,
-    "failed_samples": 0,
-    "average_sample_rate": 0.0,
-    "last_sample_time": None,
-    "connected_routers": 0
-}
-
-# 行 51-52: 数据缓冲区
-self.recent_samples = []
-self.max_recent_samples = 1000
-
-# 行 30: 路由器接口字典
-self.router_interfaces: Dict[str, RouterInterface] = {}
+class HardwareService:
+    def __init__(self, settings: Settings, domain_config: DomainConfig):
+        self.router_interfaces: Dict[str, RouterInterface] = {}
+        self.stats = {
+            "total_samples": 0,
+            "successful_samples": 0,
+            "failed_samples": 0,
+            "average_sample_rate": 0.0,
+            "last_sample_time": None,
+            "connected_routers": 0
+        }
+        self.recent_samples = []  # 循环缓冲区，max 1000
+        self.max_recent_samples = 1000
 ```
 
-### 核心流程
+### 关键流程
 
-#### 1. 服务启动流程 (行 58-82)
+#### 1. 服务启动流程
 
 ```
 start()
 ├── _initialize_routers()
-│   ├── 从 domain_config 获取所有路由器配置
-│   ├── 为每个启用的路由器创建 RouterInterface
+│   ├── domain_config.get_all_routers()
+│   ├── 为每个路由器创建 RouterInterface
 │   └── 建立 SSH 连接
-├── 设置 is_running = True
-├── 启动数据收集任务 (非 mock 模式)
-└── 启动健康监控任务
+├── is_running = True
+├── 启动 collection_task（数据收集循环）
+└── 启动 monitoring_task（监控循环）
 ```
 
-#### 2. 数据收集流程 (行 198-219)
+#### 2. 数据收集流程
 
 ```
-_collect_data_from_routers()
-├── 遍历所有路由器接口
-│   ├── 调用 interface.get_csi_data()
-│   ├── 成功: 调用 _process_collected_data()
-│   │   └── 将数据加入 recent_samples 缓冲区
-│   └── 失败: 记录错误统计
-└── 更新统计数据
+_data_collection_loop()
+├── while is_running:
+│   ├── _collect_data_from_routers()
+│   │   ├── 遍历所有 router_interfaces
+│   │   ├── interface.get_csi_data()
+│   │   └── _process_collected_data()
+│   │       ├── 创建样本元数据
+│   │       ├── 添加到 recent_samples
+│   │       └── 维护缓冲区大小
+│   └── asyncio.sleep(polling_interval)
 ```
 
-#### 3. 健康监控流程 (行 253-277)
+#### 3. 健康监控流程
 
 ```
-_monitor_router_health()
-├── 遍历所有路由器接口
-│   ├── 调用 interface.check_health()
-│   ├── 不健康: 尝试重连 (非 mock 模式)
-│   └── 记录健康路由器数量
-└── 更新 connected_routers 统计
+_monitoring_loop()
+├── while is_running:
+│   ├── _monitor_router_health()
+│   │   ├── 遍历所有接口检查健康状态
+│   │   └── 不健康时尝试重连
+│   ├── _update_sample_rate_stats()
+│   └── asyncio.sleep(30)
 ```
 
-### 关键代码路径
+### 配置参数
 
-**行 108-144: 路由器初始化**
-```python
-async def _initialize_routers(self):
-    routers = self.domain_config.get_all_routers()
-    for router_config in routers:
-        if not router_config.enabled:
-            continue
-        router_interface = RouterInterface(
-            router_id=router_id,
-            host=router_config.ip_address,
-            port=getattr(router_config, 'ssh_port', 22),
-            username=getattr(router_config, 'ssh_username', None) or self.settings.router_ssh_username,
-            password=getattr(router_config, 'ssh_password', None) or self.settings.router_ssh_password,
-            interface=router_config.interface,
-            mock_mode=self.settings.mock_hardware
-        )
-        await router_interface.connect()
-        self.router_interfaces[router_id] = router_interface
-```
-
-**行 158-178: 数据收集循环**
-```python
-async def _data_collection_loop(self):
-    while self.is_running:
-        start_time = time.time()
-        await self._collect_data_from_routers()
-        elapsed = time.time() - start_time
-        sleep_time = max(0, self.settings.hardware_polling_interval - elapsed)
-        if sleep_time > 0:
-            await asyncio.sleep(sleep_time)
-```
-
-**行 221-251: 数据处理**
-```python
-async def _process_collected_data(self, router_id: str, csi_data: np.ndarray):
-    metadata = {
-        "router_id": router_id,
-        "timestamp": datetime.now().isoformat(),
-        "sample_rate": self.stats["average_sample_rate"],
-        "data_shape": csi_data.shape if hasattr(csi_data, 'shape') else None
-    }
-    sample = {
-        "router_id": router_id,
-        "timestamp": metadata["timestamp"],
-        "data": csi_data,
-        "metadata": metadata
-    }
-    self.recent_samples.append(sample)
-    if len(self.recent_samples) > self.max_recent_samples:
-        self.recent_samples.pop(0)
-```
+| 参数 | 来源 | 说明 |
+|------|------|------|
+| `mock_hardware` | settings | 是否使用模拟硬件模式 |
+| `hardware_polling_interval` | settings | 数据采集间隔（秒） |
+| `wifi_interface` | settings | WiFi 接口名称 |
+| `csi_buffer_size` | settings | CSI 缓冲区大小 |
+| `router_ssh_username` | settings | SSH 用户名 |
+| `router_ssh_password` | settings | SSH 密码 |
 
 ## 关键代码路径与文件引用
 
-### 依赖的模块
+### 依赖导入
 
-| 模块路径 | 用途 | 导入位置 |
-|----------|------|----------|
-| `src.config.settings.Settings` | 应用配置（SSH 凭据、轮询间隔等） | 行 13 |
-| `src.config.domains.DomainConfig` | 路由器配置管理 | 行 14 |
-| `src.core.router_interface.RouterInterface` | 底层路由器接口 | 行 15 |
+```python
+from src.config.settings import Settings
+from src.config.domains import DomainConfig
+from src.core.router_interface import RouterInterface
+```
 
-### 调用方
+### 被调用方
 
-| 文件路径 | 调用方法 | 用途 |
-|----------|----------|------|
-| `v1/src/services/orchestrator.py:83-84` | `initialize()` | 编排器初始化硬件服务 |
-| `v1/src/services/orchestrator.py:143-144` | `start()` | 编排器启动硬件服务 |
-| `v1/src/api/dependencies.py:50-58` | `HardwareService()` | 依赖注入获取服务实例 |
-| `v1/src/services/health_check.py:246-265` | `get_status()` | 健康检查服务检查硬件状态 |
+| 调用方 | 调用方式 | 用途 |
+|--------|----------|------|
+| `ServiceOrchestrator` | 直接实例化 | 服务编排管理 |
+| `api/dependencies.py` | `get_hardware_service()` | API 依赖注入 |
+| `health_check.py` | 健康检查接口 | 硬件健康状态检查 |
 
-### 配置项依赖
+### 调用下游
 
-| 配置项 | 类型 | 默认值 | 用途 |
-|--------|------|--------|------|
-| `mock_hardware` | bool | False | 是否使用模拟硬件模式 |
-| `hardware_polling_interval` | float | 0.1 | 数据轮询间隔（秒） |
-| `router_ssh_username` | str | "admin" | 默认 SSH 用户名 |
-| `router_ssh_password` | str | "" | 默认 SSH 密码 |
-| `wifi_interface` | str | "wlan0" | WiFi 接口名称 |
-| `csi_buffer_size` | int | 1000 | CSI 缓冲区大小 |
+| 被调用模块 | 用途 |
+|------------|------|
+| `RouterInterface` | 路由器连接和 CSI 数据采集 |
+| `DomainConfig.get_all_routers()` | 获取路由器配置 |
 
 ## 依赖与外部交互
 
-### 与 RouterInterface 的交互
+### 核心依赖
+
+1. **Settings** (`src/config/settings.py`)
+   - 硬件轮询间隔
+   - 模拟模式开关
+   - SSH 认证信息
+   - 缓冲区大小配置
+
+2. **DomainConfig** (`src/config/domains.py`)
+   - 路由器配置列表
+   - 路由器启用状态
+   - IP 地址、端口、接口信息
+
+3. **RouterInterface** (`src/core/router_interface.py`)
+   - SSH 连接管理
+   - CSI 数据获取
+   - 健康检查
+
+### 外部交互
 
 ```
-HardwareService
-├── RouterInterface.connect() - 建立 SSH 连接
-├── RouterInterface.get_csi_data() - 获取 CSI 数据
-├── RouterInterface.check_health() - 健康检查
-├── RouterInterface.reconnect() - 重连
-└── RouterInterface.disconnect() - 断开连接
+┌─────────────────┐     SSH      ┌─────────────┐
+│ HardwareService │◄────────────►│ WiFi Router │
+│                 │   CSI Data   │             │
+└─────────────────┘              └─────────────┘
+         │
+         │ 采集的数据
+         ▼
+┌─────────────────┐
+│  recent_samples │ (循环缓冲区)
+└─────────────────┘
+         │
+         │ 查询请求
+         ▼
+┌─────────────────┐
+│   API 端点      │
+└─────────────────┘
 ```
-
-### 与 DomainConfig 的交互
-
-```python
-# 从 DomainConfig 获取路由器配置
-routers = self.domain_config.get_all_routers()
-router_config.ip_address
-router_config.interface
-router_config.enabled
-```
-
-### 异步任务管理
-
-服务启动时创建两个后台任务：
-1. **collection_task**: 数据收集循环（仅非 mock 模式）
-2. **monitoring_task**: 健康监控循环
-
-服务停止时（行 84-106）：
-- 设置 `is_running = False`
-- 取消所有后台任务
-- 断开所有路由器连接
 
 ## 风险、边界与改进建议
 
 ### 潜在风险
 
-1. **SSH 连接泄露**
-   - 如果路由器连接异常断开，可能无法正确清理资源
-   - 建议添加连接超时和自动清理机制
+1. **SSH 连接泄漏**
+   - 风险：路由器连接未正确关闭可能导致资源泄漏
+   - 当前处理：`stop()` 方法会调用 `_disconnect_routers()`
+   - 建议：添加连接超时和心跳检测
 
 2. **内存泄漏**
-   - `recent_samples` 缓冲区固定大小为 1000，但每个样本包含 numpy 数组
-   - 高频率采集时可能占用大量内存
+   - 风险：`recent_samples` 缓冲区可能占用大量内存
+   - 当前处理：限制最多 1000 个样本
+   - 建议：根据数据大小动态调整缓冲区大小
 
 3. **异常处理不完善**
-   - 行 217: `_collect_data_from_routers` 中单个路由器异常不影响其他路由器，但错误仅记录日志
-   - 连续失败可能导致统计数据失真
+   ```python
+   # 当前代码中某些异常只记录日志，未做恢复处理
+   except Exception as e:
+       self.logger.error(f"Error collecting data from router {router_id}: {e}")
+       self.stats["failed_samples"] += 1
+   ```
 
-4. **采样率计算不准确**
-   - 行 279-303: 采样率基于最近 100 个样本的时间差计算
-   - 如果采集间隔不均匀，计算结果可能不准确
+4. **采样率计算精度**
+   - 使用 ISO 格式时间戳字符串计算时间差，存在解析开销
+   - 建议：直接存储 datetime 对象
 
 ### 边界情况
 
-1. **Mock 模式行为差异**
-   - Mock 模式下不启动数据收集任务（行 72-73）
-   - 但健康监控任务仍然运行
-   - 可能导致 mock 模式下健康检查通过但无数据
+1. **无路由器配置**
+   - 处理：记录警告日志，服务仍可启动
+   - 代码：`if not self.router_interfaces: self.logger.warning("No router interfaces configured")`
 
-2. **无路由器配置**
-   - 行 139-140: 如果没有配置路由器，仅记录警告
-   - 服务仍然标记为运行中，可能导致调用方误判
+2. **所有路由器离线**
+   - 处理：继续运行，定期尝试重连
+   - 影响：统计数据中失败样本增加
 
-3. **重连风暴**
-   - 行 267-272: 每次健康检查失败都尝试重连
-   - 如果路由器永久离线，可能产生大量重连尝试
+3. **模拟模式**
+   - 处理：`mock_hardware=True` 时不启动数据收集任务
+   - 用途：开发和测试环境
 
 ### 改进建议
 
-1. **添加指数退避重连策略**
+1. **连接池管理**
    ```python
-   self._reconnect_backoff = {}  # router_id -> (attempt_count, next_retry_time)
-   
-   async def _monitor_router_health(self):
-       for router_id, interface in self.router_interfaces.items():
-           if not await interface.check_health():
-               backoff = self._reconnect_backoff.get(router_id, (0, 0))
-               if time.time() >= backoff[1]:
-                   await interface.reconnect()
-                   self._reconnect_backoff[router_id] = (
-                       backoff[0] + 1,
-                       time.time() + min(2 ** backoff[0], 300)  # 最大 5 分钟
-                   )
+   # 当前：每个路由器一个连接
+   # 建议：实现连接池，支持连接复用
+   class RouterConnectionPool:
+       def acquire(self, router_id): ...
+       def release(self, connection): ...
    ```
 
-2. **添加数据持久化选项**
+2. **背压机制**
    ```python
-   async def _process_collected_data(self, router_id: str, csi_data: np.ndarray):
-       # 现有代码...
-       if self.settings.enable_csi_persistence:
-           await self._persist_csi_data(sample)
-   ```
-
-3. **改进采样率计算**
-   ```python
-   def _update_sample_rate_stats(self):
-       if len(self.recent_samples) < 10:  # 最小样本数
+   # 当数据处理速度慢于采集速度时，需要背压控制
+   async def _collect_data_from_routers(self):
+       if len(self.recent_samples) >= self.max_recent_samples * 0.9:
+           self.logger.warning("Buffer near full, skipping collection")
            return
-       # 使用中位数而非平均值，减少异常值影响
-       time_diffs = [...]
-       if time_diffs:
-           avg_interval = np.median(time_diffs)
-           self.stats["average_sample_rate"] = 1.0 / avg_interval
    ```
 
-4. **添加路由器连接池**
-   - 当前每个路由器一个连接，连接数可能过多
-   - 考虑实现连接池，限制并发连接数
-
-5. **增强错误分类**
+3. **批量采集**
    ```python
-   class HardwareError(Exception):
-       pass
-   
-   class ConnectionError(HardwareError):
-       pass
-   
-   class DataCollectionError(HardwareError):
-       pass
+   # 当前：逐个路由器采集
+   # 建议：使用 asyncio.gather 并发采集
+   results = await asyncio.gather(*[
+       self._collect_from_router(router_id, interface)
+       for router_id, interface in self.router_interfaces.items()
+   ], return_exceptions=True)
    ```
 
-6. **添加指标导出**
-   - 集成 MetricsService，导出硬件相关指标
-   - 如：csi_collection_rate, router_connection_status 等
+4. **数据持久化**
+   - 当前：仅保存在内存缓冲区
+   - 建议：添加可选的持久化到数据库或文件系统
+
+5. **配置热更新**
+   ```python
+   async def reload_router_config(self):
+       """支持运行时重新加载路由器配置"""
+       await self._disconnect_routers()
+       await self._initialize_routers()
+   ```
+
+6. **指标暴露**
+   - 当前：通过 `get_metrics()` 方法返回
+   - 建议：集成 Prometheus 格式指标导出
