@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:05:16 +0800
+Generated at: 2026-04-05 08:05:21 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1104,9 +1104,9 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/services/model.service.js
 - [x] [FILE] ui/services/pose.service.js
 - [x] [FILE] ui/services/sensing.service.js
-- [ ] [FILE] ui/services/stream.service.js
-- [ ] [FILE] ui/services/training.service.js
-- [ ] [FILE] ui/services/websocket-client.js
+- [x] [FILE] ui/services/stream.service.js
+- [x] [FILE] ui/services/training.service.js
+- [x] [FILE] ui/services/websocket-client.js
 - [ ] [FILE] ui/services/websocket.service.js
 - [x] [FILE] ui/start-ui.sh
 - [x] [FILE] ui/tests/test-runner.js
@@ -1121,12 +1121,12 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/scripts/api_test_results_20250607_122720.json
 - [ ] [FILE] v1/scripts/api_test_results_20250607_122856.json
 - [ ] [FILE] v1/scripts/api_test_results_20250607_123111.json
-- [ ] [FILE] v1/scripts/api_test_results_20250609_161617.json
-- [ ] [FILE] v1/scripts/api_test_results_20250609_162928.json
-- [ ] [FILE] v1/scripts/test_api_endpoints.py
+- [x] [FILE] v1/scripts/api_test_results_20250609_161617.json
+- [x] [FILE] v1/scripts/api_test_results_20250609_162928.json
+- [x] [FILE] v1/scripts/test_api_endpoints.py
 - [ ] [FILE] v1/scripts/test_monitoring.py
-- [ ] [FILE] v1/scripts/test_websocket_streaming.py
-- [ ] [FILE] v1/scripts/validate-deployment.sh
+- [x] [FILE] v1/scripts/test_websocket_streaming.py
+- [x] [FILE] v1/scripts/validate-deployment.sh
 - [ ] [FILE] v1/scripts/validate-integration.sh
 - [x] [FILE] v1/setup.py
 - [ ] [FILE] v1/src/__init__.py
@@ -1194,7 +1194,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] v1/src/testing/mock_csi_generator.py
 - [ ] [FILE] v1/src/testing/mock_pose_generator.py
 - [x] [FILE] v1/test_application.py
-- [ ] [FILE] v1/test_auth_rate_limit.py
+- [x] [FILE] v1/test_auth_rate_limit.py
 - [ ] [FILE] v1/tests/e2e/test_healthcare_scenario.py
 - [ ] [FILE] v1/tests/fixtures/api_client.py
 - [ ] [FILE] v1/tests/fixtures/csi_data.py
