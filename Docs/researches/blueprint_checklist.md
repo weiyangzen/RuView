@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:27:40 +0800
+Generated at: 2026-04-05 08:28:25 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1183,7 +1183,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/src/services/__init__.py
 - [x] [FILE] v1/src/services/hardware_service.py
 - [x] [FILE] v1/src/services/health_check.py
-- [ ] [FILE] v1/src/services/metrics.py
+- [x] [FILE] v1/src/services/metrics.py
 - [ ] [FILE] v1/src/services/orchestrator.py
 - [ ] [FILE] v1/src/services/pose_service.py
 - [x] [FILE] v1/src/services/stream_service.py
