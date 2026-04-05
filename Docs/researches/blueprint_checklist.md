@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:01:15 +0800
+Generated at: 2026-04-05 08:01:21 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1103,7 +1103,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/services/health.service.js
 - [x] [FILE] ui/services/model.service.js
 - [x] [FILE] ui/services/pose.service.js
-- [ ] [FILE] ui/services/sensing.service.js
+- [x] [FILE] ui/services/sensing.service.js
 - [ ] [FILE] ui/services/stream.service.js
 - [ ] [FILE] ui/services/training.service.js
 - [ ] [FILE] ui/services/websocket-client.js
@@ -1118,7 +1118,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/data/proof/sample_csi_data.json
 - [x] [FILE] v1/data/proof/sample_csi_meta.json
 - [x] [FILE] v1/data/proof/verify.py
-- [ ] [FILE] v1/scripts/api_test_results_20250607_122720.json
+- [x] [FILE] v1/scripts/api_test_results_20250607_122720.json
 - [ ] [FILE] v1/scripts/api_test_results_20250607_122856.json
 - [ ] [FILE] v1/scripts/api_test_results_20250607_123111.json
 - [ ] [FILE] v1/scripts/api_test_results_20250609_161617.json
