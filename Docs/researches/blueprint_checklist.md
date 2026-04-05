@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:00:11 +0800
+Generated at: 2026-04-05 08:01:15 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1079,7 +1079,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/observatory/js/phase-constellation.js
 - [x] [FILE] ui/observatory/js/pose-system.js
 - [x] [FILE] ui/observatory/js/post-processing.js
-- [ ] [FILE] ui/observatory/js/presence-cartography.js
+- [x] [FILE] ui/observatory/js/presence-cartography.js
 - [x] [FILE] ui/observatory/js/scenario-props.js
 - [x] [FILE] ui/observatory/js/subcarrier-manifold.js
 - [x] [FILE] ui/observatory/js/vitals-oracle.js
