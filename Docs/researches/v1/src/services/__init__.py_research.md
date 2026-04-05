@@ -2,111 +2,160 @@
 
 ## 场景与职责
 
-`__init__.py` 是 WiFi-DensePose API 的 Services 包的初始化模块，负责统一暴露服务层的公共接口。该模块采用标准的 Python 包初始化模式，将分散在各个服务模块中的核心类聚合到一个统一的命名空间下，简化上层代码的导入和使用。
+`__init__.py` 是 WiFi-DensePose API 服务层的包初始化文件，负责将分散的服务模块整合为统一的服务层接口。该文件采用标准的 Python 包导出模式，为上层应用提供简洁的服务访问入口。
 
-### 核心职责
-- **服务聚合**: 将 Orchestrator、Health Check、Metrics、Pose、Stream、Hardware 六大服务统一导出
-- **接口标准化**: 通过 `__all__` 列表明确声明公共 API 边界
-- **依赖解耦**: 上层代码只需 `from src.services import XxxService` 即可使用任意服务
+**核心职责：**
+- 服务模块的聚合与导出
+- 定义服务层的公共 API 接口
+- 维护服务之间的依赖关系声明
 
 ## 功能点目的
 
-| 导出名称 | 来源模块 | 功能定位 |
-|---------|---------|---------|
-| `ServiceOrchestrator` | `orchestrator.py` | 服务生命周期管理总控 |
-| `HealthCheckService` | `health_check.py` | 系统健康状态监控 |
-| `MetricsService` | `metrics.py` | 指标收集与统计 |
-| `PoseService` | `pose_service.py` | 姿态估计核心服务 |
-| `StreamService` | `stream_service.py` | 实时数据流服务 |
-| `HardwareService` | `hardware_service.py` | 硬件接口与 CSI 数据采集 |
+### 1. 服务导出管理
+
+通过 `__all__` 列表显式声明服务层对外暴露的类，控制包的公共接口范围：
+
+```python
+__all__ = [
+    'ServiceOrchestrator',    # 服务编排器 - 核心生命周期管理
+    'HealthCheckService',     # 健康检查服务 - 系统状态监控
+    'MetricsService',         # 指标服务 - 性能数据收集
+    'PoseService',            # 姿态服务 - 核心 AI 推理
+    'StreamService',          # 流服务 - WebSocket 实时传输
+    'HardwareService'         # 硬件服务 - CSI 数据采集
+]
+```
+
+### 2. 服务分层架构
+
+导出的服务按职责分为三层：
+
+| 层级 | 服务 | 职责 |
+|------|------|------|
+| 编排层 | ServiceOrchestrator | 服务生命周期管理、依赖协调 |
+| 基础设施层 | HealthCheckService, MetricsService | 监控、可观测性 |
+| 业务层 | PoseService, StreamService, HardwareService | 核心业务逻辑 |
 
 ## 具体技术实现
 
-### 关键代码路径
-```python
-# 行 1-19: 包级文档字符串与导出声明
-"""
-Services package for WiFi-DensePose API
-"""
+### 导入机制
 
+```python
 from .orchestrator import ServiceOrchestrator
 from .health_check import HealthCheckService
 from .metrics import MetricsService
 from .pose_service import PoseService
 from .stream_service import StreamService
 from .hardware_service import HardwareService
-
-__all__ = [
-    'ServiceOrchestrator',
-    'HealthCheckService',
-    'MetricsService',
-    'PoseService',
-    'StreamService',
-    'HardwareService'
-]
 ```
 
-### 导入机制
-- 使用相对导入（`from .module`）确保包内模块引用的可移植性
-- 所有被导入的类均为各模块的**主服务类**，承担该领域的核心职责
-- `__all__` 列表控制 `from src.services import *` 的行为，明确公共接口边界
+采用相对导入（relative import）方式，确保包内部模块引用的可移植性。
+
+## 关键代码路径与文件引用
+
+### 依赖关系图
+
+```
+services/__init__.py
+├── orchestrator.py          # ServiceOrchestrator - 服务编排核心
+├── health_check.py          # HealthCheckService - 健康检查
+├── metrics.py               # MetricsService - 指标收集
+├── pose_service.py          # PoseService - 姿态估计
+├── stream_service.py        # StreamService - 流处理
+└── hardware_service.py      # HardwareService - 硬件接口
+```
+
+### 调用方引用
+
+上层模块通过以下方式引用服务：
+
+```python
+# 方式1: 从包导入特定服务
+from src.services import PoseService, HardwareService
+
+# 方式2: 导入整个服务层
+from src.services import ServiceOrchestrator
+
+# 方式3: 直接导入具体模块（不推荐，破坏封装）
+from src.services.pose_service import PoseService
+```
 
 ## 依赖与外部交互
 
-### 被依赖方（导入的模块）
-| 模块路径 | 提供类 | 功能领域 |
-|---------|-------|---------|
-| `orchestrator.py` | `ServiceOrchestrator` | 服务编排与生命周期管理 |
-| `health_check.py` | `HealthCheckService` | 健康检查 |
-| `metrics.py` | `MetricsService` | 指标监控 |
-| `pose_service.py` | `PoseService` | 姿态估计 |
-| `stream_service.py` | `StreamService` | 流服务 |
-| `hardware_service.py` | `HardwareService` | 硬件接口 |
+### 被依赖方
 
-### 调用方（被谁使用）
-- `src/api/dependencies.py`: 通过 `from src.services import PoseService, StreamService, HardwareService` 获取服务实例
-- `src/main.py` 或应用入口: 初始化所有服务
-- 测试模块: 导入特定服务进行单元测试
+| 被依赖模块 | 用途 |
+|-----------|------|
+| `orchestrator.py` | 服务生命周期管理 |
+| `health_check.py` | 健康状态监控 |
+| `metrics.py` | 指标数据收集 |
+| `pose_service.py` | 姿态估计推理 |
+| `stream_service.py` | WebSocket 流处理 |
+| `hardware_service.py` | CSI 硬件数据采集 |
+
+### 调用方
+
+| 调用模块 | 用途 |
+|---------|------|
+| `src/api/dependencies.py` | FastAPI 依赖注入 |
+| `src/main.py` | 应用启动初始化 |
+| `src/api/routes/*.py` | API 端点实现 |
 
 ## 风险、边界与改进建议
 
-### 当前风险
-1. **循环导入风险**: 若各服务模块间存在相互引用，可能通过 `__init__.py` 触发循环导入错误
-2. **命名空间污染**: 所有服务类集中在同一命名空间，存在命名冲突风险（当前命名规范良好，风险较低）
-3. **懒加载缺失**: 所有服务在导入时即被加载，启动时间随服务数量增加而增长
+### 潜在风险
+
+1. **循环导入风险**
+   - 各服务模块间可能存在隐式循环依赖
+   - 建议：定期进行依赖分析，确保无循环引用
+
+2. **接口稳定性**
+   - `__all__` 列表的变更会影响所有调用方
+   - 建议：遵循语义化版本控制，重大变更需发版说明
+
+3. **模块加载顺序**
+   - 导入顺序可能影响服务初始化
+   - 当前实现无显式顺序控制
 
 ### 边界条件
-- 该文件**不包含业务逻辑**，仅为导入代理
-- 不处理配置、不管理状态、不提供服务实例化逻辑
-- 服务实例化由 `ServiceOrchestrator` 或 `dependencies.py` 中的工厂函数负责
+
+- 该文件仅作导出声明，不包含业务逻辑
+- 不处理服务实例化（由依赖注入系统负责）
+- 不管理服务的生命周期（由 orchestrator 负责）
 
 ### 改进建议
-1. **延迟导入优化**: 对于重型服务（如 `PoseService` 依赖 PyTorch），可考虑使用 `TYPE_CHECKING` 或懒加载模式
+
+1. **类型提示增强**
    ```python
-   from typing import TYPE_CHECKING
-   if TYPE_CHECKING:
-       from .pose_service import PoseService
+   from typing import TypeAlias
+   
+   ServiceType: TypeAlias = (
+       ServiceOrchestrator | HealthCheckService | 
+       MetricsService | PoseService | StreamService | HardwareService
+   )
    ```
 
-2. **服务注册表模式**: 引入自动发现机制，避免手动维护 `__all__` 列表
+2. **动态服务发现**
    ```python
-   import pkgutil
-   __all__ = [name for _, name, _ in pkgutil.iter_modules(__path__)]
+   # 可考虑使用插件机制动态注册服务
+   def register_service(name: str, service_class: type):
+       globals()[name] = service_class
+       __all__.append(name)
    ```
 
-3. **版本兼容性标记**: 为每个导出类添加版本标记，便于后续 API 演进
+3. **版本兼容性标记**
    ```python
    __all__ = [
-       ('ServiceOrchestrator', 'v1.0'),
-       ('HealthCheckService', 'v1.0'),
+       # v1.0 核心服务
+       'ServiceOrchestrator',
+       'HealthCheckService',
+       # v1.1 新增服务
+       'MetricsService',
        # ...
    ]
    ```
 
-4. **接口契约文档**: 在 `__all__` 旁添加每个服务的职责摘要，提升可读性
+---
 
-### 文件元数据
-- **文件大小**: 453 bytes
-- **行数**: 19 行
-- **复杂度**: 极低（纯声明性代码）
-- **维护优先级**: 低（仅在新增/删除服务时修改）
+**文档生成时间**: 2026-04-05  
+**对应代码版本**: v1/src/services/__init__.py (19 lines)

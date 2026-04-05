@@ -1,338 +1,413 @@
-# 研究文档: test_api_throughput.py
+# 研究文档：test_api_throughput.py
 
-## 场景与职责
+## 1. 场景与职责
 
-`test_api_throughput.py` 是 WiFi-DensePose 项目的 API 性能测试模块，专注于测试 API 在各种负载条件下的吞吐量和性能表现。该测试文件属于性能测试套件的核心组成部分，主要目标是：
+### 1.1 文件定位
+- **路径**: `v1/tests/performance/test_api_throughput.py`
+- **类型**: 性能测试模块
+- **测试框架**: pytest + pytest-asyncio
+- **总代码行数**: 649 行
 
-1. **验证 API 在高并发场景下的稳定性** - 确保系统能够处理大量并发请求而不崩溃
-2. **测量 API 响应时间和吞吐量** - 建立性能基线，识别性能瓶颈
-3. **测试限流机制** - 验证 API 的速率限制功能是否按预期工作
-4. **评估内存使用** - 确保长时间运行不会导致内存泄漏
+### 1.2 核心职责
+本测试模块负责验证 WiFi-DensePose API 在各种负载条件下的吞吐量性能，包括：
+- 单请求响应性能测试
+- 并发请求处理能力测试
+- 持续负载下的性能稳定性测试
+- 不同端点的性能对比测试
+- 速率限制行为测试
+- 高并发负载测试
+- 压力测试（渐进式负载增长）
+- 内存使用监控
+- API 性能优化技术验证（缓存、连接池、请求批处理）
 
-该测试文件位于 `v1/tests/performance/` 目录，与 `test_inference_speed.py` 共同构成完整的性能测试体系。
+### 1.3 测试目标系统
+被测系统为 WiFi-DensePose 项目的 REST API 服务，主要端点包括：
+- `/health` - 健康检查端点
+- `/pose/detect` - 姿态检测端点
+- `/auth/login` - 认证端点
+- `/auth/refresh` - 令牌刷新端点
+- `/config` - 配置端点
 
-## 功能点目的
+## 2. 功能点目的
 
-### 1. MockAPIServer - 模拟 API 服务器
-
-**目的**: 提供一个可控的模拟 API 服务器，用于在没有真实后端的情况下进行性能测试。
+### 2.1 MockAPIServer 类（行 19-176）
+**目的**: 提供一个模拟的 API 服务器用于负载测试，无需依赖真实服务。
 
 **核心功能**:
-- 模拟多个 API 端点的处理时间 (`/health`, `/pose/detect`, `/auth/login`, `/config` 等)
-- 实现基于滑动窗口的速率限制机制
-- 收集详细的性能统计信息（响应时间、错误率、并发数等）
-- 支持可变处理时间（通过 numpy 随机分布模拟真实场景）
+| 功能 | 说明 |
+|------|------|
+| 请求处理模拟 | `handle_request()` 模拟异步请求处理 |
+| 响应时间模拟 | 基于端点类型返回不同处理时间（1ms-50ms） |
+| 速率限制模拟 | 支持启用/禁用速率限制，默认 100 req/s |
+| 性能统计 | 收集响应时间、错误率、并发数、RPS 等指标 |
+| 响应生成 | 为不同端点生成符合 API 规范的模拟响应 |
 
-### 2. TestAPIThroughput - 基础吞吐量测试
-
-**目的**: 测试 API 在基础负载条件下的性能表现。
-
-**测试场景**:
-- 单请求性能测试 (`test_single_request_performance_should_fail_initially`)
-- 并发请求处理 (`test_concurrent_request_handling_should_fail_initially`)
-- 持续负载性能 (`test_sustained_load_performance_should_fail_initially`)
-- 不同端点性能对比 (`test_different_endpoint_performance_should_fail_initially`)
-- 限流行为验证 (`test_rate_limiting_behavior_should_fail_initially`)
-
-### 3. TestAPILoadTesting - 重载测试
-
-**目的**: 模拟生产环境中的高负载场景，测试系统的极限性能。
-
-**测试场景**:
-- 高并发负载测试 (`test_high_concurrency_load_should_fail_initially`) - 50 并发用户，每用户 5 个请求
-- 混合端点负载 (`test_mixed_endpoint_load_should_fail_initially`) - 模拟真实使用模式（40% 健康检查、30% 姿态检测等）
-- 压力测试 (`test_stress_testing_should_fail_initially`) - 逐步增加负载至 200 并发请求
-- 内存使用监控 (`test_memory_usage_under_load_should_fail_initially`) - 使用 psutil 监控内存增长
-
-### 4. TestAPIPerformanceOptimization - 性能优化测试
-
-**目的**: 验证各种性能优化技术的效果。
-
-**测试场景**:
-- 响应缓存效果 (`test_response_caching_effect_should_fail_initially`)
-- 连接池效果 (`test_connection_pooling_effect_should_fail_initially`)
-- 请求批处理性能 (`test_request_batching_performance_should_fail_initially`)
-
-## 具体技术实现
-
-### 关键数据结构
-
+**处理时间配置**（行 85-97）:
 ```python
-# MockAPIServer 核心状态
-class MockAPIServer:
-    request_count: int              # 总请求计数
-    response_times: List[float]     # 响应时间记录列表
-    error_count: int                # 错误计数
-    concurrent_requests: int        # 当前并发请求数
-    max_concurrent: int             # 最大并发数记录
-    rate_limit_enabled: bool        # 是否启用限流
-    rate_limit_per_second: int      # 每秒请求限制
-    request_timestamps: List[float] # 请求时间戳（用于 RPS 计算）
-
-# 性能统计返回格式
-{
-    "total_requests": int,
-    "error_count": int,
-    "error_rate": float,
-    "avg_response_time_ms": float,
-    "median_response_time_ms": float,
-    "p95_response_time_ms": float,
-    "p99_response_time_ms": float,
-    "max_concurrent_requests": int,
-    "requests_per_second": float
+processing_times = {
+    "/health": 0.001,        # 1ms - 最快
+    "/pose/detect": 0.05,    # 50ms - 最慢（AI推理）
+    "/pose/stream": 0.02,    # 20ms
+    "/auth/login": 0.01,     # 10ms
+    "/auth/refresh": 0.005,  # 5ms
+    "/config": 0.003         # 3ms
 }
 ```
 
-### 关键流程
+### 2.2 TestAPIThroughput 类（行 178-320）
+**目的**: 测试 API 在各种条件下的吞吐量表现。
 
-#### 1. 速率限制算法（滑动窗口）
+**测试用例**:
+1. **单请求性能测试** (`test_single_request_performance_should_fail_initially`)
+   - 验证单次请求响应时间 < 50ms
+   - 验证状态码为 200
 
+2. **并发请求处理测试** (`test_concurrent_request_handling_should_fail_initially`)
+   - 10 个并发请求
+   - 总完成时间 < 200ms
+   - 所有请求成功返回
+
+3. **持续负载性能测试** (`test_sustained_load_performance_should_fail_initially`)
+   - 3 秒持续负载
+   - 目标 RPS: 50
+   - 实际 RPS >= 目标 80%
+   - 错误率 < 5%
+   - 平均响应时间 < 100ms
+
+4. **不同端点性能对比** (`test_different_endpoint_performance_should_fail_initially`)
+   - 测试 4 个端点：/health, /pose/detect, /auth/login, /config
+   - 验证 /health 最快
+   - 所有端点平均响应 < 200ms，最大 < 500ms
+
+5. **速率限制行为测试** (`test_rate_limiting_behavior_should_fail_initially`)
+   - 启用 10 req/s 速率限制
+   - 发送 20 个快速请求
+   - 验证部分请求返回 429 状态码
+
+### 2.3 TestAPILoadTesting 类（行 323-493）
+**目的**: 测试 API 在重负载条件下的表现。
+
+**测试用例**:
+1. **高并发负载测试** (`test_high_concurrency_load_should_fail_initially`)
+   - 50 个并发用户
+   - 每用户 5 个请求
+   - 总请求数: 250
+   - 错误率 < 10%
+   - RPS > 100
+
+2. **混合端点负载测试** (`test_mixed_endpoint_load_should_fail_initially`)
+   - 模拟真实使用模式：
+     - 40% /health 检查
+     - 30% /pose/detect 检测
+     - 10% /auth/login 认证
+     - 20% /config 配置
+   - 100 个总请求
+   - 成功率 >= 90%
+   - RPS > 50
+   - 平均响应 < 150ms
+
+3. **压力测试** (`test_stress_testing_should_fail_initially`)
+   - 渐进式负载增长: 10 → 25 → 50 → 100 → 200 并发
+   - 每个负载级别验证：
+     - 错误率 < 20%
+     - 平均响应 < 1秒
+   - 验证响应时间随负载增加而增加
+
+4. **内存使用测试** (`test_memory_usage_under_load_should_fail_initially`)
+   - 5 秒持续负载，100 RPS
+   - 使用 psutil 监控内存
+   - 内存增长 < 100MB
+
+### 2.4 TestAPIPerformanceOptimization 类（行 496-649）
+**目的**: 验证 API 性能优化技术的效果。
+
+**测试用例**:
+1. **响应缓存效果测试** (`test_response_caching_effect_should_fail_initially`)
+   - 实现 `CachedAPIServer` 子类
+   - 首次请求（缓存未命中）vs 第二次请求（缓存命中）
+   - 验证缓存命中响应更快
+   - 验证缓存统计正确
+
+2. **连接池效果测试** (`test_connection_pooling_effect_should_fail_initially`)
+   - 实现 `ConnectionPoolServer` 子类
+   - 模拟连接获取开销（10ms）
+   - 10 个并发请求，连接池大小 5
+   - 总时间 < 500ms
+
+3. **请求批处理性能测试** (`test_request_batching_performance_should_fail_initially`)
+   - 实现 `BatchingServer` 子类
+   - 批处理开销: 10ms（整个批次）
+   - 单个处理时间减半
+   - 对比 5 个单独请求 vs 批量请求
+   - 验证批处理更高效
+
+## 3. 具体技术实现
+
+### 3.1 关键数据结构
+
+**性能统计字典**（行 128-153）:
 ```python
-# 伪代码表示实际实现逻辑
-if rate_limit_enabled:
-    recent_requests = [
-        ts for ts in request_timestamps 
-        if current_time - ts <= 1.0  # 1秒窗口
-    ]
-    if len(recent_requests) > rate_limit_per_second:
-        return {"status": 429, "error": "Rate limit exceeded"}
+{
+    "total_requests": int,           # 总请求数
+    "error_count": int,              # 错误数
+    "error_rate": float,             # 错误率
+    "avg_response_time_ms": float,   # 平均响应时间
+    "median_response_time_ms": float,# 中位数响应时间
+    "p95_response_time_ms": float,   # P95 响应时间
+    "p99_response_time_ms": float,   # P99 响应时间
+    "max_concurrent_requests": int,  # 最大并发数
+    "requests_per_second": float     # RPS
+}
 ```
 
-#### 2. 性能统计计算
-
+**速率限制状态**（行 29-31）:
 ```python
-# RPS 计算
-def _calculate_rps() -> float:
-    if len(request_timestamps) < 2:
-        return 0
-    duration = request_timestamps[-1] - request_timestamps[0]
-    return len(request_timestamps) / max(duration, 0.001)
-
-# 百分位数计算（使用 numpy）
-p95_response_time_ms = np.percentile(response_times, 95)
-p99_response_time_ms = np.percentile(response_times, 99)
+self.rate_limit_enabled = False
+self.rate_limit_per_second = 100
+self.request_timestamps = []  # 用于滑动窗口计数
 ```
 
-#### 3. 混合负载模拟
+### 3.2 关键流程
 
+**请求处理流程**:
+```
+1. 记录开始时间
+2. 增加并发计数器
+3. 检查速率限制（如启用）
+4. 模拟处理时间（asyncio.sleep）
+5. 生成响应数据
+6. 计算响应时间
+7. 更新统计信息
+8. 减少并发计数器
+```
+
+**速率限制检查算法**（行 43-54）:
 ```python
-# 端点分布配置
-endpoint_mix = [
-    ("/health", 0.4),      # 40% 健康检查
-    ("/pose/detect", 0.3), # 30% 姿态检测
-    ("/auth/login", 0.1),  # 10% 认证
-    ("/config", 0.2)       # 20% 配置
+# 滑动窗口算法
+recent_requests = [
+    ts for ts in self.request_timestamps 
+    if start_time - ts <= 1.0  # 1秒窗口
 ]
-
-# 基于概率的端点选择
-rand = np.random.random()
-cumulative = 0
-for endpoint, probability in endpoint_mix:
-    cumulative += probability
-    if rand <= cumulative:
-        # 选择该端点
-        break
+if len(recent_requests) > self.rate_limit_per_second:
+    return {"status": 429, "error": "Rate limit exceeded"}
 ```
 
-### 依赖库
+**RPS 计算**（行 155-161）:
+```python
+def _calculate_rps(self) -> float:
+    if len(self.request_timestamps) < 2:
+        return 0
+    duration = self.request_timestamps[-1] - self.request_timestamps[0]
+    return len(self.request_timestamps) / max(duration, 0.001)
+```
+
+### 3.3 依赖库
 
 | 库 | 用途 |
-|---|---|
-| `pytest` | 测试框架 |
-| `pytest-asyncio` | 异步测试支持 |
-| `aiohttp` | 异步 HTTP 客户端（虽然测试中主要使用 Mock） |
-| `numpy` | 数值计算、随机分布、百分位数计算 |
-| `statistics` | 标准统计函数（mean, median） |
-| `psutil` | 系统资源监控（内存使用） |
+|----|------|
+| pytest | 测试框架 |
+| pytest-asyncio | 异步测试支持 |
+| aiohttp | HTTP 客户端（导入但未直接使用） |
+| numpy | 数值计算、随机数生成、百分位数计算 |
+| statistics | 统计计算（mean, median） |
+| psutil | 内存监控 |
 
-## 关键代码路径与文件引用
+## 4. 关键代码路径与文件引用
 
-### 测试目标文件
+### 4.1 内部依赖
 
-| 被测文件 | 路径 | 说明 |
-|---------|------|------|
-| API Main | `v1/src/api/main.py` | FastAPI 应用主入口，包含中间件和路由配置 |
-| Rate Limit Middleware | `v1/src/api/middleware/rate_limit.py` | 实际限流中间件实现 |
-| Health Router | `v1/src/api/routers/health.py` | 健康检查端点 |
-| Pose Router | `v1/src/api/routers/pose.py` | 姿态检测端点 |
+**被测系统文件**:
+| 文件路径 | 关联说明 |
+|----------|----------|
+| `v1/src/api/main.py` | FastAPI 应用主入口，定义端点路由 |
+| `v1/src/api/routers/health.py` | /health 端点实现（行 55-188） |
+| `v1/src/api/routers/pose.py` | /pose/detect 端点实现（行 115-141） |
+| `v1/src/api/middleware/rate_limit.py` | 速率限制中间件实现 |
+| `v1/src/config/settings.py` | 应用配置，包括速率限制参数 |
 
-### 相关测试基础设施
+**测试基础设施**:
+| 文件路径 | 关联说明 |
+|----------|----------|
+| `v1/tests/fixtures/api_client.py` | MockAPIClient 类（行 45-333） |
+| `v1/tests/integration/test_api_endpoints.py` | 集成测试参考 |
 
-| 文件 | 路径 | 说明 |
-|-----|------|------|
-| API Client Fixture | `v1/tests/fixtures/api_client.py` | Mock API 客户端，提供 `MockAPIClient` 类 |
-| Settings | `v1/src/config/settings.py` | 应用配置，包含限流参数 |
-
-### 代码引用关系
+### 4.2 测试执行路径
 
 ```
 test_api_throughput.py
-    ├── MockAPIServer (本地实现)
-    │   ├── _get_processing_time() - 端点处理时间映射
-    │   ├── _generate_response() - 响应生成
-    │   └── get_performance_stats() - 统计计算
-    ├── TestAPIThroughput
-    │   ├── test_single_request_performance_should_fail_initially
-    │   ├── test_concurrent_request_handling_should_fail_initially
-    │   ├── test_sustained_load_performance_should_fail_initially
-    │   ├── test_different_endpoint_performance_should_fail_initially
-    │   └── test_rate_limiting_behavior_should_fail_initially
-    ├── TestAPILoadTesting
-    │   ├── test_high_concurrency_load_should_fail_initially
-    │   ├── test_mixed_endpoint_load_should_fail_initially
-    │   ├── test_stress_testing_should_fail_initially
-    │   └── test_memory_usage_under_load_should_fail_initially
-    └── TestAPIPerformanceOptimization
-        ├── test_response_caching_effect_should_fail_initially
-        ├── test_connection_pooling_effect_should_fail_initially
-        └── test_request_batching_performance_should_fail_initially
+├── MockAPIServer (模拟服务器)
+│   ├── handle_request() → 请求处理入口
+│   ├── _get_processing_time() → 获取处理时间
+│   ├── _generate_response() → 生成响应
+│   └── get_performance_stats() → 获取统计
+│
+├── TestAPIThroughput
+│   ├── test_single_request_performance_should_fail_initially
+│   ├── test_concurrent_request_handling_should_fail_initially
+│   ├── test_sustained_load_performance_should_fail_initially
+│   ├── test_different_endpoint_performance_should_fail_initially
+│   └── test_rate_limiting_behavior_should_fail_initially
+│
+├── TestAPILoadTesting
+│   ├── test_high_concurrency_load_should_fail_initially
+│   ├── test_mixed_endpoint_load_should_fail_initially
+│   ├── test_stress_testing_should_fail_initially
+│   └── test_memory_usage_under_load_should_fail_initially
+│
+└── TestAPIPerformanceOptimization
+    ├── test_response_caching_effect_should_fail_initially
+    ├── test_connection_pooling_effect_should_fail_initially
+    └── test_request_batching_performance_should_fail_initially
 ```
 
-## 依赖与外部交互
+## 5. 依赖与外部交互
 
-### 内部依赖
+### 5.1 直接依赖
 
-1. **FastAPI 应用结构** (`v1/src/api/`)
-   - 测试模拟的端点路径与实际 API 路由保持一致
-   - `/health`, `/pose/detect`, `/auth/login`, `/config` 等
-
-2. **限流中间件** (`v1/src/api/middleware/rate_limit.py`)
-   - 实际生产环境使用滑动窗口算法
-   - 支持路径特定限流、用户类型限流（anonymous/authenticated/admin）
-   - 测试中的 `MockAPIServer` 模拟了类似的限流逻辑
-
-3. **配置系统** (`v1/src/config/settings.py`)
-   - `rate_limit_requests`: 默认 100 请求/窗口
-   - `rate_limit_window`: 默认 3600 秒
-   - `rate_limit_authenticated_requests`: 认证用户 1000 请求/窗口
-
-### 外部依赖
-
-1. **psutil** - 系统资源监控
-   - 用于 `test_memory_usage_under_load_should_fail_initially`
-   - 监控进程内存使用：`process.memory_info().rss`
-
-2. **numpy** - 数值计算
-   - 随机分布：`np.random.uniform(0.8, 1.2)` 用于模拟处理时间方差
-   - 百分位数计算：`np.percentile(response_times, 95)`
-
-3. **pytest-asyncio** - 异步测试
-   - 所有测试方法使用 `@pytest.mark.asyncio` 装饰器
-   - 使用 `asyncio.create_task()` 和 `asyncio.gather()` 实现并发
-
-### 数据流
-
-```
-测试用例 → MockAPIServer.handle_request() → 
-    ├── 限流检查 → 可能返回 429
-    ├── 处理时间模拟 → asyncio.sleep()
-    └── 响应生成 → _generate_response()
-        
-性能统计 ← get_performance_stats() ← 
-    ├── response_times 列表
-    ├── request_timestamps 列表
-    └── error_count 计数
+```python
+import pytest          # 测试框架
+import asyncio         # 异步编程
+import aiohttp         # HTTP 客户端（预留）
+import time            # 时间测量
+import numpy as np     # 数值计算
+from datetime import datetime, timedelta
+from typing import Dict, Any, List, Optional
+from unittest.mock import AsyncMock, MagicMock, patch
+import json            # JSON 处理（预留）
+import statistics      # 统计计算
 ```
 
-## 风险、边界与改进建议
+### 5.2 运行时依赖
 
-### 当前风险
+**测试执行要求**:
+- Python 3.8+
+- pytest 及 pytest-asyncio 插件
+- numpy 用于统计计算
+- psutil 用于内存监控（可选，部分测试使用）
+
+**被测系统要求**:
+- FastAPI 应用（`v1/src/api/main.py`）
+- 健康检查端点（`v1/src/api/routers/health.py`）
+- 姿态检测端点（`v1/src/api/routers/pose.py`）
+
+### 5.3 配置依赖
+
+测试使用 `MockAPIServer` 而非真实服务，因此不直接依赖外部配置。但模拟的行为基于：
+- `v1/src/config/settings.py` 中的速率限制配置
+- `v1/src/api/middleware/rate_limit.py` 的速率限制逻辑
+
+## 6. 风险、边界与改进建议
+
+### 6.1 当前风险
 
 1. **测试名称误导性**
-   - 所有测试方法名包含 `should_fail_initially`，这是 TDD 风格的占位符
-   - 实际测试逻辑是验证性能指标，但命名暗示测试会失败
+   - 所有测试名称包含 `should_fail_initially`，这是 TDD 模式的遗留
+   - 实际测试逻辑是验证性能指标，而非预期失败
    - **风险**: 新开发者可能误解测试意图
 
-2. **Mock 与真实实现差异**
-   - `MockAPIServer` 的处理时间是硬编码的模拟值
-   - 真实 API 的处理时间受多种因素影响（模型复杂度、硬件性能等）
-   - **风险**: 测试通过不代表生产环境性能达标
+2. **模拟与真实差异**
+   - `MockAPIServer` 使用固定处理时间 + 随机波动
+   - 真实 API 性能受硬件、网络、数据库等多因素影响
+   - **风险**: 测试通过不代表真实系统满足性能要求
 
 3. **内存测试局限性**
-   - `test_memory_usage_under_load_should_fail_initially` 使用 psutil 监控整个进程
-   - 无法精确定位内存泄漏源
-   - **风险**: 可能漏检特定模块的内存问题
+   - `test_memory_usage_under_load` 使用 psutil 监控进程内存
+   - Python 垃圾回收可能导致非确定性结果
+   - **风险**: 测试可能不稳定
 
-4. **并发测试非确定性**
-   - 使用 `asyncio.gather()` 的并发执行顺序不确定
-   - 测试断言使用宽松阈值（如 `< 200ms`）来容忍方差
-   - **风险**: 在慢速 CI 环境可能出现 flaky test
+4. **并发测试准确性**
+   - 使用 `asyncio.gather` 进行并发测试
+   - 受 Python GIL 和事件循环影响，可能无法真实模拟高并发
+   - **风险**: 测试结果与生产环境差异较大
 
-### 边界条件
+### 6.2 边界条件
 
 1. **速率限制边界**
-   - 测试验证 10 req/s 的限流，发送 20 个并发请求
-   - 边界: 正好在阈值上的请求处理可能存在竞态条件
+   - 测试使用 1 秒滑动窗口
+   - 边界情况：请求恰好在窗口边缘
+   - 当前实现可能不够精确
 
-2. **内存增长边界**
-   - 断言内存增长 `< 100MB`（5 秒持续负载）
-   - 边界: 不同 Python 版本/平台的内存管理机制差异
+2. **时间测量精度**
+   - 使用 `time.time()` 测量，精度约 1ms
+   - 对于 < 10ms 的响应时间测试可能不准确
 
-3. **并发数边界**
-   - 压力测试最高到 200 并发请求
-   - 边界: 超过此数量可能触发系统级限制（文件描述符、线程池等）
+3. **并发数限制**
+   - 测试最高到 200 并发
+   - 未考虑系统文件描述符限制
 
-### 改进建议
+### 6.3 改进建议
 
-1. **测试命名规范化**
+1. **测试名称规范化**
    ```python
    # 建议修改
    test_single_request_performance_should_fail_initially
-   # 改为
-   test_single_request_response_time_under_50ms
+   # → test_single_request_response_time_under_50ms
    ```
 
-2. **引入真实 API 测试模式**
+2. **引入真实服务测试**
    ```python
-   @pytest.fixture(params=["mock", "real"])
-   def api_server(request):
-       if request.param == "mock":
-           return MockAPIServer()
-       else:
-           return RealAPIServer()  # 需要额外实现
+   # 建议添加集成性能测试
+   @pytest.mark.integration
+   @pytest.mark.performance
+   async def test_real_api_throughput(self):
+       """Test against real API service."""
+       # 使用真实 HTTP 客户端测试部署的服务
    ```
 
-3. **增加性能基线对比**
+3. **增加性能基线**
    ```python
-   # 建议添加
-   def test_performance_regression_check():
-       """与历史基线对比，检测性能退化"""
-       baseline_rps = load_baseline("api_throughput")
-       current_rps = run_load_test()
-       assert current_rps >= baseline_rps * 0.9  # 允许 10% 退化
+   # 建议添加性能基线对比
+   def test_performance_regression(self):
+       """Detect performance regression."""
+       baseline_rps = 100  # 从基准测试获取
+       current_rps = self.measure_rps()
+       assert current_rps >= baseline_rps * 0.9  # 允许 10% 回归
    ```
 
-4. **增强内存测试精度**
+4. **改进内存测试**
    ```python
-   # 建议添加对象级监控
-   import tracemalloc
-   tracemalloc.start()
-   # ... 执行测试 ...
-   snapshot = tracemalloc.take_snapshot()
-   top_stats = snapshot.statistics('lineno')
-   ```
+   # 建议添加多次采样
+   async def test_memory_usage_stable(self):
+       """Test memory usage remains stable over time."""
+       samples = []
+       for _ in range(5):
+           await self.run_load_test()
+           samples.append(process.memory_info().rss)
+       # 验证内存增长趋势而非单次测量
+       ```
 
-5. **添加性能测试报告生成**
+5. **添加负载生成器**
    ```python
-   # 建议添加 pytest 钩子
-   def pytest_sessionfinish(session, exitstatus):
-       generate_performance_report()
-       compare_with_previous_runs()
+   # 建议使用专业负载测试工具集成
+   @pytest.mark.benchmark
+   async def test_with_locust(self):
+       """Use Locust for realistic load testing."""
+       # 集成 Locust 或类似工具进行更真实测试
    ```
 
-6. **与 CI/CD 集成**
-   - 在 CI 中运行性能测试时，应使用固定资源配置
-   - 建议添加 `--benchmark-only` 标记，区分功能测试和性能测试
-   - 考虑使用 `pytest-benchmark` 插件获取更详细的性能数据
+6. **增加监控指标**
+   ```python
+   # 建议添加更多指标
+   "cpu_usage_percent": psutil.cpu_percent(),
+   "io_wait_percent": psutil.cpu_times_percent().iowait,
+   "context_switches": psutil.Process().num_ctx_switches()
+   ```
 
-### 监控建议
+### 6.4 测试覆盖建议
 
-1. **关键指标告警阈值**
-   - P95 响应时间 > 100ms：告警
-   - 错误率 > 1%：告警
-   - RPS < 50：告警
-   - 内存增长 > 50MB/分钟：告警
+当前测试覆盖场景：
+- ✅ 单请求性能
+- ✅ 并发请求处理
+- ✅ 持续负载
+- ✅ 速率限制
+- ✅ 内存使用
+- ✅ 缓存优化
+- ✅ 连接池优化
+- ✅ 批处理优化
 
-2. **长期趋势分析**
-   - 建议将性能测试结果存储到时间序列数据库（如 Prometheus）
-   - 设置 Grafana 仪表板可视化性能趋势
+建议补充：
+- ⬜ 数据库连接池压力测试
+- ⬜ WebSocket 并发连接测试
+- ⬜ 大文件上传/下载性能
+- ⬜ 长时间运行稳定性测试（ soak test ）
+- ⬜ 故障恢复性能测试
