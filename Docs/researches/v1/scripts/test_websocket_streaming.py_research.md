@@ -4,231 +4,291 @@
 - **文件路径**: `v1/scripts/test_websocket_streaming.py`
 - **文件大小**: 5,894 bytes
 - **文件类型**: Python 测试脚本
-- **主要用途**: WiFi-DensePose 实时姿态数据流 WebSocket 测试工具
+- **所属模块**: WiFi-DensePose WebSocket 流式传输测试
 
 ---
 
 ## 1. 场景与职责
 
 ### 1.1 使用场景
-该脚本是一个独立的 WebSocket 客户端测试工具，用于验证 WiFi-DensePose API 的实时数据流功能：
-
-1. **开发调试**: 开发人员在本地开发环境中测试 WebSocket 连接和数据流
-2. **集成测试**: 验证姿态估计数据流是否正确传输
-3. **事件流测试**: 测试实时事件（如运动检测、存在检测）的推送
-4. **错误处理验证**: 验证 WebSocket 错误处理机制
+该脚本用于测试 WiFi-DensePose 系统的 WebSocket 实时数据流功能，主要验证以下场景：
+- **姿态数据实时流**: 通过 WebSocket 接收实时人体姿态估计数据
+- **事件流订阅**: 接收系统事件（如运动检测、存在检测）
+- **错误处理验证**: 测试无效端点和无效 JSON 的处理
 
 ### 1.2 核心职责
-- 建立与 WiFi-DensePose API 的 WebSocket 连接
-- 测试姿态数据流 (`/api/v1/stream/pose`) 的实时传输
-- 测试事件流 (`/api/v1/stream/events`) 的实时推送
-- 验证 WebSocket 协议的错误处理机制
-- 提供连接状态和数据接收的实时反馈
+- 作为**客户端测试工具**，验证 WebSocket 服务端实现
+- 测试连接建立、消息收发、心跳机制
+- 验证查询参数传递（zone_ids, min_confidence, max_fps）
+- 提供 10 秒持续监听模式，统计消息吞吐量
+
+### 1.3 执行环境
+- **目标服务**: `ws://localhost:8000/api/v1/stream/`
+- **依赖库**: `websockets`, `asyncio`, `json`
+- **运行方式**: 独立 Python 脚本，直接执行
 
 ---
 
 ## 2. 功能点目的
 
 ### 2.1 姿态数据流测试 (`test_pose_streaming`)
-**目的**: 验证姿态估计数据的实时流传输
 
-**测试参数**:
-- 连接端点: `ws://localhost:8000/api/v1/stream/pose`
-- 查询参数:
-  - `zone_ids=zone_1,zone_2`: 订阅特定区域
-  - `min_confidence=0.3`: 最小置信度阈值
-  - `max_fps=10`: 最大帧率限制
+**目的**: 验证姿态数据 WebSocket 端点的完整功能
 
-**测试流程**:
-1. 建立 WebSocket 连接
-2. 接收连接确认消息
-3. 发送 ping 消息测试双向通信
-4. 监听姿态更新消息 10 秒
-5. 统计接收消息数量
-6. 发送断开连接消息
+**测试内容**:
+| 测试项 | 验证点 |
+|--------|--------|
+| 连接建立 | WebSocket 握手成功，接收连接确认消息 |
+| 参数传递 | zone_ids, min_confidence, max_fps 正确解析 |
+| 心跳机制 | 发送 ping 消息，接收 pong 响应 |
+| 数据接收 | 解析 pose_update 类型消息 |
+| 数据完整性 | 验证 frame_id, persons 数组, zone_summary |
+| 超时处理 | 1 秒超时机制，无消息时继续监听 |
+| 优雅断开 | 发送 disconnect 消息关闭连接 |
 
-**消息类型处理**:
-- `pose_update`: 姿态更新数据（帧ID、检测到的人数、区域摘要）
-- `pong`: ping 响应
-- 其他类型: 通用消息处理
+**消息协议**:
+```python
+# 连接端点
+uri = "ws://localhost:8000/api/v1/stream/pose?zone_ids=zone_1,zone_2&min_confidence=0.3&max_fps=10"
+
+# 心跳消息
+ping_msg = {"type": "ping"}
+
+# 断开消息
+disconnect_msg = {"type": "disconnect"}
+
+# 预期响应 - pose_update
+{
+    "type": "pose_update",
+    "frame_id": "...",
+    "persons": [...],
+    "zone_summary": {...}
+}
+```
 
 ### 2.2 事件流测试 (`test_event_streaming`)
-**目的**: 验证实时事件推送功能
 
-**测试参数**:
-- 连接端点: `ws://localhost:8000/api/v1/stream/events`
-- 查询参数:
-  - `event_types=motion,presence`: 订阅运动检测和存在检测事件
-  - `zone_ids=zone_1`: 订阅特定区域
+**目的**: 验证事件订阅 WebSocket 端点
 
-**测试流程**:
-1. 建立 WebSocket 连接
-2. 接收连接确认
-3. 发送状态请求消息
-4. 监听最多 5 条事件消息（2秒超时）
+**测试内容**:
+- 事件类型过滤（motion, presence）
+- 区域过滤（zone_1）
+- 状态查询消息（get_status）
+- 最多接收 5 条消息或超时
+
+**消息协议**:
+```python
+# 连接端点
+uri = "ws://localhost:8000/api/v1/stream/events?event_types=motion,presence&zone_ids=zone_1"
+
+# 状态查询
+status_msg = {"type": "get_status"}
+```
 
 ### 2.3 错误处理测试 (`test_websocket_errors`)
-**目的**: 验证 WebSocket 错误处理机制
+
+**目的**: 验证服务端错误处理机制
 
 **测试场景**:
-1. **无效端点测试**: 连接不存在的端点 `/api/v1/stream/invalid`，验证错误响应
-2. **无效 JSON 测试**: 发送格式错误的 JSON 数据，验证服务器错误处理
+| 场景 | 预期行为 |
+|------|----------|
+| 无效端点 (`/api/v1/stream/invalid`) | 连接异常，捕获异常 |
+| 无效 JSON 发送 | 服务端返回 error 类型消息 |
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 关键技术栈
-- **`websockets` 库**: 提供异步 WebSocket 客户端功能
-- **`asyncio`**: 异步编程框架
-- **`json`**: JSON 数据序列化/反序列化
-- **`datetime`**: 时间戳记录
+### 3.1 核心流程
 
-### 3.2 核心数据结构
+```
+┌─────────────────────────────────────────────────────────────┐
+│                     main()                                  │
+│  1. 打印测试标题                                            │
+│  2. 顺序执行三个测试函数                                    │
+└──────────────────────┬──────────────────────────────────────┘
+                       │
+       ┌───────────────┼───────────────┐
+       ▼               ▼               ▼
+┌────────────┐  ┌────────────┐  ┌────────────┐
+│ test_pose  │  │ test_event │  │ test_error │
+│ _streaming │  │ _streaming │  │ _handling  │
+└────────────┘  └────────────┘  └────────────┘
+```
 
-#### WebSocket 连接配置
+### 3.2 姿态流测试流程
+
 ```python
-uri = "ws://localhost:8000/api/v1/stream/pose?zone_ids=zone_1,zone_2&min_confidence=0.3&max_fps=10"
+async def test_pose_streaming():
+    # 1. 构建带查询参数的 URI
+    uri = "ws://localhost:8000/api/v1/stream/pose?zone_ids=zone_1,zone_2&min_confidence=0.3&max_fps=10"
+    
+    # 2. 建立 WebSocket 连接（async with 自动管理）
+    async with websockets.connect(uri) as websocket:
+        
+        # 3. 等待连接确认（首条消息）
+        response = await websocket.recv()
+        data = json.loads(response)
+        
+        # 4. 发送心跳测试
+        await websocket.send(json.dumps({"type": "ping"}))
+        
+        # 5. 持续监听 10 秒
+        start_time = asyncio.get_event_loop().time()
+        while asyncio.get_event_loop().time() - start_time < 10:
+            try:
+                # 带超时的消息接收
+                message = await asyncio.wait_for(websocket.recv(), timeout=1.0)
+                data = json.loads(message)
+                
+                # 根据消息类型处理
+                if data.get("type") == "pose_update":
+                    # 打印姿态数据摘要
+                    print(f"Frame ID: {data.get('frame_id')}")
+                    print(f"Persons detected: {len(data.get('persons', []))}")
+                elif data.get("type") == "pong":
+                    print("Pong received")
+                    
+            except asyncio.TimeoutError:
+                continue  # 无消息，继续监听
+        
+        # 6. 发送断开消息
+        await websocket.send(json.dumps({"type": "disconnect"}))
 ```
 
-#### 消息协议
-**客户端发送消息**:
-```json
-{"type": "ping"}
-{"type": "disconnect"}
-{"type": "get_status"}
+### 3.3 关键数据结构
+
+**查询参数**:
+| 参数名 | 类型 | 默认值 | 说明 |
+|--------|------|--------|------|
+| zone_ids | string | - | 逗号分隔的区域 ID |
+| min_confidence | float | 0.5 | 最小置信度阈值 (0.0-1.0) |
+| max_fps | int | 30 | 最大帧率 (1-60) |
+| token | string | - | 认证令牌（如启用认证） |
+
+**消息类型**:
+| 消息类型 | 方向 | 说明 |
+|----------|------|------|
+| ping | Client→Server | 心跳请求 |
+| pong | Server→Client | 心跳响应 |
+| pose_update | Server→Client | 姿态数据更新 |
+| disconnect | Client→Server | 断开连接通知 |
+| get_status | Client→Server | 请求状态信息 |
+
+### 3.4 依赖库
+
+```python
+import asyncio    # 异步 I/O 和事件循环
+import json       # JSON 序列化/反序列化
+import websockets # WebSocket 客户端实现
+from datetime import datetime  # 时间戳记录
 ```
-
-**服务器响应消息**:
-```json
-// 连接确认
-{
-  "type": "connection_established",
-  "client_id": "uuid",
-  "timestamp": "2024-01-01T00:00:00Z",
-  "config": {...}
-}
-
-// 姿态更新
-{
-  "type": "pose_update",
-  "frame_id": "frame-001",
-  "persons": [...],
-  "zone_summary": {...}
-}
-
-// Pong 响应
-{
-  "type": "pong",
-  "timestamp": "2024-01-01T00:00:00Z"
-}
-```
-
-### 3.3 关键流程
-
-#### 主测试流程
-```
-main()
-├── test_pose_streaming()      # 测试姿态数据流
-├── test_event_streaming()     # 测试事件流
-└── test_websocket_errors()    # 测试错误处理
-```
-
-#### 姿态流测试流程
-```
-test_pose_streaming()
-├── websockets.connect(uri)     # 建立连接
-├── websocket.recv()            # 接收连接确认
-├── websocket.send(ping_msg)    # 发送 ping
-├── 循环监听 (10秒)
-│   ├── asyncio.wait_for(websocket.recv(), timeout=1.0)
-│   ├── json.loads(message)
-│   └── 根据 type 处理消息
-└── websocket.send(disconnect_msg)  # 发送断开
-```
-
-### 3.4 超时与容错机制
-- **消息接收超时**: 1.0 秒（姿态流）、2.0 秒（事件流）
-- **测试时长**: 姿态流测试持续 10 秒
-- **异常处理**: 捕获 `asyncio.TimeoutError` 和通用 `Exception`
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 被测系统代码路径
+### 4.1 服务端对应实现
 
-| 组件 | 文件路径 | 职责 |
-|------|----------|------|
-| WebSocket 路由 | `v1/src/api/routers/stream.py` | 定义 WebSocket 端点 |
-| 连接管理器 | `v1/src/api/websocket/connection_manager.py` | 管理 WebSocket 连接生命周期 |
-| 姿态流处理器 | `v1/src/api/websocket/pose_stream.py` | 处理姿态数据流逻辑 |
-| 流服务 | `v1/src/services/stream_service.py` | 流数据业务逻辑 |
-| 应用工厂 | `v1/src/app.py` | FastAPI 应用创建和 WebSocket 注册 |
+| 本脚本测试点 | 服务端实现文件 | 关键函数/类 |
+|--------------|----------------|-------------|
+| WebSocket 连接管理 | `v1/src/api/websocket/connection_manager.py` | `ConnectionManager.connect()` |
+| 姿态流端点 | `v1/src/api/routers/stream.py` | `websocket_pose_stream()` |
+| 事件流端点 | `v1/src/api/routers/stream.py` | `websocket_events_stream()` |
+| 消息处理 | `v1/src/api/routers/stream.py` | `handle_websocket_message()` |
+| 姿态数据处理 | `v1/src/api/websocket/pose_stream.py` | `PoseStreamHandler` |
+| 流服务 | `v1/src/services/stream_service.py` | `StreamService` |
 
-### 4.2 测试脚本代码结构
+### 4.2 路由注册
 
-```
-v1/scripts/test_websocket_streaming.py
-├── 导入依赖 (asyncio, json, websockets, datetime)
-├── test_pose_streaming()           # 行 13-73
-│   ├── 连接建立
-│   ├── 消息监听循环
-│   └── 连接关闭
-├── test_event_streaming()          # 行 76-108
-│   ├── 连接建立
-│   └── 事件监听
-├── test_websocket_errors()         # 行 111-133
-│   ├── 无效端点测试
-│   └── 无效 JSON 测试
-└── main()                          # 行 136-157
-    └── 执行所有测试
+```python
+# v1/src/api/routers/stream.py
+@router.websocket("/pose")
+async def websocket_pose_stream(...)
+
+@router.websocket("/events")
+async def websocket_events_stream(...)
 ```
 
-### 4.3 相关测试文件
-- `v1/tests/integration/test_websocket_streaming.py`: 集成测试套件，包含更详细的测试用例
+### 4.3 应用集成
+
+```python
+# v1/src/app.py
+from src.api.routers import pose, stream, health
+
+app.include_router(
+    stream.router,
+    prefix=f"{settings.api_prefix}/stream",
+    tags=["Streaming"]
+)
+```
+
+### 4.4 相关测试文件
+
+| 文件路径 | 说明 |
+|----------|------|
+| `v1/tests/integration/test_websocket_streaming.py` | WebSocket 集成测试（pytest） |
+| `v1/tests/integration/test_streaming_pipeline.py` | 流管道集成测试 |
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 Python 依赖
+### 5.1 外部依赖
+
+| 依赖项 | 用途 | 安装方式 |
+|--------|------|----------|
+| websockets | WebSocket 客户端 | `pip install websockets` |
+| asyncio | 异步编程（Python 标准库） | 内置 |
+| json | JSON 处理（Python 标准库） | 内置 |
+
+### 5.2 服务端依赖
+
+测试脚本要求服务端已启动并监听 `localhost:8000`:
+
+```bash
+# 启动服务端（uvicorn）
+python -m uvicorn src.app:app --host 0.0.0.0 --port 8000
+
+# 或使用 CLI
+wifi-densepose start
+```
+
+### 5.3 配置依赖
+
+服务端配置（`v1/src/config/settings.py`）:
 ```python
-# 标准库
-import asyncio
-import json
-from datetime import datetime
+# WebSocket 相关设置
+websocket_ping_interval: int = 60  # 心跳间隔
+websocket_timeout: int = 300       # 超时时间
+enable_websockets: bool = True     # 启用 WebSocket
 
-# 第三方库
-import websockets  # websockets>=12.0
+# 流设置
+stream_fps: int = 30
+stream_buffer_size: int = 100
 ```
 
-### 5.2 外部服务依赖
+### 5.4 交互时序图
 
-| 服务 | 地址 | 用途 |
-|------|------|------|
-| WiFi-DensePose API | `ws://localhost:8000` | WebSocket 服务器 |
-| 姿态流端点 | `/api/v1/stream/pose` | 姿态数据流 |
-| 事件流端点 | `/api/v1/stream/events` | 事件数据流 |
-
-### 5.3 交互协议
-
-#### WebSocket 连接建立
 ```
-Client                                      Server
-  |                                           |
-  |---- GET /api/v1/stream/pose?... --------->|
-  |                                           |
-  |<--- 101 Switching Protocols --------------|
-  |                                           |
-  |<--- {"type": "connection_established"} ---|
-  |                                           |
-  |---- {"type": "ping"} -------------------->|
-  |                                           |
-  |<--- {"type": "pong"} ---------------------|
-  |                                           |
-  |<--- {"type": "pose_update", ...} ---------|
-  |         [持续推送]                         |
+Client (test script)                    Server (FastAPI)
+        │                                      │
+        │────── WebSocket Handshake ──────────▶│
+        │                                      │
+        │◀──────── Connection Established ─────│
+        │     {"type": "connection_established"}│
+        │                                      │
+        │────── {"type": "ping"} ─────────────▶│
+        │                                      │
+        │◀──────── {"type": "pong"} ───────────│
+        │                                      │
+        │◀────── {"type": "pose_update"} ──────│ (streaming)
+        │◀────── {"type": "pose_update"} ──────│
+        │              ...                     │
+        │                                      │
+        │────── {"type": "disconnect"} ───────▶│
+        │                                      │
+        │────────── Connection Closed ────────▶│
 ```
 
 ---
@@ -237,98 +297,112 @@ Client                                      Server
 
 ### 6.1 当前风险
 
-#### 风险 1: 硬编码配置
-**问题**: 服务器地址 `localhost:8000` 硬编码，无法测试远程服务器
-```python
-uri = "ws://localhost:8000/api/v1/stream/pose?..."
-```
-**建议**: 支持环境变量或命令行参数配置目标服务器
+| 风险点 | 严重程度 | 说明 |
+|--------|----------|------|
+| 硬编码 URI | 中 | `localhost:8000` 无法测试远程服务 |
+| 无认证支持 | 中 | 当 `enable_authentication=True` 时测试会失败 |
+| 固定测试时长 | 低 | 10 秒监听时间不可配置 |
+| 无重连机制 | 低 | 连接断开后直接失败 |
+| 异常处理简单 | 低 | 仅打印错误，无详细日志 |
 
-#### 风险 2: 缺乏认证支持
-**问题**: 脚本未实现 token 认证，无法测试启用认证的端点
-**建议**: 添加 `--token` 参数支持 JWT 认证
+### 6.2 边界情况
 
-#### 风险 3: 有限的错误诊断
-**问题**: 错误信息仅打印到控制台，缺乏详细诊断
-**建议**: 添加日志级别控制和详细诊断输出
-
-#### 风险 4: 无性能指标收集
-**问题**: 仅统计消息数量，缺乏延迟、抖动等指标
-**建议**: 添加消息延迟测量和吞吐量统计
-
-### 6.2 边界条件
-
-| 边界条件 | 当前处理 | 潜在问题 |
-|----------|----------|----------|
-| 服务器未启动 | 抛出异常 | 错误信息不够友好 |
-| 网络中断 | 抛出异常 | 无重连机制 |
-| 大量消息 | 顺序处理 | 可能阻塞 |
-| 无效 JSON | 捕获异常 | 仅打印错误 |
+| 场景 | 当前行为 | 期望行为 |
+|------|----------|----------|
+| 服务端未启动 | 抛出异常并退出 | 应提供友好的错误提示 |
+| 认证启用 | 连接被拒绝（1008） | 应支持 token 参数传递 |
+| 高并发测试 | 单连接顺序测试 | 应支持并发连接测试 |
+| 大数据量 | 消息统计仅计数 | 应统计字节数和延迟 |
 
 ### 6.3 改进建议
 
-#### 高优先级
-1. **参数化配置**
-   ```python
-   import argparse
-   parser.add_argument('--host', default='localhost')
-   parser.add_argument('--port', type=int, default=8000)
-   parser.add_argument('--token', help='Authentication token')
-   ```
+#### 6.3.1 配置化改进
+```python
+# 建议添加环境变量支持
+import os
 
-2. **重连机制**
-   ```python
-   async def connect_with_retry(uri, max_retries=3):
-       for attempt in range(max_retries):
-           try:
-               return await websockets.connect(uri)
-           except Exception as e:
-               if attempt == max_retries - 1:
-                   raise
-               await asyncio.sleep(2 ** attempt)
-   ```
+WEBSOCKET_TEST_URI = os.getenv("WEBSOCKET_TEST_URI", "ws://localhost:8000")
+TEST_DURATION = int(os.getenv("TEST_DURATION", "10"))
+AUTH_TOKEN = os.getenv("AUTH_TOKEN")
+```
 
-3. **性能指标收集**
-   ```python
-   latencies = []
-   start_time = time.time()
-   # ... 接收消息
-   latency = time.time() - start_time
-   latencies.append(latency)
-   ```
+#### 6.3.2 认证支持
+```python
+# 在 URI 中添加 token 参数
+uri = f"ws://localhost:8000/api/v1/stream/pose?token={auth_token}&zone_ids=..."
+```
 
-#### 中优先级
-4. **并发连接测试**: 支持模拟多个并发客户端
-5. **消息持久化**: 将接收的数据保存到文件供分析
-6. **可视化输出**: 使用 Rich 库美化输出
+#### 6.3.3 性能测试增强
+```python
+# 添加延迟统计
+latencies = []
+start = time.time()
+message = await websocket.recv()
+latency = time.time() - start
+latencies.append(latency)
 
-#### 低优先级
-7. **WebSocket SSL/TLS 支持**: 支持 `wss://` 协议
-8. **自动发现**: 自动发现本地运行的服务器实例
+# 计算 P50, P95, P99
+print(f"P50 latency: {statistics.median(latencies)*1000:.2f}ms")
+```
 
-### 6.4 与生产环境的差异
+#### 6.3.4 并发测试
+```python
+# 添加并发连接测试
+async def test_concurrent_connections(num_connections=10):
+    tasks = [test_pose_streaming() for _ in range(num_connections)]
+    await asyncio.gather(*tasks, return_exceptions=True)
+```
 
-| 方面 | 测试脚本 | 生产环境 |
-|------|----------|----------|
-| 认证 | 不支持 | JWT Token 必需 |
-| 连接数 | 单连接 | 数千并发 |
-| 错误处理 | 简单打印 | 完整日志+监控 |
-| 配置 | 硬编码 | 环境变量+配置中心 |
+#### 6.3.5 测试报告生成
+```python
+# 生成 JSON/HTML 测试报告
+report = {
+    "timestamp": datetime.now().isoformat(),
+    "tests": {
+        "pose_streaming": {"passed": True, "messages_received": 42},
+        "event_streaming": {"passed": True, "events_received": 5},
+        "error_handling": {"passed": True}
+    }
+}
+```
+
+### 6.4 与集成测试的关系
+
+该脚本与 `v1/tests/integration/test_websocket_streaming.py` 的关系：
+- **本脚本**: 手动测试工具，用于开发调试和演示
+- **集成测试**: 自动化测试，使用 pytest 和 FastAPI TestClient
+- **建议**: 将本脚本的核心逻辑抽取为可复用的测试库，供集成测试调用
 
 ---
 
-## 7. 总结
+## 7. 执行示例
 
-`test_websocket_streaming.py` 是一个功能完整的 WebSocket 测试工具，用于验证 WiFi-DensePose API 的实时数据流功能。它覆盖了姿态数据流、事件流和错误处理三个核心场景，采用异步编程模型确保高效的消息处理。
+```bash
+# 1. 确保服务端已启动
+cd /home/sansha/Github/RuView/v1
+python -m uvicorn src.app:app --host 0.0.0.0 --port 8000
 
-**主要优点**:
-- 代码简洁，易于理解和使用
-- 覆盖主要 WebSocket 功能场景
-- 提供实时反馈和统计信息
+# 2. 运行测试脚本（另一个终端）
+cd /home/sansha/Github/RuView/v1
+python scripts/test_websocket_streaming.py
 
-**主要限制**:
-- 配置灵活性不足
-- 缺乏认证支持
-- 性能分析能力有限
+# 预期输出:
+# ============================================================
+# WiFi-DensePose WebSocket Streaming Tests
+# ============================================================
+# [2024-01-15 10:30:00.123456] Connecting to WebSocket...
+# [2024-01-15 10:30:00.234567] Connected successfully!
+# [2024-01-15 10:30:00.345678] Connection confirmed:
+# {
+#   "type": "connection_established",
+#   "client_id": "...",
+#   ...
+# }
+# ...
+```
 
-**建议**: 在将其用于生产环境测试前，应实现参数化配置和认证支持。
+---
+
+## 8. 总结
+
+`test_websocket_streaming.py` 是一个实用的手动测试脚本，用于验证 WiFi-DensePose 系统的 WebSocket 流式传输功能。它覆盖了连接建立、心跳机制、数据接收和错误处理等核心场景，但存在硬编码配置和缺乏认证支持等局限。建议将其与自动化测试框架整合，并添加性能统计和并发测试能力。

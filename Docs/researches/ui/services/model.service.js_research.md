@@ -1,255 +1,147 @@
 # model.service.js 深度研究文档
 
-## 场景与职责
+## 1. 场景与职责
 
-`ModelService` 是 WiFi-DensePose UI 的 AI 模型管理服务，负责模型生命周期管理、LoRA（Low-Rank Adaptation）配置和模型推理相关操作。它是连接前端 UI 与后端 ML 模型服务的桥梁。
+### 1.1 定位
+`model.service.js` 是 WiFi-DensePose UI 的模型管理服务，负责与后端模型 API 交互，管理模型加载/卸载、LoRA 配置文件激活以及模型生命周期事件。
 
-**核心职责：**
-1. **模型列表管理** - 获取可用模型列表和详情
-2. **模型加载/卸载** - 控制模型在内存中的生命周期
-3. **LoRA 配置管理** - 管理低秩适配配置文件
-4. **事件通知** - 模型状态变化的事件发布-订阅
-5. **日志记录** - 结构化日志输出便于调试
+### 1.2 核心职责
+- **模型列表管理**: 获取可用模型列表
+- **模型生命周期**: 加载、卸载、删除模型
+- **活跃模型追踪**: 维护当前活跃模型状态
+- **LoRA 配置管理**: 支持 LoRA (Low-Rank Adaptation) 配置文件激活和查询
+- **事件通知**: 通过事件机制通知模型状态变更
 
----
-
-## 功能点目的
-
-### 1. 模型生命周期管理
-- **目的**：控制模型加载、激活和卸载，优化内存使用
-- **实现**：
-  - `loadModel(modelId)` - 加载指定模型到内存
-  - `unloadModel()` - 释放当前模型
-  - `getActiveModel()` - 查询当前激活模型
-- **价值**：支持多模型切换，避免同时加载多个大模型
-
-### 2. LoRA（Low-Rank Adaptation）支持
-- **目的**：支持轻量级模型微调配置
-- **实现**：
-  - `activateLoraProfile()` - 激活特定 LoRA 配置
-  - `getLoraProfiles()` - 获取可用 LoRA 配置列表
-- **价值**：允许用户切换不同的模型行为（如不同场景、不同人物特征）
-
-### 3. 事件驱动架构
-- **目的**：解耦模型操作与 UI 更新
-- **实现**：
-  - 自定义事件发射器（`on/off/emit`）
-  - 事件类型：`model-loaded`, `model-unloaded`, `lora-activated`
-- **价值**：UI 组件可订阅模型事件实现自动刷新
-
-### 4. 结构化日志
-- **目的**：统一的日志格式便于调试和监控
-- **实现**：
-  - 带时间戳的前缀日志
-  - 分级日志（debug/info/warn/error）
-  - 上下文信息（如 modelId、error message）
-- **价值**：快速定位问题，支持日志聚合分析
+### 1.3 使用场景
+- 训练标签页的模型管理面板
+- 模型切换时的加载/卸载操作
+- LoRA 微调的配置文件管理
+- 模型状态实时同步
 
 ---
 
-## 具体技术实现
+## 2. 功能点目的
 
-### 关键流程
+| 功能点 | 目的 |
+|--------|------|
+| `listModels()` | 获取所有可用模型列表 |
+| `getModel(id)` | 获取特定模型详情 |
+| `loadModel(modelId)` | 加载指定模型到内存 |
+| `unloadModel()` | 卸载当前活跃模型 |
+| `getActiveModel()` | 查询当前活跃模型 |
+| `activateLoraProfile()` | 激活指定的 LoRA 配置文件 |
+| `getLoraProfiles()` | 获取所有可用 LoRA 配置文件 |
+| `deleteModel(id)` | 删除指定模型 |
+| `on/off/emit()` | 事件订阅/取消/触发机制 |
 
-#### 1. 模型加载流程
-```
-loadModel(modelId)
-  ↓
-记录日志 'Loading model'
-  ↓
-POST /api/v1/models/load { model_id }
-  ↓
-更新 activeModel 状态
-  ↓
-发射 'model-loaded' 事件
-  ↓
-返回响应数据
-```
+---
 
-#### 2. LoRA 配置激活流程
+## 3. 具体技术实现
+
+### 3.1 关键流程
+
+#### 模型加载流程
 ```
-activateLoraProfile(modelId, profileName)
-  ↓
-记录日志 'Activating LoRA profile'
-  ↓
-POST /api/v1/models/lora/activate { model_id, profile_name }
-  ↓
-发射 'lora-activated' 事件
-  ↓
-返回响应数据
+1. 调用 loadModel(modelId)
+2. 发送 POST /api/v1/models/load 请求
+3. 更新 activeModel 状态
+4. 触发 'model-loaded' 事件
+5. 返回服务器响应
 ```
 
-#### 3. 事件订阅流程
+#### LoRA 激活流程
 ```
-on(event, callback)
-  ↓
-初始化 listeners[event] 数组
-  ↓
-添加 callback 到数组
-  ↓
-返回 unsubscribe 函数 () => off(event, callback)
+1. 调用 activateLoraProfile(modelId, profileName)
+2. 发送 POST /api/v1/models/lora/activate 请求
+3. 触发 'lora-activated' 事件
+4. 返回服务器响应
 ```
 
-### 数据结构
+#### 事件订阅流程
+```
+1. 调用 on(event, callback)
+2. 将 callback 添加到 listeners[event] 数组
+3. 返回 unsubscribe 函数
+4. emit(event, data) 时遍历调用所有回调
+```
 
-#### ModelService 实例状态
+### 3.2 数据结构
+
+#### ModelService 类结构
 ```javascript
 {
-  activeModel: { model_id: string } | null,  // 当前激活模型
-  listeners: { [event: string]: Function[] }, // 事件监听器映射
-  logger: {                                  // 日志对象
-    debug: Function,
-    info: Function,
-    warn: Function,
-    error: Function
+  activeModel: { model_id: string } | null,  // 当前活跃模型
+  listeners: { [event]: Function[] },        // 事件监听器映射
+  logger: { debug, info, warn, error }       // 日志记录器
+}
+```
+
+#### 支持的事件类型
+| 事件 | 触发时机 | 数据 |
+|------|----------|------|
+| `model-loaded` | 模型加载成功 | `{ model_id }` |
+| `model-unloaded` | 模型卸载成功 | `{}` |
+| `lora-activated` | LoRA 配置激活 | `{ model_id, profile }` |
+
+#### API 端点映射
+| 方法 | 端点 | HTTP 方法 |
+|------|------|-----------|
+| `listModels()` | `/api/v1/models` | GET |
+| `getModel(id)` | `/api/v1/models/{id}` | GET |
+| `loadModel()` | `/api/v1/models/load` | POST |
+| `unloadModel()` | `/api/v1/models/unload` | POST |
+| `getActiveModel()` | `/api/v1/models/active` | GET |
+| `activateLoraProfile()` | `/api/v1/models/lora/activate` | POST |
+| `getLoraProfiles()` | `/api/v1/models/lora/profiles` | GET |
+| `deleteModel(id)` | `/api/v1/models/{id}` | DELETE |
+
+### 3.3 错误处理
+
+所有 API 方法遵循统一的错误处理模式：
+```javascript
+try {
+  const data = await apiService.xxx(...);
+  this.logger.info('Success', { ... });
+  return data;
+} catch (error) {
+  this.logger.error('Failed', { error: error.message });
+  throw error;  // 向上传播
+}
+```
+
+特殊处理：`getActiveModel()` 对 404 状态码特殊处理，返回 `null` 而非抛出错误。
+
+---
+
+## 4. 关键代码路径与文件引用
+
+### 4.1 文件位置
+- **主文件**: `/home/sansha/Github/RuView/ui/services/model.service.js`
+
+### 4.2 依赖关系
+```
+model.service.js
+└── api.service.js (apiService)
+```
+
+### 4.3 被调用方
+```
+ModelPanel.js       → modelService.loadModel(), getLoraProfiles(), etc.
+TrainingPanel.js    → modelService (可能使用)
+```
+
+### 4.4 关键代码片段
+
+#### 事件系统实现（行 24-42）
+```javascript
+on(event, callback) {
+  if (!this.listeners[event]) {
+    this.listeners[event] = [];
   }
-}
-```
-
-#### 事件类型定义
-```javascript
-const EVENTS = {
-  MODEL_LOADED: 'model-loaded',       // { model_id: string }
-  MODEL_UNLOADED: 'model-unloaded',   // {}
-  LORA_ACTIVATED: 'lora-activated'    // { model_id: string, profile: string }
-};
-```
-
-#### API 响应格式（预期）
-```javascript
-// listModels 响应
-{
-  models: [
-    { id: 'densepose_v1', name: 'DensePose v1', size: '500MB' },
-    { id: 'densepose_v2', name: 'DensePose v2', size: '750MB' }
-  ]
+  this.listeners[event].push(callback);
+  return () => this.off(event, callback);
 }
 
-// getModel 响应
-{
-  id: 'densepose_v1',
-  name: 'DensePose v1',
-  architecture: 'ResNet101',
-  input_size: [256, 192],
-  supported_formats: ['coco', 'densepose']
-}
-
-// LoRA profiles 响应
-{
-  profiles: [
-    { name: 'default', description: 'Default configuration' },
-    { name: 'indoor', description: 'Optimized for indoor scenes' }
-  ]
-}
-```
-
-### API 端点映射
-
-| 方法 | 端点 | 方法 | 说明 |
-|------|------|------|------|
-| `listModels()` | `/api/v1/models` | GET | 获取模型列表 |
-| `getModel(id)` | `/api/v1/models/{id}` | GET | 获取模型详情 |
-| `loadModel(id)` | `/api/v1/models/load` | POST | 加载模型 |
-| `unloadModel()` | `/api/v1/models/unload` | POST | 卸载模型 |
-| `getActiveModel()` | `/api/v1/models/active` | GET | 获取当前模型 |
-| `activateLoraProfile()` | `/api/v1/models/lora/activate` | POST | 激活 LoRA |
-| `getLoraProfiles()` | `/api/v1/models/lora/profiles` | GET | 获取 LoRA 列表 |
-| `deleteModel(id)` | `/api/v1/models/{id}` | DELETE | 删除模型 |
-
----
-
-## 关键代码路径与文件引用
-
-### 核心实现
-- **文件**: `/home/sansha/Github/RuView/ui/services/model.service.js`
-- **类**: `ModelService`
-- **单例导出**: `modelService`
-
-### 依赖文件
-| 文件路径 | 用途 |
-|----------|------|
-| `./api.service.js` | HTTP 请求执行 |
-
-### 关键方法行号
-| 方法 | 行号 | 说明 |
-|------|------|------|
-| `constructor()` | 6-11 | 初始化状态和日志 |
-| `createLogger()` | 13-20 | 创建带前缀的日志对象 |
-| `on(event, callback)` | 24-30 | 订阅事件 |
-| `off(event, callback)` | 32-35 | 取消订阅 |
-| `emit(event, data)` | 37-42 | 发射事件 |
-| `listModels()` | 46-55 | 获取模型列表 |
-| `getModel(id)` | 57-65 | 获取模型详情 |
-| `loadModel(modelId)` | 67-78 | 加载模型 |
-| `unloadModel()` | 80-91 | 卸载模型 |
-| `getActiveModel()` | 93-106 | 获取当前激活模型 |
-| `activateLoraProfile()` | 108-121 | 激活 LoRA 配置 |
-| `getLoraProfiles()` | 123-131 | 获取 LoRA 配置列表 |
-| `deleteModel(id)` | 133-142 | 删除模型 |
-| `dispose()` | 144-148 | 清理资源 |
-
-### 调用方
-- `ModelPanel.js` - 模型管理面板 UI
-- `SettingsPanel.js` - 设置页面模型选择
-- `TrainingPanel.js` - 训练相关模型操作
-
----
-
-## 依赖与外部交互
-
-### 外部依赖
-
-#### 1. apiService (api.service.js)
-```javascript
-{
-  get(endpoint): Promise<object>,
-  post(endpoint, data): Promise<object>,
-  delete(endpoint): Promise<object>
-}
-```
-
-### 浏览器 API
-- `console.debug/info/warn/error` - 日志输出
-- `Date.toISOString()` - 时间戳
-- `encodeURIComponent()` - URL 编码
-
-### 后端交互
-- **协议**: HTTP REST
-- **基础路径**: `/api/v1/models`
-- **数据格式**: JSON
-- **认证**: 通过 apiService 的 Token 机制
-
----
-
-## 风险、边界与改进建议
-
-### 已知风险
-
-#### 1. 404 处理不一致
-**风险**: `getActiveModel()` 对 404 有特殊处理，但其他方法没有
-```javascript
-// 行 93-106
-async getActiveModel() {
-  try {
-    const data = await apiService.get('/api/v1/models/active');
-    this.activeModel = data || null;
-    return this.activeModel;
-  } catch (error) {
-    if (error.status === 404) {  // 特殊处理
-      this.activeModel = null;
-      return null;
-    }
-    throw error;
-  }
-}
-```
-**影响**: 其他方法遇到 404 会抛出异常，行为不一致
-**建议**: 统一错误处理策略，或明确文档化各方法的行为差异
-
-#### 2. 事件监听器异常未隔离
-**风险**: 某个监听器抛出异常会影响其他监听器
-```javascript
-// 行 37-42
 emit(event, data) {
   if (!this.listeners[event]) return;
   this.listeners[event].forEach(cb => {
@@ -257,235 +149,190 @@ emit(event, data) {
   });
 }
 ```
-**影响**: 虽然异常被捕获，但问题监听器持续报错
-**建议**: 添加监听器健康检查，或提供监听器包装器
 
-#### 3. 内存泄漏风险
-**风险**: 未正确取消事件订阅
+#### 日志记录器（行 13-20）
 ```javascript
-// 行 29
-return () => this.off(event, callback);  // 需要调用者保存并执行
-```
-**影响**: 组件卸载后监听器仍存在，可能导致状态更新错误
-**建议**: 提供自动清理机制或 React Hook 封装
-
-#### 4. 无加载状态管理
-**风险**: 模型加载是异步操作，但没有 loading 状态
-```javascript
-// loadModel 直接返回 Promise，无内部状态跟踪
-async loadModel(modelId) {
-  // ... 直接调用 API
-}
-```
-**影响**: UI 无法显示加载中状态，用户可能重复点击
-**建议**: 添加 `isLoading` 状态和相应事件
-
-### 边界情况
-
-| 场景 | 当前行为 | 评估 |
-|------|----------|------|
-| 加载不存在的模型 | 抛出异常 | ✅ 合理 |
-| 重复加载同一模型 | 再次调用 API | ⚠️ 应检查是否已加载 |
-| 卸载未加载的模型 | 调用 API，可能 404 | ⚠️ 应先检查状态 |
-| 网络中断 | 抛出异常，activeModel 未更新 | ✅ 合理 |
-| 事件名拼写错误 | 静默无响应 | ⚠️ 应警告未知事件 |
-| 删除当前激活模型 | 正常删除，但 activeModel 未清理 | ❌ 状态不一致 |
-
-### 改进建议
-
-#### 1. 添加加载状态管理
-```javascript
-constructor() {
-  // ... 现有代码 ...
-  this.loadingState = {
-    load: false,
-    unload: false,
-    lora: false
+createLogger() {
+  return {
+    debug: (...args) => console.debug('[MODEL-DEBUG]', new Date().toISOString(), ...args),
+    info: (...args) => console.info('[MODEL-INFO]', new Date().toISOString(), ...args),
+    warn: (...args) => console.warn('[MODEL-WARN]', new Date().toISOString(), ...args),
+    error: (...args) => console.error('[MODEL-ERROR]', new Date().toISOString(), ...args)
   };
 }
-
-async loadModel(modelId) {
-  if (this.loadingState.load) {
-    throw new Error('Model load already in progress');
-  }
-  
-  if (this.activeModel?.model_id === modelId) {
-    this.logger.warn('Model already loaded', { modelId });
-    return { status: 'already_loaded' };
-  }
-  
-  this.loadingState.load = true;
-  this.emit('loading-start', { operation: 'load', modelId });
-  
-  try {
-    const data = await apiService.post('/api/v1/models/load', { model_id: modelId });
-    this.activeModel = { model_id: modelId };
-    this.emit('model-loaded', { model_id: modelId });
-    return data;
-  } finally {
-    this.loadingState.load = false;
-    this.emit('loading-end', { operation: 'load' });
-  }
-}
-
-isLoading(operation) {
-  return this.loadingState[operation] || false;
-}
 ```
 
-#### 2. 统一错误处理
+#### 404 特殊处理（行 93-106）
 ```javascript
-// 创建统一的错误处理装饰器
-_handleApiError(error, context) {
-  if (error.status === 404) {
-    this.logger.warn('Resource not found', { context, error: error.message });
-    return null;
-  }
-  if (error.status === 409) {
-    this.logger.warn('Conflict', { context, error: error.message });
-    throw new Error(`Conflict: ${error.message}`);
-  }
-  this.logger.error('API error', { context, error: error.message });
-  throw error;
-}
-
 async getActiveModel() {
   try {
     const data = await apiService.get('/api/v1/models/active');
     this.activeModel = data || null;
     return this.activeModel;
   } catch (error) {
-    return this._handleApiError(error, 'getActiveModel');
-  }
-}
-```
-
-#### 3. 删除模型时清理状态
-```javascript
-async deleteModel(id) {
-  try {
-    this.logger.info('Deleting model', { id });
-    
-    // 如果删除的是当前激活模型，先卸载
-    if (this.activeModel?.model_id === id) {
-      this.logger.info('Unloading active model before deletion');
-      await this.unloadModel();
+    if (error.status === 404) {
+      this.activeModel = null;
+      return null;
     }
-    
-    const data = await apiService.delete(`/api/v1/models/${encodeURIComponent(id)}`);
-    this.emit('model-deleted', { model_id: id });
-    return data;
-  } catch (error) {
-    this.logger.error('Failed to delete model', { id, error: error.message });
+    this.logger.error('Failed to get active model', { error: error.message });
     throw error;
   }
 }
 ```
 
-#### 4. 提供 React Hook 封装
-```javascript
-// model.hooks.js
-import { useEffect, useState, useCallback } from 'react';
-import { modelService } from '../services/model.service.js';
+---
 
-export function useModel() {
-  const [activeModel, setActiveModel] = useState(modelService.activeModel);
-  const [models, setModels] = useState([]);
-  const [loading, setLoading] = useState(false);
-  
-  useEffect(() => {
-    const unsubscribeLoaded = modelService.on('model-loaded', ({ model_id }) => {
-      setActiveModel({ model_id });
-      setLoading(false);
-    });
-    
-    const unsubscribeUnloaded = modelService.on('model-unloaded', () => {
-      setActiveModel(null);
-      setLoading(false);
-    });
-    
-    // 加载初始列表
-    modelService.listModels().then(data => setModels(data?.models || []));
-    modelService.getActiveModel().then(data => setActiveModel(data));
-    
-    return () => {
-      unsubscribeLoaded();
-      unsubscribeUnloaded();
+## 5. 依赖与外部交互
+
+### 5.1 外部依赖
+
+| 依赖 | 用途 | 路径 |
+|------|------|------|
+| `apiService` | 执行 HTTP 请求 | `./api.service.js` |
+
+### 5.2 后端交互
+
+#### 模型管理 API
+- **基础路径**: `/api/v1/models`
+- **认证**: 需要（部分操作）
+- **响应格式**: JSON
+
+#### LoRA 支持
+LoRA (Low-Rank Adaptation) 是一种参数高效的微调技术，允许在不修改基础模型的情况下注入领域特定知识。
+
+---
+
+## 6. 风险、边界与改进建议
+
+### 6.1 已知风险
+
+#### 风险 1: 事件监听器内存泄漏
+- **问题**: 如果组件卸载时未调用返回的 unsubscribe 函数，监听器会持续存在
+- **影响**: 内存泄漏，且回调可能操作已卸载的组件
+- **建议**: 在组件 dispose 中确保取消订阅，或使用 WeakRef
+
+#### 风险 2: 并发操作冲突
+- **问题**: 没有机制防止并发加载多个模型
+- **影响**: 可能导致状态不一致或后端错误
+- **建议**: 添加加载状态锁或队列
+
+#### 风险 3: activeModel 状态同步问题
+- **问题**: activeModel 在客户端维护，可能与服务器实际状态不一致
+- **影响**: UI 显示与实际状态不符
+- **建议**: 定期同步或添加状态验证
+
+### 6.2 边界情况
+
+| 场景 | 当前行为 | 建议 |
+|------|----------|------|
+| 加载不存在的模型 | 抛出错误 | ✅ 合理 |
+| 卸载时已无活跃模型 | 正常执行，emit 事件 | ⚠️ 添加警告日志 |
+| 删除当前活跃模型 | 允许删除 | ⚠️ 先卸载再删除 |
+| LoRA 激活失败 | 抛出错误 | ✅ 合理 |
+| 网络超时 | 抛出错误 | ✅ 合理 |
+
+### 6.3 改进建议
+
+#### 建议 1: 添加加载状态管理
+```javascript
+this.loadingState = {
+  loading: false,
+  operation: null,  // 'load', 'unload', 'delete'
+  modelId: null
+};
+
+async loadModel(modelId) {
+  if (this.loadingState.loading) {
+    throw new Error('Another operation in progress');
+  }
+  this.loadingState = { loading: true, operation: 'load', modelId };
+  try {
+    // ... 加载逻辑
+  } finally {
+    this.loadingState.loading = false;
+  }
+}
+```
+
+#### 建议 2: 添加模型缓存
+```javascript
+// 缓存模型列表，减少重复请求
+this._modelsCache = null;
+this._cacheExpiry = 0;
+
+async listModels(useCache = true) {
+  if (useCache && this._modelsCache && Date.now() < this._cacheExpiry) {
+    return this._modelsCache;
+  }
+  const data = await apiService.get('/api/v1/models');
+  this._modelsCache = data;
+  this._cacheExpiry = Date.now() + 60000; // 1 分钟缓存
+  return data;
+}
+```
+
+#### 建议 3: 添加批量操作支持
+```javascript
+async deleteModels(modelIds) {
+  const results = await Promise.allSettled(
+    modelIds.map(id => this.deleteModel(id))
+  );
+  return results.map((r, i) => ({
+    modelId: modelIds[i],
+    success: r.status === 'fulfilled',
+    error: r.status === 'rejected' ? r.reason : null
+  }));
+}
+```
+
+#### 建议 4: 添加模型验证
+```javascript
+async validateModel(modelId) {
+  try {
+    const model = await this.getModel(modelId);
+    return {
+      valid: true,
+      model
     };
-  }, []);
-  
-  const loadModel = useCallback(async (modelId) => {
-    setLoading(true);
-    try {
-      return await modelService.loadModel(modelId);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-  
-  return { activeModel, models, loading, loadModel, unloadModel: modelService.unloadModel };
-}
-
-export function useLoraProfiles() {
-  const [profiles, setProfiles] = useState([]);
-  const [activeProfile, setActiveProfile] = useState(null);
-  
-  useEffect(() => {
-    modelService.getLoraProfiles().then(data => setProfiles(data));
-    
-    const unsubscribe = modelService.on('lora-activated', ({ profile }) => {
-      setActiveProfile(profile);
-    });
-    
-    return unsubscribe;
-  }, []);
-  
-  return { profiles, activeProfile, activate: modelService.activateLoraProfile };
-}
-```
-
-#### 5. 添加模型缓存
-```javascript
-constructor() {
-  // ... 现有代码 ...
-  this._modelCache = new Map();
-  this._cacheExpiry = 5 * 60 * 1000; // 5 分钟
-}
-
-async getModel(id, useCache = true) {
-  const cacheKey = `model_${id}`;
-  
-  if (useCache && this._modelCache.has(cacheKey)) {
-    const { data, timestamp } = this._modelCache.get(cacheKey);
-    if (Date.now() - timestamp < this._cacheExpiry) {
-      return data;
-    }
-  }
-  
-  try {
-    const data = await apiService.get(`/api/v1/models/${encodeURIComponent(id)}`);
-    this._modelCache.set(cacheKey, { data, timestamp: Date.now() });
-    return data;
   } catch (error) {
-    this.logger.error('Failed to get model', { id, error: error.message });
-    throw error;
+    return {
+      valid: false,
+      error: error.message
+    };
   }
-}
-
-clearCache() {
-  this._modelCache.clear();
 }
 ```
 
-### 测试覆盖
-- **单元测试**: `ui/tests/test-runner.js` 无直接测试
-- **建议测试**: 
-  - 模型加载/卸载流程
-  - 事件订阅/取消订阅
-  - 错误处理路径
-  - LoRA 配置切换
+#### 建议 5: 添加进度事件（用于大模型）
+```javascript
+// 如果后端支持进度通知
+connectProgressStream() {
+  const ws = new WebSocket('/ws/model/progress');
+  ws.onmessage = (e) => {
+    const data = JSON.parse(e.data);
+    this.emit('progress', data);
+  };
+}
+```
 
-### 性能考虑
-- **模型加载**: 大模型加载可能耗时数秒，需要 loading 状态
-- **缓存策略**: 模型列表变化不频繁，适合缓存
-- **内存管理**: 确保 unload 正确释放后端资源
+### 6.4 测试覆盖
+- **当前**: 无直接单元测试
+- **建议**: 添加 Mock apiService 的单元测试
+
+---
+
+## 7. 版本与变更历史
+
+| 日期 | 变更 | 作者 |
+|------|------|------|
+| 2024 | 初始实现 | - |
+| 2024 | 添加 LoRA 支持 | - |
+| 2024 | 添加事件系统 | - |
+
+---
+
+## 8. 相关文档
+
+- [api.service.js 研究](./api.service.js_research.md)
+- [training.service.js 研究](./training.service.js_research.md)
+- [ModelPanel.js 研究](../components/ModelPanel.js_research.md)

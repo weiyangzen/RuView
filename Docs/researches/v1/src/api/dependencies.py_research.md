@@ -2,375 +2,259 @@
 
 ## 场景与职责
 
-`v1/src/api/dependencies.py` 是 WiFi-DensePose API 的依赖注入核心模块，实现了 FastAPI 的依赖注入系统。该文件负责：
+`v1/src/api/dependencies.py` 是 WiFi-DensePose API 的核心依赖注入模块，基于 FastAPI 的依赖注入系统实现。该模块承担以下关键职责：
 
-1. **服务实例管理**：通过 `@lru_cache()` 装饰器提供单例模式的服务实例（PoseService、StreamService、HardwareService）
-2. **认证与授权**：实现 JWT Bearer Token 认证、用户权限检查、区域/路由器访问控制
-3. **请求处理辅助**：提供分页参数、查询过滤器、速率限制检查等通用依赖
-4. **WebSocket 认证**：支持 WebSocket 连接的用户认证
-
-该模块是 API 层的核心基础设施，被所有 Router 模块广泛使用，确保请求处理的一致性、安全性和可测试性。
+1. **服务实例管理**: 提供单例模式的服务实例（PoseService、StreamService、HardwareService）
+2. **认证与授权**: 实现 JWT 认证、用户权限检查、区域/路由器访问控制
+3. **请求参数处理**: 提供分页参数、查询过滤器的依赖
+4. **WebSocket 认证**: 支持 WebSocket 连接的认证
+5. **服务健康检查**: 提供服务健康状态检查依赖
+6. **开发环境控制**: 限制某些端点仅在开发环境可用
 
 ## 功能点目的
 
-### 1. 服务依赖管理
-- 提供缓存的服务实例，避免重复创建
-- 统一管理服务的配置注入（Settings + DomainConfig）
+### 1. 服务依赖注入
+- 使用 `@lru_cache()` 装饰器确保服务实例单例
+- 统一管理服务的创建和配置注入
+- 支持从 `settings` 和 `domain_config` 获取配置
 
-### 2. 认证系统
-- `get_current_user`: 获取当前认证用户（可选认证）
-- `get_current_active_user`: 获取当前活跃用户（强制认证）
-- `get_admin_user`: 获取管理员用户（强制管理员权限）
-- `require_auth`: 强制认证装饰器
+### 2. 认证授权体系
+- **JWT Bearer Token 认证**: 通过 `HTTPBearer` 实现
+- **多级权限控制**: 普通用户、活跃用户、管理员三级
+- **细粒度权限**: 支持基于权限字符串的访问控制
 
-### 3. 权限控制
-- `require_permission`: 权限检查工厂函数
-- `validate_zone_access`: 区域访问验证
-- `validate_router_access`: 路由器访问验证
+### 3. 区域/设备访问控制
+- 验证区域/路由器存在性
+- 检查启用状态
+- 用户级别的访问权限验证
 
-### 4. 请求处理
-- `PaginationParams`: 分页参数验证类
-- `QueryFilters`: 查询过滤器类
-- `check_rate_limit`: 速率限制检查
-
-### 5. 开发与调试
-- `development_only`: 仅开发环境访问限制
+### 4. 请求处理辅助
+- 分页参数验证与处理
+- 查询过滤器（时间范围、置信度、活动类型）
+- 速率限制检查
 
 ## 具体技术实现
 
-### 关键数据结构
-
-#### 1. HTTPBearer 安全方案
-```python
-security = HTTPBearer(auto_error=False)
-```
-- `auto_error=False`: 未提供凭证时不自动抛出异常，允许可选认证
-
-#### 2. 分页参数类
-```python
-class PaginationParams:
-    page: int = 1          # 当前页码
-    size: int = 20         # 每页大小
-    max_size: int = 100    # 最大每页大小
-    offset: int           # 计算属性: (page - 1) * size
-    limit: int            # 计算属性: 等于 size
-```
-
-#### 3. 查询过滤器类
-```python
-class QueryFilters:
-    start_time: Optional[str] = None
-    end_time: Optional[str] = None
-    min_confidence: Optional[float] = None  # 范围验证: 0.0 ~ 1.0
-    activity: Optional[str] = None
-```
-
 ### 关键流程
 
-#### 服务实例获取流程
-```
-get_pose_service()
-    ├── 调用 get_settings() 获取配置
-    ├── 调用 get_domain_config() 获取域配置
-    └── 返回 PoseService(settings, domain_config) 单例
-        └── @lru_cache() 确保实例缓存
-```
-
-#### 认证流程
-```
-get_current_user(request, credentials)
-    ├── 检查 settings.enable_authentication
-    │   └── False → 返回 None (跳过认证)
-    ├── 检查 request.state.user (中间件已设置)
-    │   └── 存在 → 返回缓存的用户
-    ├── 检查 credentials
-    │   └── None → 返回 None
-    └── 验证 JWT Token
-        ├── 开发环境 → 返回 401 (JWT未配置)
-        └── 生产环境 → 返回 401 (JWT未配置)
-```
-
-**注意**：当前实现中 JWT 验证逻辑未完成，开发环境和生产环境都会返回 401 错误。
-
-#### 区域访问验证流程
-```
-validate_zone_access(zone_id, current_user)
-    ├── 调用 get_domain_config() 获取域配置
-    ├── 检查 zone 是否存在
-    │   └── 不存在 → 404 Not Found
-    ├── 检查 zone 是否启用
-    │   └── 禁用 → 403 Forbidden
-    └── 检查用户权限 (如果认证启用)
-        ├── 管理员 → 允许访问
-        └── 普通用户 → 检查用户 zones 列表
-            └── 无权限 → 403 Forbidden
-```
-
-### 核心函数详解
-
-#### 服务工厂函数（带缓存）
+#### 1. 服务实例获取流程
 ```python
 @lru_cache()
 def get_pose_service() -> PoseService:
-    settings = get_settings()
-    domain_config = get_domain_config()
+    settings = get_settings()          # 获取应用配置
+    domain_config = get_domain_config() # 获取域配置
     return PoseService(settings=settings, domain_config=domain_config)
 ```
-- 使用 `functools.lru_cache()` 实现单例模式
-- 三个服务（PoseService、StreamService、HardwareService）使用相同模式
 
-#### 权限检查工厂
+#### 2. 用户认证流程
 ```python
-def require_permission(permission: str):
-    async def check_permission(current_user: Dict) -> Dict:
-        # 管理员拥有所有权限
-        if current_user.get("is_admin", False):
-            return current_user
-        # 检查特定权限
-        if permission not in current_user.get("permissions", []):
-            raise HTTPException(status_code=403, detail=f"Permission '{permission}' required")
-        return current_user
-    return check_permission
+async def get_current_user(request: Request, credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)):
+    # 1. 检查认证是否启用
+    if not settings.enable_authentication:
+        return None
+    
+    # 2. 检查中间件已设置的用户
+    if hasattr(request.state, 'user') and request.state.user:
+        return request.state.user
+    
+    # 3. 验证 JWT Token（开发/生产环境不同处理）
+    # 开发环境：拒绝（要求配置 JWT 或禁用认证）
+    # 生产环境：要求配置 JWT_SECRET 和 JWT_ALGORITHM
 ```
-- 返回依赖函数，支持 FastAPI 的依赖注入系统
-- 支持权限继承（管理员自动拥有所有权限）
+
+#### 3. 区域访问验证流程
+```python
+async def validate_zone_access(zone_id: str, current_user: Optional[Dict[str, Any]] = Depends(get_current_user)):
+    # 1. 获取域配置
+    domain_config = get_domain_config()
+    
+    # 2. 验证区域存在性
+    zone = domain_config.get_zone(zone_id)
+    if not zone:
+        raise HTTPException(status_code=404, detail=f"Zone '{zone_id}' not found")
+    
+    # 3. 检查区域启用状态
+    if not zone.enabled:
+        raise HTTPException(status_code=403, detail=f"Zone '{zone_id}' is disabled")
+    
+    # 4. 验证用户权限（如启用认证）
+    if current_user and not current_user.get("is_admin", False):
+        user_zones = current_user.get("zones", [])
+        if user_zones and zone_id not in user_zones:
+            raise HTTPException(status_code=403, detail=f"Access denied to zone '{zone_id}'")
+```
+
+### 数据结构
+
+#### PaginationParams 类
+```python
+class PaginationParams:
+    page: int      # 页码（>= 1）
+    size: int      # 每页大小（>= 1, <= max_size）
+    offset: int    # 数据库偏移量 = (page - 1) * size
+    limit: int     # 数据库限制 = size
+```
+
+#### QueryFilters 类
+```python
+class QueryFilters:
+    start_time: Optional[str]      # 开始时间
+    end_time: Optional[str]        # 结束时间
+    min_confidence: Optional[float] # 最小置信度 [0.0, 1.0]
+    activity: Optional[str]        # 活动类型过滤
+```
+
+### 关键配置项
+
+| 配置项 | 来源 | 用途 |
+|-------|------|------|
+| `enable_authentication` | settings | 控制认证是否启用 |
+| `is_development` | settings | 区分开发/生产环境处理 |
+| `secret_key` | settings | JWT 验证密钥 |
+| `jwt_algorithm` | settings | JWT 算法（默认 HS256）|
 
 ## 关键代码路径与文件引用
 
-### 被调用方（调用 dependencies.py 的文件）
-
-| 文件路径 | 导入的依赖 | 用途 |
-|---------|-----------|------|
-| `v1/src/api/main.py` | `get_pose_service`, `get_stream_service`, `get_hardware_service` | 服务初始化 |
-| `v1/src/api/routers/pose.py` | `get_pose_service`, `get_hardware_service`, `get_current_user`, `require_auth` | 姿态估计端点 |
-| `v1/src/api/routers/stream.py` | `get_stream_service`, `get_pose_service`, `get_current_user_ws`, `require_auth` | 流处理端点 |
-| `v1/src/api/routers/health.py` | `get_current_user` | 健康检查端点 |
-
-### 依赖的外部模块
-
-| 模块 | 用途 |
-|-----|------|
-| `src.config.settings.get_settings` | 获取应用配置 |
-| `src.config.domains.get_domain_config` | 获取域配置 |
-| `src.services.pose_service.PoseService` | 姿态估计服务 |
-| `src.services.stream_service.StreamService` | 流处理服务 |
-| `src.services.hardware_service.HardwareService` | 硬件接口服务 |
-
-### 导入关系图
+### 依赖关系图
 
 ```
 dependencies.py
-    ├── imports:
+    ├── 上游依赖（被调用）
     │   ├── src.config.settings.get_settings
     │   ├── src.config.domains.get_domain_config
     │   ├── src.services.pose_service.PoseService
     │   ├── src.services.stream_service.StreamService
     │   └── src.services.hardware_service.HardwareService
-    └── used by:
-        ├── src.api.main
-        ├── src.api.routers.pose
-        ├── src.api.routers.stream
-        └── src.api.routers.health
+    │
+    └── 下游调用（调用方）
+        ├── routers/pose.py (所有端点)
+        ├── routers/stream.py (所有端点)
+        ├── routers/health.py (部分端点)
+        └── middleware/auth.py (认证中间件)
 ```
+
+### 核心依赖函数使用矩阵
+
+| 依赖函数 | 被使用位置 | 用途 |
+|---------|-----------|------|
+| `get_pose_service` | routers/pose.py | 姿态估计端点 |
+| `get_stream_service` | routers/stream.py | 流处理端点 |
+| `get_hardware_service` | routers/pose.py | 硬件服务（校准）|
+| `get_current_user` | 所有路由 | 获取当前用户 |
+| `require_auth` | 敏感端点 | 强制认证 |
+| `get_admin_user` | 管理端点 | 管理员权限 |
+| `validate_zone_access` | 区域相关端点 | 区域访问控制 |
+| `get_pagination_params` | 列表端点 | 分页处理 |
 
 ## 依赖与外部交互
 
-### FastAPI 集成
+### 外部库依赖
 
-依赖函数遵循 FastAPI 的依赖注入协议：
+| 库 | 用途 |
+|---|------|
+| `fastapi.Depends` | 依赖注入核心 |
+| `fastapi.HTTPException` | HTTP 异常处理 |
+| `fastapi.security.HTTPBearer` | JWT Bearer Token 认证 |
+| `functools.lru_cache` | 服务实例缓存 |
+
+### 内部模块依赖
+
 ```python
-async def dependency_name(
-    param: Type = Depends(another_dependency)
-) -> ReturnType:
-    ...
-```
-
-### 配置系统交互
-
-```python
-settings = get_settings()  # 获取全局配置
-domain_config = get_domain_config()  # 获取域配置
-```
-
-配置项使用：
-- `settings.enable_authentication`: 控制认证开关
-- `settings.is_development`: 区分开发和生产环境
-- `settings.enable_rate_limiting`: 控制限流开关
-
-### 服务层交互
-
-服务实例通过依赖注入传递给路由处理函数：
-```python
-@router.get("/current")
-async def get_current_pose(
-    pose_service: PoseService = Depends(get_pose_service)
-):
-    return await pose_service.estimate_poses()
+from src.config.settings import get_settings          # 应用配置
+from src.config.domains import get_domain_config      # 域配置
+from src.services.pose_service import PoseService     # 姿态服务
+from src.services.stream_service import StreamService # 流服务
+from src.services.hardware_service import HardwareService  # 硬件服务
 ```
 
 ## 风险、边界与改进建议
 
-### 当前风险
+### 潜在风险
 
-#### 1. **JWT 认证未实现**
-```python
-# 当前代码 (line 83-109)
-if settings.is_development:
-    raise HTTPException(status_code=401, detail="JWT authentication is not configured...")
-else:
-    raise HTTPException(status_code=401, detail="JWT authentication is not configured...")
-```
-- **风险**：认证功能完全不可用，任何需要认证的端点都会返回 401
-- **影响**：生产环境无法使用需要认证的 API
+1. **JWT 验证未完整实现**
+   - 当前代码在开发环境和生产环境都直接抛出 401 错误
+   - 实际的 JWT 验证逻辑需要开发者自行实现
+   - **风险等级**: 高
+   - **建议**: 实现完整的 JWT 验证逻辑或集成身份提供商
 
-#### 2. **WebSocket 认证不完整**
-```python
-# line 437
-logger.warning("WebSocket token validation requires JWT configuration. Rejecting token.")
-return None
-```
-- WebSocket 连接无法完成认证流程
+2. **内存缓存限制**
+   - `@lru_cache()` 在进程间不共享
+   - 多 worker 部署时每个进程有独立的服务实例
+   - **风险等级**: 中
+   - **建议**: 考虑使用外部缓存（Redis）存储服务状态
 
-#### 3. **硬编码的验证逻辑**
-- `validate_zone_access` 和 `validate_router_access` 中有重复的权限检查逻辑
-- 区域和路由器的访问控制模式高度相似，存在代码重复
+3. **WebSocket Token 验证缺失**
+   - `get_websocket_user` 函数始终返回 None
+   - WebSocket 连接缺乏有效认证
+   - **风险等级**: 高
+   - **建议**: 实现 WebSocket Token 验证机制
 
-#### 4. **缺少速率限制实现**
-```python
-async def check_rate_limit(request, current_user):
-    if not settings.enable_rate_limiting:
-        return True
-    # Rate limiting is handled by middleware
-    return True
-```
-- 该依赖实际上不做任何检查，完全依赖中间件
+4. **硬编码的权限逻辑**
+   - 权限检查逻辑分散在各个依赖函数中
+   - 缺乏统一的权限管理系统
+   - **风险等级**: 中
 
 ### 边界条件
 
-1. **并发访问**：`@lru_cache()` 确保服务单例，但服务内部需要处理并发
-2. **配置变更**：配置变更后需要重启服务才能生效（缓存不会自动刷新）
-3. **认证禁用**：当 `enable_authentication=False` 时，所有用户相关依赖返回 `None`
+1. **认证禁用模式**
+   - 当 `enable_authentication=False` 时，所有认证依赖返回 None
+   - 需要确保下游代码正确处理 None 值
+
+2. **开发环境特殊处理**
+   - 开发环境拒绝 JWT 认证，强制要求配置或禁用
+   - 防止开发者误以为有默认用户
+
+3. **并发访问**
+   - 服务实例使用 `@lru_cache()` 缓存，但内部状态需要线程安全
+   - `PoseService` 等服务的内部状态修改需要考虑并发
 
 ### 改进建议
 
-#### 1. 实现 JWT 验证
-```python
-from jose import jwt, JWTError
+1. **实现完整的 JWT 验证**
+   ```python
+   async def get_current_user(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)):
+       if not credentials:
+           return None
+       try:
+           payload = jwt.decode(credentials.credentials, settings.secret_key, algorithms=[settings.jwt_algorithm])
+           return payload
+       except JWTError:
+           raise HTTPException(status_code=401, detail="Invalid token")
+   ```
 
-async def get_current_user(request: Request, credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)):
-    if not settings.enable_authentication:
-        return None
-    
-    if not credentials:
-        return None
-    
-    try:
-        payload = jwt.decode(
-            credentials.credentials,
-            settings.secret_key,
-            algorithms=[settings.jwt_algorithm]
-        )
-        user_id = payload.get("sub")
-        if user_id is None:
-            raise HTTPException(status_code=401, detail="Invalid token")
-        return {
-            "id": user_id,
-            "is_admin": payload.get("is_admin", False),
-            "permissions": payload.get("permissions", []),
-            "zones": payload.get("zones", []),
-            "routers": payload.get("routers", [])
-        }
-    except JWTError:
-        raise HTTPException(status_code=401, detail="Invalid token")
-```
+2. **添加 RBAC 权限系统**
+   ```python
+   class PermissionChecker:
+       def __init__(self, required_permissions: List[str]):
+           self.required_permissions = required_permissions
+       
+       async def __call__(self, user: Dict = Depends(get_current_active_user)):
+           user_permissions = user.get("permissions", [])
+           if not all(p in user_permissions for p in self.required_permissions):
+               raise HTTPException(status_code=403, detail="Insufficient permissions")
+   ```
 
-#### 2. 抽象访问控制逻辑
-```python
-async def validate_resource_access(
-    resource_id: str,
-    resource_type: str,  # "zone" or "router"
-    current_user: Optional[Dict],
-    getter_func: Callable
-) -> str:
-    """通用资源访问验证"""
-    resource = getter_func(resource_id)
-    if not resource:
-        raise HTTPException(status_code=404, detail=f"{resource_type} '{resource_id}' not found")
-    if not resource.enabled:
-        raise HTTPException(status_code=403, detail=f"{resource_type} '{resource_id}' is disabled")
-    
-    if current_user and not current_user.get("is_admin", False):
-        user_resources = current_user.get(f"{resource_type}s", [])
-        if user_resources and resource_id not in user_resources:
-            raise HTTPException(status_code=403, detail=f"Access denied to {resource_type} '{resource_id}'")
-    
-    return resource_id
-```
+3. **实现 WebSocket Token 验证**
+   ```python
+   async def get_websocket_user(websocket_token: Optional[str] = None):
+       if not settings.enable_authentication:
+           return None
+       if not websocket_token:
+           return None
+       try:
+           payload = jwt.decode(websocket_token, settings.secret_key, algorithms=[settings.jwt_algorithm])
+           return payload
+       except JWTError:
+           return None
+   ```
 
-#### 3. 添加配置热重载支持
-```python
-from functools import lru_cache
-import time
+4. **添加依赖注入测试工具**
+   ```python
+   def override_dependency(dependency, override):
+       """测试时覆盖依赖"""
+       app.dependency_overrides[dependency] = override
+   ```
 
-class CachedSettings:
-    _instance = None
-    _last_refresh = 0
-    _refresh_interval = 60  # seconds
-    
-    @classmethod
-    def get(cls):
-        now = time.time()
-        if cls._instance is None or (now - cls._last_refresh) > cls._refresh_interval:
-            cls._instance = get_settings()
-            cls._last_refresh = now
-        return cls._instance
-```
-
-#### 4. 完善 WebSocket 认证
-```python
-async def get_websocket_user(websocket_token: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    settings = get_settings()
-    
-    if not settings.enable_authentication:
-        return None
-    
-    if not websocket_token:
-        return None
-    
-    try:
-        payload = jwt.decode(
-            websocket_token,
-            settings.secret_key,
-            algorithms=[settings.jwt_algorithm]
-        )
-        return {
-            "id": payload.get("sub"),
-            "is_admin": payload.get("is_admin", False),
-            # ...
-        }
-    except JWTError:
-        return None
-```
-
-#### 5. 添加依赖测试工具
-```python
-# 用于测试的 mock 依赖
-async def mock_current_user():
-    return {
-        "id": "test-user",
-        "is_admin": True,
-        "permissions": ["*"],
-        "zones": ["*"],
-        "routers": ["*"]
-    }
-
-# 在测试中使用
-app.dependency_overrides[get_current_active_user] = mock_current_user
-```
-
-### 维护注意事项
-
-1. **配置变更同步**：修改配置字段后需要检查所有使用 `get_settings()` 的依赖函数
-2. **服务接口变更**：服务类构造函数变更需要同步修改对应的工厂函数
-3. **权限模型扩展**：新增权限类型需要在 `require_permission` 和相关验证函数中考虑
-4. **认证方式扩展**：未来添加 OAuth、API Key 等认证方式时需要重构认证依赖
+5. **优化服务生命周期管理**
+   - 考虑使用上下文管理器管理服务的初始化和关闭
+   - 添加服务健康检查依赖的缓存机制

@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:08:21 +0800
+Generated at: 2026-04-05 08:13:05 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1111,8 +1111,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/start-ui.sh
 - [x] [FILE] ui/tests/test-runner.js
 - [ ] [FILE] ui/utils/backend-detector.js
-- [ ] [FILE] ui/utils/mock-server.js
-- [ ] [FILE] ui/utils/pose-renderer.js
+- [x] [FILE] ui/utils/mock-server.js
+- [x] [FILE] ui/utils/pose-renderer.js
 - [x] [FILE] v1/__init__.py
 - [x] [FILE] v1/data/proof/generate_reference_signal.py
 - [x] [FILE] v1/data/proof/sample_csi_data.json
@@ -1132,17 +1132,17 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] v1/src/__init__.py
 - [x] [FILE] v1/src/api/__init__.py
 - [x] [FILE] v1/src/api/dependencies.py
-- [ ] [FILE] v1/src/api/main.py
-- [ ] [FILE] v1/src/api/middleware/__init__.py
-- [ ] [FILE] v1/src/api/middleware/auth.py
+- [x] [FILE] v1/src/api/main.py
+- [x] [FILE] v1/src/api/middleware/__init__.py
+- [x] [FILE] v1/src/api/middleware/auth.py
 - [ ] [FILE] v1/src/api/middleware/rate_limit.py
 - [ ] [FILE] v1/src/api/routers/__init__.py
-- [ ] [FILE] v1/src/api/routers/health.py
-- [ ] [FILE] v1/src/api/routers/pose.py
+- [x] [FILE] v1/src/api/routers/health.py
+- [x] [FILE] v1/src/api/routers/pose.py
 - [ ] [FILE] v1/src/api/routers/stream.py
-- [ ] [FILE] v1/src/api/websocket/__init__.py
-- [ ] [FILE] v1/src/api/websocket/connection_manager.py
-- [ ] [FILE] v1/src/api/websocket/pose_stream.py
+- [x] [FILE] v1/src/api/websocket/__init__.py
+- [x] [FILE] v1/src/api/websocket/connection_manager.py
+- [x] [FILE] v1/src/api/websocket/pose_stream.py
 - [ ] [FILE] v1/src/app.py
 - [ ] [FILE] v1/src/cli.py
 - [ ] [FILE] v1/src/commands/start.py

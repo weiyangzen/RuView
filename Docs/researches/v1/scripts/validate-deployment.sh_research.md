@@ -4,273 +4,353 @@
 - **文件路径**: `v1/scripts/validate-deployment.sh`
 - **文件大小**: 11,806 bytes
 - **文件类型**: Bash 脚本
-- **主要用途**: Kubernetes 部署验证工具
+- **所属模块**: WiFi-DensePose Kubernetes 部署验证
 
 ---
 
 ## 1. 场景与职责
 
 ### 1.1 使用场景
-该脚本用于验证 WiFi-DensePose 在 Kubernetes 集群中的部署状态：
-
-1. **部署后验证**: 在 Helm/Kubectl 部署完成后验证所有组件正常运行
-2. **CI/CD 流水线**: 作为部署流水线的最后一步进行健康检查
-3. **运维监控**: 定期运行以检测部署漂移或异常
-4. **故障排查**: 快速诊断部署问题
+该脚本用于验证 WiFi-DensePose 系统在 Kubernetes 集群上的部署状态，主要面向：
+- **生产部署验证**: 在 CI/CD 流水线中验证部署是否成功
+- **运维检查**: 运维人员日常检查系统健康状态
+- **故障排查**: 快速定位部署问题
+- **发布前检查**: 确保新版本部署前的环境就绪
 
 ### 1.2 核心职责
-- 验证 Kubernetes 集群连接和权限
+- 验证 Kubernetes 集群连接性和权限
 - 检查命名空间、Deployment、Service、Ingress 等资源状态
-- 验证 ConfigMap 和 Secret 配置
-- 检查 HPA（水平 Pod 自动伸缩）状态
-- 测试应用健康端点
-- 验证监控和日志组件（Prometheus、Grafana、Fluentd）
+- 验证监控栈（Prometheus、Grafana）运行状态
+- 验证日志收集栈（Fluentd）运行状态
+- 测试应用健康检查端点
 - 检查资源使用情况
 - 生成验证报告
+
+### 1.3 执行环境
+- **目标平台**: Kubernetes 集群
+- **目标命名空间**: `wifi-densepose`（应用）、`monitoring`（监控）
+- **依赖工具**: `kubectl`, `curl`
+- **权限要求**: 对目标命名空间的读取权限
 
 ---
 
 ## 2. 功能点目的
 
 ### 2.1 kubectl 配置检查 (`check_kubectl`)
-**目的**: 确保 kubectl 工具可用且已正确配置
 
-**检查项**:
-- kubectl 二进制文件存在于 PATH
-- kubectl 已配置并可连接到集群
-- 集群信息可访问
+**目的**: 确保 kubectl 已安装且能连接到集群
 
-**失败处理**: 返回错误码 1，阻止后续检查
+**验证点**:
+| 检查项 | 命令 | 失败处理 |
+|--------|------|----------|
+| kubectl 安装 | `command -v kubectl` | 返回错误码 1 |
+| 集群连接 | `kubectl cluster-info` | 返回错误码 1 |
 
 ### 2.2 命名空间验证 (`validate_namespace`)
+
 **目的**: 验证目标命名空间存在
 
-**配置**:
-```bash
-NAMESPACE="wifi-densepose"
-MONITORING_NAMESPACE="monitoring"
-```
+**检查命名空间**:
+- `wifi-densepose` - 应用主命名空间
+- `monitoring` - 监控组件命名空间
 
 ### 2.3 Deployment 验证 (`validate_deployments`)
-**目的**: 验证所有 Deployment 就绪且副本数符合预期
 
-**检查逻辑**:
+**目的**: 验证所有 Deployment 处于 Ready 状态
+
+**验证逻辑**:
 ```bash
 # 获取所有 Deployment
 kubectl get deployments -n "$NAMESPACE"
 
-# 等待就绪（超时 300 秒）
-kubectl wait --for=condition=available --timeout="${TIMEOUT}s"
+# 等待就绪（最多 300 秒）
+kubectl wait --for=condition=available --timeout="${TIMEOUT}s" "deployment/$deployment"
 
-# 验证副本数
-ready_replicas=$(kubectl get deployment ... -o jsonpath='{.status.readyReplicas}')
-desired_replicas=$(kubectl get deployment ... -o jsonpath='{.spec.replicas}')
+# 检查副本数
+ready_replicas=$(kubectl get deployment "$deployment" -o jsonpath='{.status.readyReplicas}')
+desired_replicas=$(kubectl get deployment "$deployment" -o jsonpath='{.spec.replicas}')
 ```
 
 ### 2.4 Service 验证 (`validate_services`)
-**目的**: 验证 Service 有有效的后端端点
 
-**检查方法**:
+**目的**: 验证 Service 有有效的 Endpoints
+
+**验证逻辑**:
 ```bash
-# 获取服务端点
+# 检查 Service Endpoints
 endpoints=$(kubectl get endpoints "$service" -n "$NAMESPACE" -o jsonpath='{.subsets[*].addresses[*].ip}')
+
+# 非空表示有 Pod 关联
 ```
 
 ### 2.5 Ingress 验证 (`validate_ingress`)
-**目的**: 验证 Ingress 配置和地址分配
 
-**检查项**:
-- Ingress 规则中配置的 hosts
-- LoadBalancer 分配的 IP/Hostname
+**目的**: 验证 Ingress 配置正确且有分配地址
 
-### 2.6 ConfigMap 和 Secret 验证 (`validate_config`)
-**目的**: 验证配置和密钥资源存在
+**验证点**:
+- Ingress 资源存在
+- 配置了 host 规则
+- 已分配 LoadBalancer IP/Hostname
 
-**注意**: 仅检查资源存在性，不验证内容（避免泄露敏感信息）
+### 2.6 配置验证 (`validate_config`)
+
+**目的**: 验证 ConfigMap 和 Secret 存在
+
+**检查内容**:
+- ConfigMaps 列表
+- Secrets 列表（排除默认 token）
 
 ### 2.7 HPA 验证 (`validate_hpa`)
-**目的**: 验证水平 Pod 自动伸缩配置
 
-**检查指标**:
-- currentReplicas: 当前副本数
-- desiredReplicas: 期望副本数
+**目的**: 验证 Horizontal Pod Autoscaler 状态
+
+**验证指标**:
+- currentReplicas
+- desiredReplicas
 
 ### 2.8 健康端点测试 (`test_health_endpoints`)
-**目的**: 验证应用 Pod 的健康检查端点响应
 
-**实现方式**:
+**目的**: 直接测试应用健康检查端点
+
+**测试流程**:
 ```bash
-# 端口转发到 Pod
-kubectl port-forward "pod/$pod" 8080:8080 -n "$NAMESPACE" &
+# 1. 获取应用 Pod
+pods=$(kubectl get pods -n "$NAMESPACE" -l app=wifi-densepose)
 
-# 测试健康端点
+# 2. 端口转发
+kubectl port-forward "pod/$pod" 8080:8080 -n "$NAMESPACE"
+
+# 3. 测试健康端点
 curl -f http://localhost:8080/health
 ```
 
 ### 2.9 监控栈验证 (`validate_monitoring`)
-**目的**: 验证 Prometheus 和 Grafana 运行状态
+
+**目的**: 验证 Prometheus 和 Grafana 运行正常
 
 **检查组件**:
-- Prometheus Server Deployment
-- Grafana Deployment
+| 组件 | Deployment 名称 | 超时 |
+|------|-----------------|------|
+| Prometheus | prometheus-server | 60s |
+| Grafana | grafana | 60s |
 
 ### 2.10 日志栈验证 (`validate_logging`)
-**目的**: 验证 Fluentd DaemonSet 状态
 
-**检查指标**:
-- desiredNumberScheduled: 期望调度数
-- numberReady: 就绪数
+**目的**: 验证 Fluentd DaemonSet 运行状态
+
+**验证指标**:
+- desiredNumberScheduled
+- numberReady
 
 ### 2.11 资源使用检查 (`check_resource_usage`)
+
 **目的**: 检查节点和 Pod 资源使用情况
 
-**依赖**: Metrics Server（可选，失败仅警告）
+**使用命令**:
+```bash
+kubectl top nodes
+kubectl top pods -n "$NAMESPACE"
+```
 
 ---
 
 ## 3. 具体技术实现
 
 ### 3.1 脚本配置
-```bash
-#!/bin/bash
-set -euo pipefail  # 严格模式：错误退出、未定义变量报错、管道错误检测
 
-# 配置
-NAMESPACE="wifi-densepose"
-MONITORING_NAMESPACE="monitoring"
-TIMEOUT=300  # Deployment 就绪超时（秒）
-```
-
-### 3.2 日志输出函数
 ```bash
-# 颜色定义
+# 配置常量
+NAMESPACE="wifi-densepose"      # 应用命名空间
+MONITORING_NAMESPACE="monitoring" # 监控命名空间
+TIMEOUT=300                      # Deployment 等待超时（秒）
+
+# 颜色输出定义
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
-NC='\033[0m'  # 无颜色
-
-# 日志函数
-log_info() { echo -e "${BLUE}[INFO]${NC} $1"; }
-log_success() { echo -e "${GREEN}[SUCCESS]${NC} $1"; }
-log_warning() { echo -e "${YELLOW}[WARNING]${NC} $1"; }
-log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
+NC='\033[0m'  # No Color
 ```
 
-### 3.3 核心命令详解
+### 3.2 日志函数
 
-#### kubectl wait 命令
 ```bash
-kubectl wait --for=condition=available --timeout="${TIMEOUT}s" "deployment/$deployment" -n "$NAMESPACE"
+log_info()     # 蓝色 [INFO] 标签
+log_success()  # 绿色 [SUCCESS] 标签
+log_warning()  # 黄色 [WARNING] 标签
+log_error()    # 红色 [ERROR] 标签
 ```
-- `--for=condition=available`: 等待 Deployment 达到可用状态
-- `--timeout=300s`: 最多等待 300 秒
 
-#### kubectl jsonpath
+### 3.3 主执行流程
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                         main()                              │
+│  初始化计数器: total_checks=0, failed_checks=0              │
+└──────────────────────┬──────────────────────────────────────┘
+                       │
+                       ▼
+┌─────────────────────────────────────────────────────────────┐
+│                    验证检查列表                             │
+├─────────────────────────────────────────────────────────────┤
+│  1. check_kubectl          - kubectl 配置检查               │
+│  2. validate_namespace     - 命名空间存在性                 │
+│  3. validate_deployments   - Deployment 就绪状态            │
+│  4. validate_services      - Service Endpoints              │
+│  5. validate_ingress       - Ingress 配置                   │
+│  6. validate_config        - ConfigMap/Secret               │
+│  7. validate_hpa           - HPA 状态                       │
+│  8. test_health_endpoints  - 健康端点测试                   │
+│  9. validate_monitoring    - 监控栈状态                     │
+│  10. validate_logging      - 日志栈状态                     │
+│  11. check_resource_usage  - 资源使用情况                   │
+└──────────────────────┬──────────────────────────────────────┘
+                       │
+                       ▼
+┌─────────────────────────────────────────────────────────────┐
+│                   generate_report()                         │
+│  输出: 总检查数、通过数、失败数、状态摘要                   │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### 3.4 关键代码片段
+
+**Deployment 就绪检查**:
 ```bash
-kubectl get deployment ... -o jsonpath='{.status.readyReplicas}'
+validate_deployments() {
+    deployments=$(kubectl get deployments -n "$NAMESPACE" -o jsonpath='{.items[*].metadata.name}')
+    
+    for deployment in $deployments; do
+        # 等待就绪条件
+        if kubectl wait --for=condition=available --timeout="${TIMEOUT}s" \
+           "deployment/$deployment" -n "$NAMESPACE" &> /dev/null; then
+            
+            # 验证副本数匹配
+            ready=$(kubectl get deployment "$deployment" -n "$NAMESPACE" \
+                    -o jsonpath='{.status.readyReplicas}')
+            desired=$(kubectl get deployment "$deployment" -n "$NAMESPACE" \
+                      -o jsonpath='{.spec.replicas}')
+            
+            if [ "$ready" = "$desired" ]; then
+                log_success "Deployment $deployment is ready ($ready/$desired replicas)"
+            else
+                log_warning "Deployment $deployment has $ready/$desired replicas ready"
+            fi
+        else
+            log_error "Deployment $deployment is not ready within ${TIMEOUT}s"
+        fi
+    done
+}
 ```
-- 从资源状态中提取特定字段
-- 避免解析完整的 YAML/JSON 输出
 
-#### kubectl port-forward
+**健康端点测试**:
 ```bash
-kubectl port-forward "pod/$pod" 8080:8080 -n "$NAMESPACE" &
-local pf_pid=$!
-sleep 2  # 等待端口转发建立
-# ... 测试 ...
-kill $pf_pid 2>/dev/null || true
+test_health_endpoints() {
+    pods=$(kubectl get pods -n "$NAMESPACE" -l app=wifi-densepose \
+           -o jsonpath='{.items[*].metadata.name}')
+    
+    for pod in $pods; do
+        # 后台端口转发
+        kubectl port-forward "pod/$pod" 8080:8080 -n "$NAMESPACE" &
+        local pf_pid=$!
+        sleep 2
+        
+        # 测试健康端点
+        if curl -f http://localhost:8080/health &> /dev/null; then
+            log_success "Health endpoint for pod $pod is responding"
+        else
+            log_error "Health endpoint for pod $pod is not responding"
+        fi
+        
+        # 清理端口转发
+        kill $pf_pid 2>/dev/null || true
+    done
+}
 ```
-- 后台运行端口转发
-- 使用 `sleep 2` 确保转发就绪
-- 测试完成后清理进程
 
-### 3.4 验证流程
-
-```
-main()
-├── check_kubectl()              # kubectl 配置
-├── validate_namespace           # 命名空间存在
-├── validate_deployments         # Deployment 就绪
-├── validate_services            # Service 端点
-├── validate_ingress             # Ingress 配置
-├── validate_config              # ConfigMap/Secret
-├── validate_hpa                 # HPA 状态
-├── test_health_endpoints        # 健康端点
-├── validate_monitoring          # 监控组件
-├── validate_logging             # 日志组件
-├── check_resource_usage         # 资源使用
-└── generate_report              # 生成报告
+**报告生成**:
+```bash
+generate_report() {
+    local total_checks=$1
+    local failed_checks=$2
+    local passed_checks=$((total_checks - failed_checks))
+    
+    echo ""
+    log_info "=== Deployment Validation Report ==="
+    echo "Total checks: $total_checks"
+    echo "Passed: $passed_checks"
+    echo "Failed: $failed_checks"
+    
+    if [ $failed_checks -eq 0 ]; then
+        log_success "All validation checks passed! 🎉"
+        return 0
+    else
+        log_error "Some validation checks failed. Please review the output above."
+        return 1
+    fi
+}
 ```
 
 ---
 
 ## 4. 关键代码路径与文件引用
 
-### 4.1 被验证系统组件
+### 4.1 服务端健康端点
 
-| 组件类型 | 资源名称 | 验证方式 |
-|----------|----------|----------|
-| Namespace | wifi-densepose, monitoring | `kubectl get namespace` |
-| Deployment | wifi-densepose | `kubectl wait --for=condition=available` |
-| Service | 所有服务 | `kubectl get endpoints` |
-| Ingress | 所有 Ingress | `kubectl get ingress` |
-| ConfigMap | 所有 ConfigMap | `kubectl get configmaps` |
-| Secret | 自定义 Secrets | `kubectl get secrets` |
-| HPA | 所有 HPA | `kubectl get hpa` |
-| DaemonSet | fluentd (kube-system) | `kubectl get daemonset` |
+| 验证脚本 | 服务端实现 | 路径 |
+|----------|-----------|------|
+| `test_health_endpoints` | Health Router | `v1/src/api/routers/health.py` |
+| `/health` 端点 | FastAPI App | `v1/src/app.py` |
 
-### 4.2 健康端点预期
+### 4.2 服务端健康检查实现
 
-```
-GET http://localhost:8080/health
-Expected: HTTP 200 OK
+```python
+# v1/src/api/routers/health.py
+@router.get("/")
+async def health_check():
+    return {"status": "healthy", "timestamp": datetime.utcnow().isoformat()}
 ```
 
-### 4.3 脚本代码结构
+### 4.3 应用配置
 
+```python
+# v1/src/config/settings.py
+app_name: str = "WiFi-DensePose API"
+version: str = "1.0.0"
+environment: str = "production"  # 生产环境
 ```
-v1/scripts/validate-deployment.sh
-├── Shebang 和严格模式设置      # 行 1-6
-├── 配置定义                    # 行 8-11
-├── 颜色定义                    # 行 13-18
-├── 日志函数                    # 行 20-35
-├── check_kubectl()             # 行 37-53
-├── validate_namespace()        # 行 55-67
-├── validate_deployments()      # 行 69-104
-├── validate_services()         # 行 106-134
-├── validate_ingress()          # 行 136-174
-├── validate_config()           # 行 176-201
-├── validate_hpa()              # 行 203-232
-├── test_health_endpoints()     # 行 234-268
-├── validate_monitoring()       # 行 270-302
-├── validate_logging()          # 行 304-325
-├── check_resource_usage()      # 行 327-340
-├── generate_report()           # 行 342-361
-├── main()                      # 行 363-395
-└── 脚本执行入口                # 行 397-398
-```
+
+### 4.4 相关脚本
+
+| 文件路径 | 说明 |
+|----------|------|
+| `v1/scripts/validate-integration.sh` | 本地集成验证脚本 |
+| `v1/scripts/deploy.sh` | 部署脚本（如存在） |
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 系统依赖
+### 5.1 外部依赖
 
-| 工具 | 用途 | 版本要求 |
+| 工具 | 用途 | 安装方式 |
 |------|------|----------|
-| kubectl | Kubernetes CLI | >= 1.20 |
-| curl | HTTP 请求 | >= 7.0 |
-| bash | 脚本执行 | >= 4.0 |
+| kubectl | Kubernetes 集群操作 | 官方二进制/包管理器 |
+| curl | HTTP 请求测试 | 系统包管理器 |
 
-### 5.2 Kubernetes 依赖
+### 5.2 Kubernetes 资源依赖
 
-| 组件 | 用途 | 可选 |
-|------|------|------|
-| Metrics Server | 资源使用指标 | 是 |
-| Prometheus | 监控 | 是 |
-| Grafana | 可视化 | 是 |
-| Fluentd | 日志收集 | 是 |
+| 资源类型 | 命名空间 | 说明 |
+|----------|----------|------|
+| Namespace | - | `wifi-densepose`, `monitoring` |
+| Deployment | wifi-densepose | 应用服务 |
+| Service | wifi-densepose | 服务暴露 |
+| Ingress | wifi-densepose | 外部访问 |
+| ConfigMap | wifi-densepose | 配置数据 |
+| Secret | wifi-densepose | 敏感数据 |
+| HPA | wifi-densepose | 自动扩缩容 |
+| Deployment | monitoring | Prometheus, Grafana |
+| DaemonSet | kube-system | Fluentd |
 
 ### 5.3 权限要求
 
@@ -278,15 +358,16 @@ v1/scripts/validate-deployment.sh
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: Role
 metadata:
   name: deployment-validator
+  namespace: wifi-densepose
 rules:
 - apiGroups: [""]
-  resources: ["namespaces", "services", "endpoints", "configmaps", "secrets", "pods"]
+  resources: ["pods", "services", "configmaps", "secrets", "endpoints"]
   verbs: ["get", "list"]
 - apiGroups: ["apps"]
-  resources: ["deployments", "daemonsets"]
+  resources: ["deployments"]
   verbs: ["get", "list"]
 - apiGroups: ["networking.k8s.io"]
   resources: ["ingresses"]
@@ -294,14 +375,47 @@ rules:
 - apiGroups: ["autoscaling"]
   resources: ["horizontalpodautoscalers"]
   verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: monitoring-validator
+  namespace: monitoring
+rules:
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  verbs: ["get", "list"]
 ```
 
-### 5.4 网络要求
+### 5.4 交互时序
 
 ```
-脚本执行环境 ---> Kubernetes API Server (6443)
-       |
-       +---> Pod (端口转发 8080)
+validate-deployment.sh
+        │
+        ├──▶ kubectl cluster-info (验证连接)
+        │
+        ├──▶ kubectl get namespace (验证命名空间)
+        │
+        ├──▶ kubectl get deployments (检查 Deployment)
+        │    └──▶ kubectl wait --for=condition=available
+        │
+        ├──▶ kubectl get services (检查 Service)
+        │    └──▶ kubectl get endpoints
+        │
+        ├──▶ kubectl get ingress (检查 Ingress)
+        │
+        ├──▶ kubectl get configmaps/secrets (检查配置)
+        │
+        ├──▶ kubectl get hpa (检查 HPA)
+        │
+        ├──▶ kubectl port-forward (端口转发)
+        │    └──▶ curl http://localhost:8080/health
+        │
+        ├──▶ kubectl get deployment -n monitoring (检查监控)
+        │
+        ├──▶ kubectl get daemonset -n kube-system (检查日志)
+        │
+        └──▶ kubectl top nodes/pods (检查资源)
 ```
 
 ---
@@ -310,113 +424,162 @@ rules:
 
 ### 6.1 当前风险
 
-#### 风险 1: 端口转发竞争条件
-**问题**: 多个 Pod 同时端口转发到 8080 端口会冲突
-```bash
-kubectl port-forward "pod/$pod" 8080:8080 -n "$NAMESPACE" &
-```
-**影响**: 只能测试第一个 Pod，后续 Pod 会失败
-**建议**: 使用动态端口分配
-```bash
-local_port=$((8080 + i))
-kubectl port-forward "pod/$pod" ${local_port}:8080 -n "$NAMESPACE" &
-```
+| 风险点 | 严重程度 | 说明 |
+|--------|----------|------|
+| 硬编码命名空间 | 中 | `wifi-densepose` 和 `monitoring` 不可配置 |
+| 硬编码超时 | 低 | 300 秒超时可能不适合大型部署 |
+| 端口冲突 | 中 | 固定使用 8080 端口可能冲突 |
+| 无重试机制 | 低 | 健康检查失败即判定失败 |
+| 资源检查可选 | 低 | `kubectl top` 需要 metrics-server |
+| 无持久化报告 | 低 | 仅控制台输出，无文件报告 |
 
-#### 风险 2: 硬编码超时
-**问题**: 300 秒超时可能不适用于所有场景
-**建议**: 支持环境变量配置
-```bash
-TIMEOUT=${DEPLOYMENT_TIMEOUT:-300}
-```
+### 6.2 边界情况
 
-#### 风险 3: 无重试机制
-**问题**: 瞬态网络问题可能导致检查失败
-**建议**: 对关键检查添加重试逻辑
-
-#### 风险 4: 健康端点硬编码
-**问题**: 健康端点路径 `/health` 硬编码
-**建议**: 支持配置或自动发现
-
-### 6.2 边界条件
-
-| 边界条件 | 当前处理 | 潜在问题 |
-|----------|----------|----------|
-| 零 Deployment | 警告 | 可能遗漏配置错误 |
-| 零 Service | 警告 | 可能遗漏配置错误 |
-| Metrics Server 未安装 | 警告后继续 | 资源检查不完整 |
-| 大量 Pod (>100) | 顺序检查 | 执行时间过长 |
-| Pod 频繁重启 | 可能错过 | 检查窗口问题 |
+| 场景 | 当前行为 | 期望行为 |
+|------|----------|----------|
+| 多副本 Deployment | 逐个检查 | 应支持并行检查 |
+| 滚动更新中 | 可能判定失败 | 应识别更新状态 |
+| Pod 频繁重启 | 健康检查可能通过 | 应检查重启次数 |
+| 资源不足 | metrics 不可用 | 应提供替代检查 |
+| 无 Ingress | 仅警告 | 某些场景下应为错误 |
+| 无 HPA | 仅警告 | 非生产环境可接受 |
 
 ### 6.3 改进建议
 
-#### 高优先级
-1. **动态端口分配**
-   ```bash
-   find_free_port() {
-       local port
-       while true; do
-           port=$((8000 + RANDOM % 1000))
-           if ! nc -z localhost $port 2>/dev/null; then
-               echo $port
-               return
-           fi
-       done
-   }
-   ```
+#### 6.3.1 配置化改进
+```bash
+# 添加环境变量支持
+NAMESPACE="${WIFI_DENSEPOSE_NAMESPACE:-wifi-densepose}"
+MONITORING_NAMESPACE="${MONITORING_NAMESPACE:-monitoring}"
+TIMEOUT="${VALIDATION_TIMEOUT:-300}"
+HEALTH_PORT="${HEALTH_CHECK_PORT:-8080}"
+```
 
-2. **并行健康检查**
-   ```bash
-   check_pod_health() {
-       local pod=$1
-       local port=$2
-       # ... 检查逻辑
-   }
-   export -f check_pod_health
-   echo "$pods" | xargs -P 5 -I {} bash -c 'check_pod_health "$@"' _ {}
-   ```
+#### 6.3.2 JSON 报告输出
+```bash
+# 添加结构化报告
+generate_json_report() {
+    cat > "validation-report.json" << EOF
+{
+    "timestamp": "$(date -Iseconds)",
+    "namespace": "$NAMESPACE",
+    "results": {
+        "total": $total_checks,
+        "passed": $passed_checks,
+        "failed": $failed_checks
+    },
+    "checks": [
+        {"name": "kubectl", "status": "passed"},
+        ...
+    ]
+}
+EOF
+}
+```
 
-3. **配置外部化**
-   ```bash
-   # 支持 .env 文件或环境变量
-   source ${VALIDATION_CONFIG:-"validation.env"}
-   ```
+#### 6.3.3 重试机制
+```bash
+# 添加指数退避重试
+retry_curl() {
+    local url=$1
+    local max_attempts=3
+    local attempt=1
+    
+    while [ $attempt -le $max_attempts ]; do
+        if curl -f "$url" &> /dev/null; then
+            return 0
+        fi
+        sleep $((2 ** attempt))
+        attempt=$((attempt + 1))
+    done
+    return 1
+}
+```
 
-#### 中优先级
-4. **JSON 输出模式**: 支持 `--json` 参数输出结构化结果
-5. **静默模式**: 支持 `--quiet` 参数仅输出错误
-6. **选择性检查**: 支持 `--skip-monitoring` 等参数跳过特定检查
+#### 6.3.4 Pod 重启检查
+```bash
+# 检查 Pod 重启次数
+check_pod_restarts() {
+    local namespace=$1
+    kubectl get pods -n "$namespace" -o json | \
+    jq -r '.items[] | select(.status.containerStatuses[0].restartCount > 0) | "\(.metadata.name): \(.status.containerStatuses[0].restartCount) restarts"'
+}
+```
 
-#### 低优先级
-7. **历史记录**: 保存验证结果到 ConfigMap 或文件
-8. **Webhook 通知**: 验证失败时发送通知
-9. **Prometheus 指标**: 暴露验证结果指标
+#### 6.3.5 并行检查
+```bash
+# 并行检查多个 Deployment
+validate_deployments_parallel() {
+    local deployments
+    deployments=$(kubectl get deployments -n "$NAMESPACE" -o jsonpath='{.items[*].metadata.name}')
+    
+    # 使用 xargs 或 parallel 并行执行
+    echo "$deployments" | xargs -P 4 -I {} bash -c 'check_deployment "$@"' _ {}
+}
+```
 
-### 6.4 与生产环境的差异
+#### 6.3.6 CI/CD 集成
+```bash
+# 添加 CI 友好输出
+if [ -n "$CI" ]; then
+    # GitHub Actions 格式
+    echo "::group::Deployment Validation"
+    # ... 验证逻辑 ...
+    echo "::endgroup::"
+    
+    if [ $failed_checks -gt 0 ]; then
+        echo "::error::Deployment validation failed"
+        exit 1
+    fi
+fi
+```
 
-| 方面 | 当前脚本 | 生产需求 |
+### 6.4 与集成验证脚本的关系
+
+| 脚本 | 目标环境 | 验证范围 |
 |------|----------|----------|
-| 并发检查 | 顺序执行 | 并行执行 |
-| 输出格式 | 彩色文本 | JSON + 结构化日志 |
-| 失败处理 | 继续检查 | 可配置快速失败 |
-| 历史追踪 | 无 | 结果持久化 |
-| 通知集成 | 无 | Slack/PagerDuty |
+| `validate-deployment.sh` | Kubernetes | 基础设施和部署状态 |
+| `validate-integration.sh` | 本地/Python | 代码集成和功能 |
+
+**建议**: 在 CI/CD 流水线中串联使用：
+1. 先运行 `validate-integration.sh` 验证代码
+2. 部署到 Kubernetes
+3. 运行 `validate-deployment.sh` 验证部署
 
 ---
 
-## 7. 总结
+## 7. 执行示例
 
-`validate-deployment.sh` 是一个功能全面的 Kubernetes 部署验证脚本，覆盖了从基础资源检查到应用健康测试的完整验证流程。它采用模块化的函数设计，使用颜色编码的输出提高可读性，并生成清晰的验证报告。
+```bash
+# 1. 确保 kubectl 已配置
+cd /home/sansha/Github/RuView/v1
 
-**主要优点**:
-- 覆盖全面的验证场景
-- 清晰的输出格式
-- 模块化设计易于扩展
-- 严格的错误处理
+# 2. 运行验证脚本
+./scripts/validate-deployment.sh
 
-**主要限制**:
-- 顺序执行效率较低
-- 硬编码配置较多
-- 缺乏结构化输出
-- 无重试机制
+# 预期输出:
+# [INFO] Starting WiFi-DensePose deployment validation...
+# 
+# [INFO] Checking kubectl configuration...
+# [SUCCESS] kubectl is configured and cluster is accessible
+# 
+# [INFO] Validating namespace: wifi-densepose
+# [SUCCESS] Namespace wifi-densepose exists
+# 
+# [INFO] Validating deployments in namespace: wifi-densepose
+# [INFO] Checking deployment: wifi-densepose-api
+# [SUCCESS] Deployment wifi-densepose-api is ready (3/3 replicas)
+# ...
+# 
+# [INFO] === Deployment Validation Report ===
+# Total checks: 11
+# Passed: 11
+# Failed: 0
+# [SUCCESS] All validation checks passed! 🎉
+```
 
-**建议**: 在大规模集群或高频使用场景下，应考虑实现并行检查和配置外部化。
+---
+
+## 8. 总结
+
+`validate-deployment.sh` 是一个全面的 Kubernetes 部署验证脚本，覆盖了从基础设施到应用健康的多层检查。它采用模块化设计，每个验证函数独立且可复用。主要局限在于硬编码配置和缺乏结构化输出。建议添加环境变量支持、JSON 报告输出和 CI/CD 集成能力，以更好地适应自动化部署场景。
