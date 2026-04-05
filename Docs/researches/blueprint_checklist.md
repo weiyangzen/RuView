@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 07:59:50 +0800
+Generated at: 2026-04-05 07:59:55 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1062,7 +1062,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/mobile/src/types/html.d.ts
 - [x] [FILE] ui/mobile/src/types/mat.ts
 - [x] [FILE] ui/mobile/src/types/navigation.ts
-- [ ] [FILE] ui/mobile/src/types/react-native-wifi-reborn.d.ts
+- [x] [FILE] ui/mobile/src/types/react-native-wifi-reborn.d.ts
 - [ ] [FILE] ui/mobile/src/types/sensing.ts
 - [x] [FILE] ui/mobile/src/utils/colorMap.ts
 - [x] [FILE] ui/mobile/src/utils/formatters.ts
@@ -1090,7 +1090,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] ui/pose-fusion/js/fusion-engine.js
 - [x] [FILE] ui/pose-fusion/js/main.js
 - [x] [FILE] ui/pose-fusion/js/pose-decoder.js
-- [ ] [FILE] ui/pose-fusion/js/video-capture.js
+- [x] [FILE] ui/pose-fusion/js/video-capture.js
 - [x] [FILE] ui/pose-fusion/pkg/ruvector-attention/package.json
 - [x] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_browser.js
 - [x] [FILE] ui/pose-fusion/pkg/ruvector-attention/ruvector_attention_wasm.d.ts
