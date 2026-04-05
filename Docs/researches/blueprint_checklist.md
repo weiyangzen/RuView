@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:38:17 +0800
+Generated at: 2026-04-05 08:41:40 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1226,6 +1226,6 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] v1/tests/unit/test_phase_sanitizer.py
 - [ ] [FILE] v1/tests/unit/test_phase_sanitizer_tdd.py
 - [ ] [FILE] v1/tests/unit/test_router_interface.py
-- [ ] [FILE] v1/tests/unit/test_router_interface_tdd.py
-- [ ] [FILE] v1/tests/unit/test_sensing.py
+- [x] [FILE] v1/tests/unit/test_router_interface_tdd.py
+- [x] [FILE] v1/tests/unit/test_sensing.py
 - [ ] [FILE] wifi_densepose/__init__.py
