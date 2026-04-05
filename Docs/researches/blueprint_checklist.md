@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:41:40 +0800
+Generated at: 2026-04-05 08:41:45 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1211,16 +1211,16 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/tests/integration/test_websocket_streaming.py
 - [x] [FILE] v1/tests/integration/test_windows_live_sensing.py
 - [x] [FILE] v1/tests/mocks/hardware_mocks.py
-- [ ] [FILE] v1/tests/performance/test_api_throughput.py
-- [ ] [FILE] v1/tests/performance/test_inference_speed.py
-- [ ] [FILE] v1/tests/unit/test_csi_extractor.py
-- [ ] [FILE] v1/tests/unit/test_csi_extractor_direct.py
-- [ ] [FILE] v1/tests/unit/test_csi_extractor_tdd.py
+- [x] [FILE] v1/tests/performance/test_api_throughput.py
+- [x] [FILE] v1/tests/performance/test_inference_speed.py
+- [x] [FILE] v1/tests/unit/test_csi_extractor.py
+- [x] [FILE] v1/tests/unit/test_csi_extractor_direct.py
+- [x] [FILE] v1/tests/unit/test_csi_extractor_tdd.py
 - [ ] [FILE] v1/tests/unit/test_csi_extractor_tdd_complete.py
 - [ ] [FILE] v1/tests/unit/test_csi_processor.py
 - [ ] [FILE] v1/tests/unit/test_csi_processor_tdd.py
-- [ ] [FILE] v1/tests/unit/test_csi_standalone.py
-- [ ] [FILE] v1/tests/unit/test_densepose_head.py
+- [x] [FILE] v1/tests/unit/test_csi_standalone.py
+- [x] [FILE] v1/tests/unit/test_densepose_head.py
 - [ ] [FILE] v1/tests/unit/test_esp32_binary_parser.py
 - [ ] [FILE] v1/tests/unit/test_modality_translation.py
 - [ ] [FILE] v1/tests/unit/test_phase_sanitizer.py
@@ -1228,4 +1228,4 @@ Legend: `[ ]` pending, `[x]` researched.
 - [ ] [FILE] v1/tests/unit/test_router_interface.py
 - [x] [FILE] v1/tests/unit/test_router_interface_tdd.py
 - [x] [FILE] v1/tests/unit/test_sensing.py
-- [ ] [FILE] wifi_densepose/__init__.py
+- [x] [FILE] wifi_densepose/__init__.py

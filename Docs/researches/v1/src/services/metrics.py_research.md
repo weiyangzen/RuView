@@ -2,119 +2,117 @@
 
 ## 场景与职责
 
-`MetricsService` 是 WiFi-DensePose 系统的指标收集服务，负责收集、存储和提供系统和应用程序的运行指标。它为性能监控、容量规划和故障排查提供数据支持，是系统可观测性的重要组成部分。
+`MetricsService` 是 WiFi-DensePose 系统的指标收集与管理中心，负责采集系统级和应用级性能指标，提供多维度的数据统计和分析能力。该服务是系统可观测性的数据基础，支持性能监控、容量规划、故障诊断等运维需求。
 
-**核心职责：**
-1. **系统指标收集** - CPU、内存、磁盘、网络等系统级指标
-2. **应用指标收集** - 请求数、连接数、处理时间等应用级指标
-3. **指标存储管理** - 时间序列数据存储，支持滑动窗口
-4. **统计分析** - 平均值、最大值、百分位数等统计计算
-5. **性能摘要生成** - 生成系统性能摘要报告
+### 核心职责
+1. **系统指标采集**: 通过 `psutil` 采集 CPU、内存、磁盘、网络等系统级指标
+2. **应用指标管理**: 维护请求计数、处理时间、连接数、检测次数等应用级指标
+3. **时序数据存储**: 使用循环缓冲区存储指标时间序列，支持历史趋势分析
+4. **统计计算**: 提供平均值、最大值、百分位数等统计功能
+5. **性能追踪**: 通过装饰器支持函数执行时间自动记录
 
 ## 功能点目的
 
-### 1. 指标类型支持
-
-服务支持四种标准指标类型：
-
-| 类型 | 说明 | 使用场景 |
-|------|------|----------|
-| Counter | 单调递增计数器 | 请求总数、错误总数 |
-| Gauge | 可增可减的瞬时值 | 当前连接数、CPU 使用率 |
-| Histogram | 分布数据 | 请求延迟、处理时间 |
-| MetricSeries | 时间序列 | 带时间戳的历史数据 |
-
-### 2. 标准指标集合
-
-**系统指标：**
-- `system_cpu_usage` - CPU 使用率 (%)
-- `system_memory_usage` - 内存使用率 (%)
-- `system_disk_usage` - 磁盘使用率 (%)
-- `system_network_bytes_sent` - 发送字节数
-- `system_network_bytes_recv` - 接收字节数
-
-**应用指标：**
-- `app_requests_total` - HTTP 请求总数
-- `app_request_duration` - 请求处理时间
-- `app_active_connections` - 活跃 WebSocket 连接数
-- `app_pose_detections` - 姿态检测次数
-- `app_pose_processing_time` - 姿态处理时间
-- `app_csi_data_points` - CSI 数据点处理数
-- `app_stream_fps` - 流媒体帧率
-- `app_errors_total` - 应用错误总数
-- `app_http_errors` - HTTP 错误数
-
-### 3. 时间序列管理
-
-使用 `deque(maxlen=1000)` 实现滑动窗口，自动丢弃旧数据：
-
-```python
-@dataclass
-class MetricSeries:
-    name: str
-    description: str
-    unit: str
-    points: deque = field(default_factory=lambda: deque(maxlen=1000))
-```
-
-## 具体技术实现
-
-### 核心数据结构
-
+### 1. 指标点数据结构（`MetricPoint`，行 20-25）
 ```python
 @dataclass
 class MetricPoint:
-    """单个指标数据点"""
-    timestamp: datetime
-    value: float
-    labels: Dict[str, str] = field(default_factory=dict)
-
-@dataclass
-class MetricSeries:
-    """指标时间序列"""
-    name: str
-    description: str
-    unit: str
-    points: deque = field(default_factory=lambda: deque(maxlen=1000))
-    
-    def add_point(self, value: float, labels: Optional[Dict[str, str]] = None):
-        point = MetricPoint(
-            timestamp=datetime.utcnow(),
-            value=value,
-            labels=labels or {}
-        )
-        self.points.append(point)
+    timestamp: datetime    # 采集时间戳
+    value: float          # 指标值
+    labels: Dict[str, str] = field(default_factory=dict)  # 标签（维度）
 ```
 
-### 指标存储
+### 2. 指标序列（`MetricSeries`，行 28-73）
+- **目的**: 管理单个指标的时间序列数据
+- **核心功能**:
+  - `add_point()`: 添加指标点
+  - `get_latest()`: 获取最新值
+  - `get_average(duration)`: 计算时间窗口内的平均值
+  - `get_max(duration)`: 计算时间窗口内的最大值
+- **存储策略**: 使用 `deque(maxlen=1000)` 限制内存占用
+
+### 3. 指标类型支持
+- **Counter（计数器）**: 单调递增的累计值（如总请求数）
+- **Gauge（仪表盘）**: 可增可减的瞬时值（如当前连接数）
+- **Histogram（直方图）**: 分布统计（如请求延迟分布）
+
+## 具体技术实现
+
+### 关键数据结构
 
 ```python
-class MetricsService:
-    def __init__(self, settings: Settings):
-        self._metrics: Dict[str, MetricSeries] = {}  # 时间序列指标
-        self._counters: Dict[str, float] = defaultdict(float)  # 计数器
-        self._gauges: Dict[str, float] = {}  # 仪表盘
-        self._histograms: Dict[str, List[float]] = defaultdict(list)  # 直方图
+# 行 78-84: MetricsService 状态
+self._metrics: Dict[str, MetricSeries] = {}      # 时序指标
+self._counters: Dict[str, float] = defaultdict(float)  # 计数器
+self._gauges: Dict[str, float] = {}              # 仪表盘
+self._histograms: Dict[str, List[float]] = defaultdict(list)  # 直方图
+self._start_time = time.time()
 ```
 
-### 关键流程
+### 标准指标初始化（`_initialize_standard_metrics()`，行 91-141）
 
-#### 1. 指标收集流程
+```python
+# 系统指标（行 94-109）
+"system_cpu_usage": MetricSeries(...),        # CPU 使用率
+"system_memory_usage": MetricSeries(...),     # 内存使用率
+"system_disk_usage": MetricSeries(...),       # 磁盘使用率
+"system_network_bytes_sent": MetricSeries(...),  # 网络发送字节
+"system_network_bytes_recv": MetricSeries(...),  # 网络接收字节
 
+# 应用指标（行 112-132）
+"app_requests_total": MetricSeries(...),      # HTTP 请求总数
+"app_request_duration": MetricSeries(...),    # 请求处理时长
+"app_active_connections": MetricSeries(...),  # WebSocket 活跃连接
+"app_pose_detections": MetricSeries(...),     # 姿态检测次数
+"app_pose_processing_time": MetricSeries(...), # 姿态处理时间
+"app_csi_data_points": MetricSeries(...),     # CSI 数据点数
+"app_stream_fps": MetricSeries(...),          # 流帧率
+
+# 错误指标（行 135-141）
+"app_errors_total": MetricSeries(...),        # 总错误数
+"app_http_errors": MetricSeries(...),         # HTTP 错误数
 ```
-collect_metrics()
-├── _collect_system_metrics()
-│   ├── psutil.cpu_percent(interval=1)
-│   ├── psutil.virtual_memory()
-│   ├── psutil.disk_usage('/')
-│   └── psutil.net_io_counters()
-└── _collect_application_metrics()
-    ├── connection_manager.get_connection_stats()
-    └── 更新计数器和仪表盘
+
+### 核心流程
+
+#### 1. 系统指标采集（`_collect_system_metrics()`，行 180-202）
+```python
+async def _collect_system_metrics(self):
+    # CPU 使用率（1 秒采样间隔）
+    cpu_percent = psutil.cpu_percent(interval=1)
+    self._metrics["system_cpu_usage"].add_point(cpu_percent)
+    
+    # 内存使用率
+    memory = psutil.virtual_memory()
+    self._metrics["system_memory_usage"].add_point(memory.percent)
+    
+    # 磁盘使用率
+    disk = psutil.disk_usage('/')
+    disk_percent = (disk.used / disk.total) * 100
+    self._metrics["system_disk_usage"].add_point(disk_percent)
+    
+    # 网络 I/O
+    network = psutil.net_io_counters()
+    self._metrics["system_network_bytes_sent"].add_point(network.bytes_sent)
+    self._metrics["system_network_bytes_recv"].add_point(network.bytes_recv)
 ```
 
-#### 2. 直方图统计计算
+#### 2. 应用指标采集（`_collect_application_metrics()`，行 204-226）
+```python
+async def _collect_application_metrics(self):
+    # 从 WebSocket 连接管理器获取活跃连接数
+    from src.api.websocket.connection_manager import connection_manager
+    connection_stats = await connection_manager.get_connection_stats()
+    active_connections = connection_stats.get("active_connections", 0)
+    self._metrics["app_active_connections"].add_point(active_connections)
+    
+    # 同步计数器和仪表盘值到时序指标
+    for name, value in self._counters.items():
+        if name in self._metrics:
+            self._metrics[name].add_point(value)
+```
 
+#### 3. 直方图统计计算（`get_histogram_stats()`，行 302-321）
 ```python
 def get_histogram_stats(self, name: str) -> Dict[str, float]:
     values = self._histograms.get(name, [])
@@ -127,32 +125,17 @@ def get_histogram_stats(self, name: str) -> Dict[str, float]:
         "min": sorted_values[0],
         "max": sorted_values[-1],
         "mean": sum(sorted_values) / count,
-        "p50": sorted_values[int(count * 0.5)],
-        "p90": sorted_values[int(count * 0.9)],
-        "p95": sorted_values[int(count * 0.95)],
-        "p99": sorted_values[int(count * 0.99)],
+        "p50": sorted_values[int(count * 0.5)],   # 中位数
+        "p90": sorted_values[int(count * 0.9)],   # 90 分位
+        "p95": sorted_values[int(count * 0.95)],  # 95 分位
+        "p99": sorted_values[int(count * 0.99)],  # 99 分位
     }
 ```
 
-#### 3. 时间序列查询
-
-```python
-def get_average(self, duration: timedelta) -> Optional[float]:
-    """获取指定时间范围内的平均值"""
-    cutoff = datetime.utcnow() - duration
-    relevant_points = [
-        point for point in self.points
-        if point.timestamp >= cutoff
-    ]
-    return sum(point.value for point in relevant_points) / len(relevant_points)
-```
-
-### 装饰器模式
-
-提供 `@time_function` 装饰器自动记录函数执行时间：
-
+#### 4. 函数执行时间装饰器（`time_function()`，行 253-280）
 ```python
 def time_function(self, metric_name: str):
+    """Decorator to time function execution."""
     def decorator(func):
         @functools.wraps(func)
         async def async_wrapper(*args, **kwargs):
@@ -162,185 +145,207 @@ def time_function(self, metric_name: str):
             finally:
                 duration = time.time() - start_time
                 self.record_histogram(metric_name, duration)
-        return async_wrapper
+        
+        @functools.wraps(func)
+        def sync_wrapper(*args, **kwargs):
+            start_time = time.time()
+            try:
+                return func(*args, **kwargs)
+            finally:
+                duration = time.time() - start_time
+                self.record_histogram(metric_name, duration)
+        
+        return async_wrapper if asyncio.iscoroutinefunction(func) else sync_wrapper
     return decorator
 ```
 
+### 指标操作方法
+
+| 方法名 | 行号 | 功能 | 使用场景 |
+|-------|------|------|---------|
+| `increment_counter()` | 228 | 计数器递增 | 记录请求数、错误数 |
+| `set_gauge()` | 235 | 设置仪表盘值 | 记录当前连接数 |
+| `record_histogram()` | 242 | 记录直方图值 | 记录延迟分布 |
+| `time_function()` | 253 | 函数计时装饰器 | 自动记录函数执行时间 |
+
 ## 关键代码路径与文件引用
 
-### 依赖导入
-
-```python
-import psutil  # 系统指标采集
-from src.config.settings import Settings
-from src.api.websocket.connection_manager import connection_manager  # 延迟导入
+### 内部依赖
+```
+metrics.py
+├── src.config.settings.Settings
+└── src.api.websocket.connection_manager (延迟导入)
 ```
 
-### 被调用方
+### 被调用路径
+```
+src/services/orchestrator.py
+├── _metrics_collection_loop()  # 后台定期采集
+└── metrics_service 属性访问
 
-| 调用方 | 调用方式 | 用途 |
-|--------|----------|------|
-| `ServiceOrchestrator` | 直接实例化 | 服务编排，启动后台收集循环 |
-| `api/routes/metrics.py` | 依赖注入 | 指标查询端点 |
-| `api/middleware/logging.py` | 全局实例 | 请求时间记录 |
+src/api/middleware.py (推测)
+└── 请求计数、延迟记录
 
-### 调用下游
+src/services/pose_service.py (推测)
+└── 检测次数、处理时间记录
+```
 
-| 被调用模块 | 用途 |
-|------------|------|
-| `psutil` | 系统资源监控 |
-| `connection_manager` | WebSocket 连接统计 |
+### 指标使用模式
+
+```python
+# 计数器使用示例
+metrics_service.increment_counter("app_requests_total")
+metrics_service.increment_counter("app_errors_total", value=1)
+
+# 仪表盘使用示例
+metrics_service.set_gauge("active_users", current_user_count)
+
+# 直方图使用示例
+metrics_service.record_histogram("request_duration", duration_seconds)
+
+# 装饰器使用示例
+@metrics_service.time_function("function_execution_time")
+async def my_function():
+    pass
+```
 
 ## 依赖与外部交互
 
-### 核心依赖
+### 外部库依赖
 
-1. **psutil**
-   - CPU 使用率监控
-   - 内存使用率监控
-   - 磁盘使用率监控
-   - 网络 I/O 统计
+| 库 | 用途 | 版本要求 |
+|---|------|---------|
+| `psutil` | 系统指标采集 | >= 5.0 |
+| `asyncio` | 异步支持 | 标准库 |
 
-2. **Settings** (`src/config/settings.py`)
-   - 指标启用开关
-   - 收集间隔配置
+### 配置依赖
 
-3. **ConnectionManager** (`src/api/websocket/connection_manager.py`)
-   - 活跃连接数统计
+| 配置项 | 来源 | 用途 |
+|-------|------|------|
+| `metrics_enabled` | `Settings` | 是否启用指标采集 |
 
-### 外部交互
-
-```
-┌─────────────────┐
-│  MetricsService │
-└────────┬────────┘
-         │
-    ┌────┴────┬────────┬────────┐
-    ▼         ▼        ▼        ▼
-┌───────┐ ┌──────┐ ┌──────┐ ┌────────┐
-│ psutil│ │Connection│ │API    │ │Internal│
-│       │ │Manager   │ │Routes │ │Counters│
-└───────┘ └──────┘ └──────┘ └────────┘
+### 延迟导入
+```python
+# 行 208: 应用指标采集
+from src.api.websocket.connection_manager import connection_manager
 ```
 
 ## 风险、边界与改进建议
 
-### 潜在风险
+### 当前风险
 
-1. **psutil 调用开销**
-   - 问题：`cpu_percent(interval=1)` 会阻塞 1 秒
-   - 影响：在事件循环中可能降低并发性能
-   - 代码：
-     ```python
-     async def _collect_system_metrics(self):
-         cpu_percent = psutil.cpu_percent(interval=1)  # 阻塞 1 秒
-     ```
-   - 建议：使用 `interval=None` 或在单独线程中执行
+#### 1. **内存使用无上限**
+- **风险**: 直方图 `_histograms` 列表限制 1000 条，但计数器和仪表盘无限制
+- **计算**: 假设 100 个计数器，每个名称 50 字节，总计约 5KB，可忽略
+- **缓解**: 当前设计合理，内存占用可控
 
-2. **内存使用增长**
-   - 问题：直方图数据保留最近 1000 个值
-   - 代码：`if len(self._histograms[name]) > 1000: self._histograms[name] = self._histograms[name][-1000:]`
-   - 风险：如果指标名称动态生成，可能导致内存泄漏
+#### 2. **psutil 阻塞风险**
+- **风险**: `psutil.cpu_percent(interval=1)` 会阻塞 1 秒
+- **影响**: 在异步环境中可能阻塞事件循环
+- **当前**: 在 `_collect_system_metrics()` 中直接调用，会阻塞
+- **建议**: 使用 `run_in_executor` 移至线程池
+  ```python
+  cpu_percent = await asyncio.get_event_loop().run_in_executor(
+      None, psutil.cpu_percent, 1
+  )
+  ```
 
-3. **时间精度问题**
-   - 问题：使用 `datetime.utcnow()`，在时区处理上可能有问题
-   - 建议：使用带时区的 `datetime.now(timezone.utc)`
+#### 3. **指标名称硬编码**
+- **风险**: 标准指标名称分散在代码各处，维护困难
+- **建议**: 集中定义常量
+  ```python
+  class MetricNames:
+      CPU_USAGE = "system_cpu_usage"
+      MEMORY_USAGE = "system_memory_usage"
+      # ...
+  ```
 
-4. **并发修改风险**
-   - 问题：`deque` 不是线程安全的，虽然 asyncio 是单线程，但需考虑其他并发场景
+#### 4. **时区处理不一致**
+- **风险**: `MetricPoint` 使用 `datetime.utcnow()`，但系统其他部分可能使用本地时间
+- **建议**: 统一使用带时区的 `datetime.now(timezone.utc)`
 
-### 边界情况
+### 边界条件
 
-1. **直方图数据为空**
-   - 处理：`if not values: return {}`
-   - 返回空字典
-
-2. **时间范围内无数据**
-   - 处理：`if not relevant_points: return None`
-   - 返回 None 表示无数据
-
-3. **百分位数计算边界**
-   - 代码：`sorted_values[int(count * 0.99)]`
-   - 风险：当 count * 0.99 为整数时可能越界
-   - 建议：使用 `min(int(count * 0.99), count - 1)`
-
-4. **服务未运行**
-   - 处理：`if not self._running: return`
-   - 直接返回不执行收集
+| 边界条件 | 处理方式 |
+|---------|---------|
+| 指标序列不存在 | `get_metric()` 返回 None |
+| 直方图为空 | `get_histogram_stats()` 返回空字典 |
+| 时间窗口无数据 | `get_average()` / `get_max()` 返回 None |
+| 服务未启动 | `collect_metrics()` 直接返回 |
+| 采集异常 | 捕获并记录日志，不影响其他指标 |
 
 ### 改进建议
 
-1. **异步 psutil 调用**
-   ```python
-   import asyncio
-   from concurrent.futures import ThreadPoolExecutor
-   
-   async def _collect_system_metrics(self):
-       loop = asyncio.get_event_loop()
-       with ThreadPoolExecutor() as pool:
-           cpu_percent = await loop.run_in_executor(
-               pool, psutil.cpu_percent, 1
-           )
-   ```
+#### 1. **指标导出格式标准化**
+```python
+# 支持 Prometheus 格式导出
+def export_prometheus_format(self) -> str:
+    output = []
+    for name, series in self._metrics.items():
+        latest = series.get_latest()
+        if latest:
+            output.append(f"{name} {latest.value}")
+    return "\n".join(output)
+```
 
-2. **指标标签支持**
-   ```python
-   # 当前：简单指标名称
-   self.increment_counter("app_requests_total")
-   
-   # 建议：支持标签的指标
-   self.increment_counter("app_requests_total", 
-                          labels={"method": "GET", "endpoint": "/api/v1/poses"})
-   ```
+#### 2. **指标标签支持增强**
+```python
+# 当前仅 MetricPoint 支持标签，建议扩展到所有类型
+def increment_counter(self, name: str, value: float = 1.0, 
+                     labels: Optional[Dict[str, str]] = None):
+    key = f"{name}" + "".join(f"{k}={v}" for k, v in (labels or {}).items())
+    self._counters[key] += value
+```
 
-3. **指标导出格式**
-   ```python
-   # 添加 Prometheus 格式导出
-   def export_prometheus_format(self) -> str:
-       output = []
-       for name, series in self._metrics.items():
-           output.append(f"# HELP {name} {series.description}")
-           output.append(f"# TYPE {name} gauge")
-           latest = series.get_latest()
-           if latest:
-               output.append(f"{name} {latest.value}")
-       return "\n".join(output)
-   ```
+#### 3. **指标持久化**
+```python
+# 支持将指标写入时序数据库（如 InfluxDB）
+async def persist_metrics(self):
+    if self.settings.metrics_persistence_enabled:
+        await self.influx_client.write_points(self._metrics)
+```
 
-4. **指标持久化**
-   ```python
-   # 支持将指标写入时序数据库
-   async def persist_metrics(self, backend: str = "influxdb"):
-       if backend == "influxdb":
-           await self._write_to_influxdb()
-       elif backend == "prometheus":
-           await self._expose_for_prometheus()
-   ```
+#### 4. **动态指标注册**
+```python
+# 允许运行时注册新的指标类型
+def register_metric(self, name: str, metric_type: str, 
+                   description: str, unit: str):
+    self._metrics[name] = MetricSeries(
+        name=name, description=description, unit=unit
+    )
+```
 
-5. **动态指标注册**
-   ```python
-   # 允许运行时注册新指标
-   def register_metric(self, name: str, metric_type: str, 
-                       description: str, unit: str):
-       if metric_type == "gauge":
-           self._metrics[name] = MetricSeries(name, description, unit)
-   ```
+#### 5. **指标采样率控制**
+```python
+# 高频指标支持采样，降低开销
+class SampledMetric:
+    def __init__(self, sample_rate: float = 0.1):
+        self.sample_rate = sample_rate
+    
+    def record(self, value: float):
+        if random.random() < self.sample_rate:
+            self._record(value)
+```
 
-6. **指标采样率**
-   ```python
-   # 高频率指标支持采样
-   def increment_counter(self, name: str, value: float = 1.0, 
-                         sample_rate: float = 1.0):
-       if random.random() <= sample_rate:
-           self._counters[name] += value / sample_rate
-   ```
+#### 6. **性能摘要增强**
+```python
+# 行 382-403: 现有性能摘要可扩展
+async def get_performance_summary(self) -> Dict[str, Any]:
+    # 添加更多维度
+    return {
+        "system": { ... },
+        "application": { ... },
+        "trends": {  # 新增趋势分析
+            "cpu_trend": self._calculate_trend("system_cpu_usage"),
+            "memory_trend": self._calculate_trend("system_memory_usage"),
+        }
+    }
+```
 
-7. **指标过期清理**
-   ```python
-   # 定期清理过期的指标数据
-   async def _cleanup_old_metrics(self):
-       cutoff = datetime.utcnow() - timedelta(hours=24)
-       for series in self._metrics.values():
-           while series.points and series.points[0].timestamp < cutoff:
-               series.points.popleft()
-   ```
+### 文件元数据
+- **文件大小**: 16,207 bytes
+- **行数**: 431 行
+- **类数量**: 3（MetricPoint, MetricSeries, MetricsService）
+- **方法数量**: 24 个
+- **复杂度**: 中等（数据统计、时序管理）
+- **维护优先级**: 中（运维支持组件）
