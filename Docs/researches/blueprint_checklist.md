@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:06:26 +0800
+Generated at: 2026-04-05 08:06:31 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1119,15 +1119,15 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/data/proof/sample_csi_meta.json
 - [x] [FILE] v1/data/proof/verify.py
 - [x] [FILE] v1/scripts/api_test_results_20250607_122720.json
-- [ ] [FILE] v1/scripts/api_test_results_20250607_122856.json
-- [ ] [FILE] v1/scripts/api_test_results_20250607_123111.json
+- [x] [FILE] v1/scripts/api_test_results_20250607_122856.json
+- [x] [FILE] v1/scripts/api_test_results_20250607_123111.json
 - [x] [FILE] v1/scripts/api_test_results_20250609_161617.json
 - [x] [FILE] v1/scripts/api_test_results_20250609_162928.json
 - [x] [FILE] v1/scripts/test_api_endpoints.py
 - [x] [FILE] v1/scripts/test_monitoring.py
 - [x] [FILE] v1/scripts/test_websocket_streaming.py
 - [x] [FILE] v1/scripts/validate-deployment.sh
-- [ ] [FILE] v1/scripts/validate-integration.sh
+- [x] [FILE] v1/scripts/validate-integration.sh
 - [x] [FILE] v1/setup.py
 - [ ] [FILE] v1/src/__init__.py
 - [ ] [FILE] v1/src/api/__init__.py
