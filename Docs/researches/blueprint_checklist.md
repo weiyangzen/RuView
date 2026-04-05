@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:36:53 +0800
+Generated at: 2026-04-05 08:38:05 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1197,7 +1197,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/test_auth_rate_limit.py
 - [x] [FILE] v1/tests/e2e/test_healthcare_scenario.py
 - [x] [FILE] v1/tests/fixtures/api_client.py
-- [ ] [FILE] v1/tests/fixtures/csi_data.py
+- [x] [FILE] v1/tests/fixtures/csi_data.py
 - [x] [FILE] v1/tests/integration/live_sense_monitor.py
 - [x] [FILE] v1/tests/integration/test_api_endpoints.py
 - [x] [FILE] v1/tests/integration/test_authentication.py

@@ -1,43 +1,154 @@
 # v1/src/main.py 深度研究文档
 
-## 1. 场景与职责
+## 场景与职责
 
-### 1.2 文件定位
-`v1/src/main.py` 是 WiFi-DensePose API 的主程序入口点，承担以下核心职责：
+`v1/src/main.py` 是 WiFi-DensePose API 的主入口模块，负责应用程序的启动、初始化和运行。作为应用的 bootstrap 文件，它承担以下核心职责：
 
-- **应用启动编排**：协调配置加载、日志初始化、服务启动的完整流程
-- **信号处理**：注册 SIGINT/SIGTERM 信号处理器实现优雅关闭
-- **双模式运行支持**：支持直接作为服务器运行或作为 CLI 入口
-- **错误边界处理**：捕获并处理启动过程中的各类异常
-- **Python 路径配置**：确保模块导入路径正确
+1. **路径配置**：将 `src` 目录添加到 Python 模块搜索路径
+2. **配置加载**：加载并验证应用配置
+3. **日志初始化**：设置日志系统
+4. **服务编排**：创建并初始化 ServiceOrchestrator
+5. **信号处理**：设置优雅关闭的信号处理器
+6. **模式选择**：支持 CLI 模式和服务器模式
+7. **错误处理**：统一的异常处理和退出码管理
 
-### 1.2 使用场景
-1. **开发运行**：`python -m src` 或 `python src/main.py`
-2. **生产部署**：`python -m src`（配合进程管理器）
-3. **包入口点**：`setup.py` 中定义的 `console_scripts` 入口
-4. **Docker 容器**：作为容器启动命令
+该文件是应用启动流程的中央协调器，确保所有组件按正确顺序初始化和关闭。
 
----
+## 功能点目的
 
-## 2. 功能点目的
-
-### 2.1 Python 路径配置 (行 14-15)
+### 1. 路径配置
 ```python
-# Add src to Python path
 sys.path.insert(0, str(Path(__file__).parent))
 ```
+确保 `src` 模块可以被正确导入，无论应用从哪个目录启动。
 
-**目的**：
-- 确保无论从哪里运行，都能正确导入 `src` 包
-- 支持直接运行 `python src/main.py` 而不需要 `pip install -e .`
-- 优先使用当前目录的 src，避免与已安装的包冲突
+### 2. 信号处理（setup_signal_handlers）
+设置 UNIX 信号处理器，实现优雅关闭：
+- `SIGINT`（Ctrl+C）：中断信号
+- `SIGTERM`：终止信号
 
-### 2.2 信号处理 (行 24-32)
+收到信号时：
+1. 记录信号接收日志
+2. 触发 orchestrator 的异步关闭
+3. 退出进程
+
+### 3. 主入口函数（main）
+异步主函数，执行完整的启动流程：
+
+**启动阶段**：
+1. 加载配置（`get_settings()`）
+2. 设置日志（`setup_logging()`）
+3. 验证配置（`validate_settings()`）
+4. 创建服务编排器（`ServiceOrchestrator`）
+5. 设置信号处理器
+6. 初始化服务（`orchestrator.initialize()`）
+7. 创建 FastAPI 应用（`create_app()`）
+8. 启动服务器或 CLI
+
+**运行阶段**：
+- CLI 模式：解析命令行参数并执行
+- 服务器模式：启动 Uvicorn 服务器
+
+**关闭阶段**：
+- 捕获键盘中断
+- 关闭 orchestrator
+- 记录关闭完成日志
+
+### 4. 服务器模式
+使用 Uvicorn 作为 ASGI 服务器：
+```python
+config = uvicorn.Config(
+    app,
+    host=settings.host,
+    port=settings.port,
+    reload=settings.reload and settings.is_development,
+    workers=settings.workers if not settings.reload else 1,
+    log_level=settings.log_level.lower(),
+    access_log=True,
+    use_colors=True
+)
+server = uvicorn.Server(config)
+await server.serve()
+```
+
+### 5. CLI 模式
+如果命令行参数存在，启动 CLI：
+```python
+if len(sys.argv) > 1:
+    cli = create_cli(orchestrator)
+    await cli.run(sys.argv[1:])
+```
+
+### 6. 入口函数（run）
+同步入口函数，包装异步 main 函数：
+```python
+def run():
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
+```
+
+## 具体技术实现
+
+### 关键流程
+
+#### 1. 完整启动流程
+```
+main.py 启动
+    │
+    ├── 1. 路径配置
+    │      └── sys.path.insert(0, src_dir)
+    │
+    ├── 2. 配置加载
+    │      ├── get_settings() → Settings 实例
+    │      └── 自动创建必要目录
+    │
+    ├── 3. 日志初始化
+    │      └── setup_logging(settings)
+    │          ├── 创建日志目录
+    │          ├── 配置处理器
+    │          └── 设置日志级别
+    │
+    ├── 4. 配置验证
+    │      └── validate_settings(settings)
+    │          ├── 生产环境检查
+    │          └── 返回问题列表
+    │
+    ├── 5. 服务编排器创建
+    │      └── ServiceOrchestrator(settings)
+    │          ├── HealthCheckService
+    │          └── MetricsService
+    │
+    ├── 6. 信号处理设置
+    │      └── setup_signal_handlers(orchestrator)
+    │          ├── signal.signal(SIGINT, handler)
+    │          └── signal.signal(SIGTERM, handler)
+    │
+    ├── 7. 服务初始化
+    │      └── orchestrator.initialize()
+    │          ├── 核心服务初始化
+    │          └── 应用服务初始化
+    │
+    ├── 8. FastAPI 应用创建
+    │      └── create_app(settings, orchestrator)
+    │          ├── 中间件配置
+    │          ├── 路由注册
+    │          └── 异常处理
+    │
+    └── 9. 模式选择
+           ├── CLI 模式（有参数）
+           │      └── cli.run(sys.argv[1:])
+           └── 服务器模式（无参数）
+                  └── uvicorn.Server(config).serve()
+```
+
+#### 2. 信号处理流程
 ```python
 def setup_signal_handlers(orchestrator: ServiceOrchestrator):
-    """Setup signal handlers for graceful shutdown."""
     def signal_handler(signum, frame):
         logging.info(f"Received signal {signum}, initiating graceful shutdown...")
+        # 创建异步任务执行关闭
         asyncio.create_task(orchestrator.shutdown())
         sys.exit(0)
     
@@ -45,475 +156,394 @@ def setup_signal_handlers(orchestrator: ServiceOrchestrator):
     signal.signal(signal.SIGTERM, signal_handler)
 ```
 
-**目的**：
-- 捕获中断信号（Ctrl+C）和终止信号
-- 触发服务的优雅关闭流程
-- 避免数据丢失或资源泄漏
+**注意**：信号处理器在同步上下文中运行，需要使用 `asyncio.create_task` 来调用异步关闭函数。
 
-### 2.3 主应用流程 (行 35-105)
+#### 3. 配置验证与处理
 ```python
-async def main():
-    """Main application entry point."""
-    # 1. 加载配置
-    settings = get_settings()
-    
-    # 2. 初始化日志
-    setup_logging(settings)
-    
-    # 3. 验证配置
-    issues = validate_settings(settings)
-    if issues and settings.is_production:
-        sys.exit(1)
-    
-    # 4. 创建服务编排器
-    orchestrator = ServiceOrchestrator(settings)
-    
-    # 5. 注册信号处理
-    setup_signal_handlers(orchestrator)
-    
-    # 6. 初始化服务
-    await orchestrator.initialize()
-    
-    # 7. 创建应用
-    app = create_app(settings, orchestrator)
-    
-    # 8. 启动服务器或 CLI
-    if len(sys.argv) > 1:
-        cli = create_cli(orchestrator)
-        await cli.run(sys.argv[1:])
-    else:
-        # 启动 uvicorn 服务器
-        ...
-```
-
-**目的**：
-- 定义清晰的启动时序
-- 每个阶段都有错误处理
-- 支持服务器模式和 CLI 模式
-
-### 2.4 双模式启动逻辑 (行 72-94)
-```python
-# Start the application
-if len(sys.argv) > 1:
-    # CLI mode
-    cli = create_cli(orchestrator)
-    await cli.run(sys.argv[1:])
-else:
-    # Server mode
-    import uvicorn
-    config = uvicorn.Config(
-        app,
-        host=settings.host,
-        port=settings.port,
-        reload=settings.reload and settings.is_development,
-        workers=settings.workers if not settings.reload else 1,
-        ...
-    )
-    server = uvicorn.Server(config)
-    await server.serve()
-```
-
-**目的**：
-- 无参数时作为 ASGI 服务器运行
-- 有参数时作为 CLI 工具运行
-- 复用相同的服务初始化逻辑
-
-### 2.5 入口点函数 (行 108-117)
-```python
-def run():
-    """Entry point for package installation."""
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        pass
-
-if __name__ == "__main__":
-    run()
-```
-
-**目的**：
-- `run()` 供 `setup.py` 的 `entry_points` 调用
-- `if __name__ == "__main__"` 支持直接运行文件
-- 统一处理键盘中断
-
----
-
-## 3. 具体技术实现
-
-### 3.1 配置验证与启动决策
-```python
-# 验证设置
+# 验证配置
 issues = validate_settings(settings)
 if issues:
     logger.error("Configuration issues found:")
     for issue in issues:
         logger.error(f"  - {issue}")
+    
+    # 生产环境：配置错误直接退出
     if settings.is_production:
-        sys.exit(1)  # 生产环境配置错误直接退出
+        sys.exit(1)
     else:
+        # 开发环境：警告但继续
         logger.warning("Continuing with configuration issues in development mode")
 ```
 
-**技术细节**：
-- 开发环境允许配置问题，便于调试
-- 生产环境严格检查，避免带问题运行
-- 详细记录所有配置问题
-
-### 3.2 信号处理实现
-```python
-def setup_signal_handlers(orchestrator: ServiceOrchestrator):
-    def signal_handler(signum, frame):
-        logging.info(f"Received signal {signum}, initiating graceful shutdown...")
-        asyncio.create_task(orchestrator.shutdown())
-        sys.exit(0)
-    
-    signal.signal(signal.SIGINT, signal_handler)   # Ctrl+C
-    signal.signal(signal.SIGTERM, signal_handler)  # kill 命令
-```
-
-**技术细节**：
-- 使用标准库 `signal` 模块
-- 在信号处理器中创建异步任务执行关闭
-- 立即 `sys.exit(0)` 确保进程退出
-
-**潜在问题**：
-- `asyncio.create_task()` 在信号处理器中可能无法立即执行
-- 应该使用 `asyncio.run_coroutine_threadsafe()` 或事件循环的 `call_soon_threadsafe()`
-
-### 3.3 uvicorn 配置
-```python
-config = uvicorn.Config(
-    app,
-    host=settings.host,
-    port=settings.port,
-    reload=settings.reload and settings.is_development,  # 仅开发环境可重载
-    workers=settings.workers if not settings.reload else 1,  # 重载时不支持多 worker
-    log_level=settings.log_level.lower(),
-    access_log=True,
-    use_colors=True
-)
-```
-
-**技术细节**：
-- `reload` 和 `workers` 互斥，重载时强制单 worker
-- 日志级别转换为小写（uvicorn 要求）
-- 启用访问日志和颜色输出
-
-### 3.4 异常处理边界
+#### 4. 错误处理流程
 ```python
 try:
-    # 主逻辑...
+    # 启动流程...
 except KeyboardInterrupt:
     logger.info("Received keyboard interrupt, shutting down...")
 except Exception as e:
     logger.error(f"Application failed to start: {e}", exc_info=True)
     sys.exit(1)
 finally:
-    # 清理
+    # 确保 orchestrator 被关闭
     if 'orchestrator' in locals():
         await orchestrator.shutdown()
     logger.info("Application shutdown complete")
 ```
 
-**技术细节**：
-- 区分键盘中断（正常关闭）和其他异常
-- `exc_info=True` 记录完整堆栈
-- `finally` 确保清理逻辑执行
-- 检查 `'orchestrator' in locals()` 避免 NameError
+#### 5. Uvicorn 配置
+```python
+config = uvicorn.Config(
+    app,                                    # FastAPI 应用
+    host=settings.host,                     # 绑定主机
+    port=settings.port,                     # 绑定端口
+    reload=settings.reload and settings.is_development,  # 开发模式热重载
+    workers=settings.workers if not settings.reload else 1,  # 工作进程数
+    log_level=settings.log_level.lower(),   # 日志级别
+    access_log=True,                        # 访问日志
+    use_colors=True                         # 彩色输出
+)
+```
 
----
+**注意**：`reload` 和 `workers > 1` 不能同时使用，代码中已处理此限制。
 
-## 4. 关键代码路径与文件引用
+### 数据结构
 
-### 4.1 依赖关系图
+**启动状态跟踪**：
+```python
+{
+    'settings': Settings,              # 配置对象
+    'orchestrator': ServiceOrchestrator,  # 编排器实例
+    'app': FastAPI,                    # FastAPI 应用
+    'logger': Logger                   # 日志器
+}
+```
+
+**Uvicorn 配置参数**：
+```python
+{
+    'host': str,           # 默认 "0.0.0.0"
+    'port': int,           # 默认 8000
+    'reload': bool,        # 开发模式自动重载
+    'workers': int,        # 工作进程数
+    'log_level': str,      # debug/info/warning/error
+    'access_log': bool,    # 是否记录访问日志
+    'use_colors': bool     # 彩色终端输出
+}
+```
+
+**配置验证结果**：
+```python
+List[str]  # 问题描述列表，空列表表示验证通过
+```
+
+## 关键代码路径与文件引用
+
+### 导入依赖
 ```
 v1/src/main.py
-├── sys → 路径配置、退出码、参数
-├── os → 信号处理
-├── asyncio → 异步运行时
-├── logging → 日志记录
-├── signal → 信号处理
-├── pathlib.Path → 路径处理
-├── src.config.settings → v1/src/config/settings.py
-│   ├── get_settings()
-│   └── validate_settings()
-├── src.logger → v1/src/logger.py
-│   └── setup_logging()
-├── src.app → v1/src/app.py
-│   └── create_app()
-├── src.services.orchestrator → v1/src/services/orchestrator.py
-│   └── ServiceOrchestrator
-└── src.cli → v1/src/cli.py
-    └── create_cli()
+├── src.config.settings → get_settings, validate_settings
+├── src.logger → setup_logging
+├── src.app → create_app
+├── src.services.orchestrator → ServiceOrchestrator
+└── src.cli → create_cli
 ```
 
-### 4.2 启动时序图
+### 调用关系
 ```
 main.py
-  │
-  ├─→ sys.path.insert() ──→ 配置 Python 路径
-  │
-  ├─→ get_settings() ──→ v1/src/config/settings.py
-  │
-  ├─→ setup_logging() ──→ v1/src/logger.py
-  │
-  ├─→ validate_settings() ──→ 配置验证
-  │
-  ├─→ ServiceOrchestrator(settings) ──→ v1/src/services/orchestrator.py
-  │
-  ├─→ setup_signal_handlers() ──→ 信号注册
-  │
-  ├─→ orchestrator.initialize() ──→ 服务初始化
-  │
-  ├─→ create_app(settings, orchestrator) ──→ v1/src/app.py
-  │
-  └─→ 分支:
-      ├─→ CLI 模式 ──→ create_cli().run()
-      └─→ Server 模式 ──→ uvicorn.Server().serve()
+├── setup_signal_handlers(orchestrator)
+│     └── signal.signal(SIGINT/SIGTERM, handler)
+│           └── asyncio.create_task(orchestrator.shutdown())
+│
+├── main() [async]
+│     ├── get_settings()
+│     ├── setup_logging(settings)
+│     ├── validate_settings(settings)
+│     ├── ServiceOrchestrator(settings)
+│     ├── setup_signal_handlers(orchestrator)
+│     ├── orchestrator.initialize()
+│     ├── create_app(settings, orchestrator)
+│     └── 模式选择
+│           ├── CLI: create_cli(orchestrator).run()
+│           └── Server: uvicorn.Server(config).serve()
+│
+└── run() [sync入口]
+      └── asyncio.run(main())
 ```
 
-### 4.3 调用关系
-| 调用方 | 被调用函数 | 场景 |
-|--------|-----------|------|
-| 直接运行 | `run()` → `main()` | `python main.py` |
-| 包入口 | `run()` → `main()` | `wifi-densepose` 命令 |
-| 信号触发 | `signal_handler()` | Ctrl+C / kill |
-| 模块导入 | 无 | 仅定义函数 |
+### 被调用场景
+1. **直接执行**：`python v1/src/main.py`
+2. **模块执行**：`python -m src`
+3. **入口点调用**：`wifi-densepose`（通过 setup.py）
+4. **Uvicorn 直接启动**：`uvicorn src.main:app`（不推荐）
 
----
+## 依赖与外部交互
 
-## 5. 依赖与外部交互
-
-### 5.1 直接依赖
-| 依赖 | 用途 |
-|------|------|
-| `sys` | 路径配置、退出码、命令行参数 |
-| `os` | 信号处理（通过 `signal` 模块） |
-| `asyncio` | 异步运行时 |
-| `logging` | 日志记录 |
-| `signal` | 信号注册 |
-| `pathlib` | 路径处理 |
-
-### 5.2 条件导入依赖
-| 依赖 | 用途 | 导入位置 |
+### 内部依赖
+| 模块 | 用途 | 生命周期 |
 |------|------|----------|
-| `uvicorn` | ASGI 服务器 | Server 模式分支（行 78） |
+| src.config.settings | 配置加载和验证 | 启动时 |
+| src.logger | 日志系统初始化 | 启动时 |
+| src.app | FastAPI 应用创建 | 启动时 |
+| src.services.orchestrator | 服务生命周期管理 | 全程 |
+| src.cli | 命令行接口 | CLI 模式 |
 
-### 5.3 内部模块依赖
-- **settings**：配置加载和验证
-- **logger**：日志系统初始化
-- **app**：FastAPI 应用创建
-- **orchestrator**：服务生命周期管理
-- **cli**：命令行接口
+### 外部库
+| 库 | 用途 |
+|----|------|
+| sys | 路径配置、退出处理 |
+| os | 信号处理 |
+| asyncio | 异步运行时 |
+| signal | UNIX 信号处理 |
+| pathlib | 路径操作 |
+| typing | 类型注解 |
+| uvicorn | ASGI 服务器 |
 
-### 5.4 外部交互
-- **操作系统**：信号注册、进程退出
-- **uvicorn**：ASGI 服务器运行
-- **文件系统**：通过各模块间接交互
+### 配置交互
+| 配置项 | 用途 |
+|--------|------|
+| settings.host | 服务器绑定主机 |
+| settings.port | 服务器绑定端口 |
+| settings.reload | 开发模式热重载 |
+| settings.workers | 工作进程数 |
+| settings.log_level | 日志级别 |
+| settings.is_production | 生产环境判断 |
+| settings.is_development | 开发环境判断 |
 
----
+## 风险、边界与改进建议
 
-## 6. 风险、边界与改进建议
+### 风险点
 
-### 6.1 已知风险
+1. **信号处理器中的异步调用**
+   ```python
+   def signal_handler(signum, frame):
+       asyncio.create_task(orchestrator.shutdown())
+       sys.exit(0)
+   
+   # 风险：如果在事件循环未运行时收到信号，会报错
+   # 风险：shutdown 可能未完成就 exit
+   ```
 
-#### 风险 1：信号处理器中的异步操作
-**描述**：当前信号处理器直接使用 `asyncio.create_task()`，这在某些情况下可能不安全。
+2. **路径配置副作用**
+   ```python
+   sys.path.insert(0, str(Path(__file__).parent))
+   # 修改全局 sys.path，可能影响其他模块导入
+   ```
 
-**代码**：
-```python
-def signal_handler(signum, frame):
-    asyncio.create_task(orchestrator.shutdown())  # 可能不安全
-    sys.exit(0)
-```
+3. **配置验证时序**
+   ```python
+   # 先设置日志，后验证配置
+   setup_logging(settings)
+   issues = validate_settings(settings)
+   # 如果配置验证失败，日志已经设置完成
+   ```
 
-**问题**：
-- 信号处理器在主线程外执行
-- `create_task()` 需要事件循环在运行
-- 可能导致 `RuntimeError`
+4. **Orchestrator 关闭不确定性**
+   ```python
+   finally:
+       if 'orchestrator' in locals():
+           await orchestrator.shutdown()
+   # 如果 orchestrator 初始化失败，可能部分服务已启动但未记录
+   ```
 
-**建议修复**：
-```python
-def setup_signal_handlers(orchestrator: ServiceOrchestrator, loop: asyncio.AbstractEventLoop):
-    def signal_handler(signum, frame):
-        logging.info(f"Received signal {signum}")
-        # 使用 call_soon_threadsafe 安全调度
-        loop.call_soon_threadsafe(
-            lambda: asyncio.create_task(orchestrator.shutdown())
-        )
-        sys.exit(0)
-    
-    signal.signal(signal.SIGINT, signal_handler)
-    signal.signal(signal.SIGTERM, signal_handler)
-```
+5. **CLI 与服务器模式互斥**
+   ```python
+   if len(sys.argv) > 1:
+       # CLI 模式
+   else:
+       # 服务器模式
+   # 无法同时支持两种模式
+   ```
 
-#### 风险 2：CLI 模式未完整实现
-**描述**：代码中有 CLI 模式分支，但 `cli.run()` 方法可能不存在。
+### 边界条件
 
-**代码**：
-```python
-if len(sys.argv) > 1:
-    cli = create_cli(orchestrator)
-    await cli.run(sys.argv[1:])  # Click 的 Group 没有 run 方法
-```
+1. **空参数启动**
+   ```python
+   if len(sys.argv) > 1:
+       # 有参数，进入 CLI 模式
+   # 无参数，进入服务器模式
+   ```
 
-**问题**：
-- Click 的 `Group` 对象没有 `run()` 方法
-- 应该使用 `cli(sys.argv[1:])` 或 `cli.main()`
+2. **配置验证失败**
+   ```python
+   if settings.is_production:
+       sys.exit(1)  # 生产环境严格退出
+   else:
+       logger.warning("Continuing...")  # 开发环境继续
+   ```
 
-#### 风险 3：重复关闭风险
-**描述**：`finally` 块中关闭 orchestrator，但信号处理器也会关闭。
+3. **信号重复接收**
+   ```python
+   # 如果关闭过程较慢，可能多次收到 SIGTERM
+   # 需要确保关闭逻辑是幂等的
+   ```
 
-**代码**：
-```python
-finally:
-    if 'orchestrator' in locals():
-        await orchestrator.shutdown()  # 可能重复关闭
-```
+4. **Uvicorn 重载限制**
+   ```python
+   workers=settings.workers if not settings.reload else 1
+   # reload 模式下强制单进程，但配置可能指定多进程
+   ```
 
-**问题**：
-- 信号处理器触发 `sys.exit(0)` 会抛出 `SystemExit`
-- `finally` 块执行时 orchestrator 可能已关闭
+### 改进建议
 
-#### 风险 4：uvicorn 重载模式配置
-**描述**：重载模式下强制单 worker，但配置可能不一致。
+1. **增强信号处理**
+   ```python
+   import signal
+   import asyncio
+   
+   class GracefulShutdown:
+       def __init__(self, orchestrator):
+           self.orchestrator = orchestrator
+           self.shutdown_event = asyncio.Event()
+           self._shutdown_count = 0
+       
+       def handle_signal(self, signum, frame):
+           self._shutdown_count += 1
+           if self._shutdown_count == 1:
+               logger.info(f"Received signal {signum}, initiating graceful shutdown...")
+               asyncio.create_task(self._shutdown())
+           else:
+               logger.warning("Forced exit")
+               sys.exit(1)
+       
+       async def _shutdown(self):
+           await self.orchestrator.shutdown()
+           self.shutdown_event.set()
+   
+   # 使用
+   shutdown_handler = GracefulShutdown(orchestrator)
+   signal.signal(signal.SIGINT, shutdown_handler.handle_signal)
+   signal.signal(signal.SIGTERM, shutdown_handler.handle_signal)
+   ```
 
-**代码**：
-```python
-reload=settings.reload and settings.is_development,
-workers=settings.workers if not settings.reload else 1,
-```
+2. **启动阶段追踪**
+   ```python
+   from enum import Enum, auto
+   
+   class StartupPhase(Enum):
+       CONFIG_LOADED = auto()
+       LOGGING_INITIALIZED = auto()
+       VALIDATION_PASSED = auto()
+       ORCHESTRATOR_CREATED = auto()
+       SERVICES_INITIALIZED = auto()
+       APP_CREATED = auto()
+       SERVER_STARTED = auto()
+   
+   class StartupTracker:
+       def __init__(self):
+           self.phase = None
+           self.errors = []
+       
+       def reached(self, phase: StartupPhase):
+           self.phase = phase
+           logger.debug(f"Startup phase: {phase.name}")
+       
+       def failed(self, phase: StartupPhase, error: Exception):
+           self.errors.append((phase, error))
+           logger.error(f"Startup failed at {phase.name}: {error}")
+   ```
 
-**问题**：
-- 如果 `settings.workers > 1` 且 `reload=True`，实际只使用 1 个 worker
-- 用户可能困惑为什么配置未生效
+3. **配置预验证**
+   ```python
+   def pre_validate_settings():
+       """在设置日志前进行基本验证"""
+       minimal_required = ['host', 'port']
+       for key in minimal_required:
+           if not getattr(settings, key, None):
+               print(f"FATAL: Missing required setting: {key}", file=sys.stderr)
+               sys.exit(1)
+   ```
 
-### 6.2 边界条件
+4. **健康检查端点预启动**
+   ```python
+   async def main():
+       # ... 初始化代码 ...
+       
+       # 在完整启动前，先启动一个最小化的健康检查服务
+       # 这样负载均衡器可以尽早知道服务状态
+       minimal_app = create_minimal_health_app()
+       health_server = await start_minimal_server(minimal_app, settings.port + 1)
+       
+       try:
+           # 完整启动
+           await orchestrator.initialize()
+           app = create_app(settings, orchestrator)
+           
+           # 关闭最小化服务，启动完整服务
+           await health_server.shutdown()
+           await uvicorn.Server(config).serve()
+       except Exception:
+           # 保持最小化服务运行，报告不健康状态
+           await health_server.report_unhealthy()
+           raise
+   ```
 
-| 场景 | 行为 |
-|------|------|
-| 配置验证失败（生产） | 记录错误并 `sys.exit(1)` |
-| 配置验证失败（开发） | 记录警告并继续启动 |
-| 服务初始化失败 | 抛出异常，进入 `finally` 清理 |
-| 信号触发关闭 | 调用 `orchestrator.shutdown()` 后退出 |
-| 键盘中断 | 记录信息，正常退出 |
-| 未预期异常 | 记录堆栈，返回退出码 1 |
-| 无命令行参数 | 启动 uvicorn 服务器 |
-| 有命令行参数 | 尝试 CLI 模式（当前实现有问题） |
+5. **启动超时保护**
+   ```python
+   async def main():
+       try:
+           await asyncio.wait_for(_startup(), timeout=60)
+       except asyncio.TimeoutError:
+           logger.error("Startup timed out after 60 seconds")
+           sys.exit(1)
+   
+   async def _startup():
+       # 实际的启动逻辑
+       pass
+   ```
 
-### 6.3 改进建议
+6. **资源限制检查**
+   ```python
+   def check_system_requirements():
+       """检查系统资源是否满足最低要求"""
+       import psutil
+       
+       # 内存检查
+       memory = psutil.virtual_memory()
+       if memory.available < 512 * 1024 * 1024:  # 512MB
+           logger.warning("Low memory available")
+       
+       # 磁盘空间检查
+       disk = psutil.disk_usage('.')
+       if disk.free < 1024 * 1024 * 1024:  # 1GB
+           logger.warning("Low disk space")
+       
+       # 端口占用检查
+       import socket
+       sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+       result = sock.connect_ex((settings.host, settings.port))
+       if result == 0:
+           logger.error(f"Port {settings.port} is already in use")
+           sys.exit(1)
+       sock.close()
+   ```
 
-#### 建议 1：修复信号处理
-```python
-async def main():
-    loop = asyncio.get_running_loop()
-    
-    # 获取事件循环后设置信号处理器
-    orchestrator = ServiceOrchestrator(settings)
-    setup_signal_handlers(orchestrator, loop)
-    
-    ...
+7. **优雅关闭超时**
+   ```python
+   async def shutdown_with_timeout(orchestrator, timeout=30):
+       """带超时的优雅关闭"""
+       try:
+           await asyncio.wait_for(orchestrator.shutdown(), timeout=timeout)
+       except asyncio.TimeoutError:
+           logger.warning(f"Shutdown timed out after {timeout}s, forcing exit")
+           # 记录未关闭的资源
+           sys.exit(1)
+   ```
 
-def setup_signal_handlers(orchestrator: ServiceOrchestrator, loop: asyncio.AbstractEventLoop):
-    def signal_handler(signum, frame):
-        logging.info(f"Received signal {signum}")
-        # 安全地调度关闭协程
-        asyncio.run_coroutine_threadsafe(orchestrator.shutdown(), loop)
-        sys.exit(0)
-    
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, signal_handler)
-```
-
-#### 建议 2：修复 CLI 调用
-```python
-# 当前（有问题）
-cli = create_cli(orchestrator)
-await cli.run(sys.argv[1:])
-
-# 建议修复
-from src.cli import cli as cli_group
-cli_group(sys.argv[1:])  # Click 的标准调用方式
-```
-
-#### 建议 3：添加启动超时
-```python
-async def main():
-    try:
-        # 服务初始化添加超时
-        await asyncio.wait_for(
-            orchestrator.initialize(),
-            timeout=30.0
-        )
-    except asyncio.TimeoutError:
-        logger.error("Service initialization timeout")
-        sys.exit(1)
-```
-
-#### 建议 4：完善关闭流程
-```python
-async def main():
-    orchestrator = None
-    try:
-        orchestrator = ServiceOrchestrator(settings)
-        ...
-    finally:
-        if orchestrator and not orchestrator._shutting_down:
-            await orchestrator.shutdown()
-```
-
-#### 建议 5：添加启动健康检查
-```python
-async def main():
-    # 服务启动后执行健康检查
-    await orchestrator.initialize()
-    await orchestrator.start()
-    
-    # 等待服务就绪
-    healthy = await asyncio.wait_for(
-        wait_for_healthy(orchestrator),
-        timeout=10.0
-    )
-    if not healthy:
-        logger.error("Service failed health check")
-        sys.exit(1)
-```
-
-#### 建议 6：支持配置文件热重载
-```python
-async def main():
-    settings = get_settings()
-    
-    # 监听配置文件变化
-    if settings.is_development:
-        setup_config_watching(settings, on_config_change)
-
-def on_config_change(new_settings):
-    logger.info("Configuration changed, reloading...")
-    # 部分配置支持热重载
-    reload_logging_config(new_settings)
-```
-
-### 6.4 测试建议
-1. **启动流程测试**：验证各阶段执行顺序
-2. **信号处理测试**：验证 SIGINT/SIGTERM 正确处理
-3. **配置验证测试**：验证各种配置错误的处理
-4. **异常恢复测试**：验证启动失败时的清理
-5. **双模式测试**：验证服务器模式和 CLI 模式切换
-6. **并发启动测试**：验证多 worker 启动行为
-
----
-
-## 7. 总结
-
-`v1/src/main.py` 是 WiFi-DensePose 的入口点，负责协调整个应用的启动流程。其设计亮点包括：
-
-1. **清晰的启动时序**：配置 → 日志 → 验证 → 服务 → 应用 → 运行
-2. **双模式支持**：既可作为服务器，也可作为 CLI 工具
-3. **优雅关闭**：信号处理确保资源正确释放
-
-主要问题和改进方向：
-- 修复信号处理器中的异步操作安全性
-- 修复 CLI 模式调用方式
-- 添加启动超时和健康检查
-- 防止重复关闭
+8. **启动报告生成**
+   ```python
+   def generate_startup_report(start_time, settings):
+       """生成启动报告"""
+       duration = time.time() - start_time
+       report = {
+           'timestamp': datetime.utcnow().isoformat(),
+           'startup_duration_seconds': duration,
+           'version': settings.version,
+           'environment': settings.environment,
+           'host': settings.host,
+           'port': settings.port,
+           'pid': os.getpid(),
+       }
+       logger.info(f"Startup report: {json.dumps(report)}")
+   ```
