@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:28:25 +0800
+Generated at: 2026-04-05 08:28:35 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1148,7 +1148,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/src/commands/start.py
 - [x] [FILE] v1/src/commands/status.py
 - [x] [FILE] v1/src/commands/stop.py
-- [ ] [FILE] v1/src/config.py
+- [x] [FILE] v1/src/config.py
 - [x] [FILE] v1/src/config/__init__.py
 - [x] [FILE] v1/src/config/domains.py
 - [x] [FILE] v1/src/config/settings.py
