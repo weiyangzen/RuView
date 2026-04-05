@@ -1,303 +1,500 @@
-# Research: v1/src/commands/start.py
+# start.py 深度研究文档
 
-## 场景与职责
+## 1. 场景与职责
 
-`start.py` 是 WiFi-DensePose API 的服务器启动命令实现模块，负责整个应用服务的生命周期初始化。该模块在以下场景中使用：
+### 1.1 定位与用途
+`start.py` 是 WiFi-DensePose API 的服务器启动命令核心实现模块，负责：
+- **服务器生命周期管理**：从初始化到运行的完整启动流程
+- **进程管理**：支持前台运行和守护进程(daemon)两种模式
+- **依赖验证**：启动前验证数据库、Redis、目录等必要条件
+- **后台任务调度**：启动清理、监控、备份等周期性任务
+- **信号处理**：优雅处理 SIGINT/SIGTERM/SIGHUP 等系统信号
 
-1. **CLI 启动**: 通过命令行工具执行 `wifi-densepose start` 启动服务
-2. **Docker 容器启动**: 容器入口点调用启动服务
-3. **开发调试**: 开发者本地启动服务进行调试
-4. **生产部署**: 作为 systemd 服务或后台守护进程运行
+### 1.2 使用场景
+| 场景 | 命令示例 | 说明 |
+|------|----------|------|
+| 开发调试 | `python -m src.cli start --reload` | 热重载模式 |
+| 生产部署 | `wifi-densepose start --daemon` | 守护进程模式 |
+| 多worker | `start --workers 4` | 多进程模式 |
+| 自定义端口 | `start --port 8080` | 非默认端口 |
 
-核心职责包括：
-- 服务器配置与参数解析
-- 启动前依赖验证（数据库、Redis、目录结构）
-- 信号处理设置（优雅关闭）
-- 数据库初始化与迁移
-- 后台任务启动（清理、监控、备份）
-- 支持前台/守护进程两种运行模式
-- PID 文件管理
-
-## 功能点目的
-
-### 1. 服务器启动流程 (`start_command`)
-**目的**: 提供统一的异步服务器入口，协调所有启动步骤
-
-**关键参数**:
-- `host`: 监听地址 (默认 0.0.0.0)
-- `port`: 监听端口 (默认 8000)
-- `workers`: 工作进程数 (默认 1)
-- `reload`: 代码变更自动重载 (开发模式)
-- `daemon`: 是否以守护进程模式运行
-
-### 2. 启动验证 (`_validate_startup_requirements`)
-**目的**: 在服务启动前确保所有依赖可用，避免运行时故障
-
-**验证项**:
-- 数据库连接测试 (PostgreSQL/SQLite)
-- Redis 连接测试 (可选)
-- 日志目录、备份目录创建与权限检查
-
-### 3. 数据库初始化 (`_initialize_database`)
-**目的**: 建立数据库连接池并准备数据存储
-
-**实现**: 通过 `DatabaseManager` 初始化异步/同步引擎和会话工厂
-
-### 4. 后台任务启动 (`_start_background_tasks`)
-**目的**: 启动周期性维护任务
-
-**任务类型**:
-| 任务 | 配置项 | 功能 |
-|------|--------|------|
-| Cleanup | `cleanup_interval_seconds` | 数据清理、过期记录删除 |
-| Monitoring | `monitoring_interval_seconds` | 系统资源、性能指标收集 |
-| Backup | `backup_interval_seconds` | 数据库、配置、日志备份 |
-
-### 5. 守护进程模式 (`_run_as_daemon`)
-**目的**: 支持 Unix 传统守护进程模式，脱离终端运行
-
-**实现机制**:
-- 双重 fork 技术 (Double Fork)
-- 脱离控制终端 (`setsid`)
-- 重定向标准 IO 到 `/dev/null`
-- 工作目录切换到根目录
-
-### 6. PID 文件管理 (`_create_pid_file`)
-**目的**: 防止重复启动，提供进程管理接口
-
-**功能**:
-- 检测已运行实例 (通过 PID 文件和进程信号 0)
-- 清理过期 PID 文件
-- 存储当前进程 ID
-
-### 7. 信号处理 (`_setup_signal_handlers`)
-**目的**: 实现优雅关闭，确保数据完整性
-
-**处理信号**:
-- `SIGINT`: 中断信号 (Ctrl+C)
-- `SIGTERM`: 终止信号
-- `SIGHUP`: 重载信号 (Unix)
-
-## 具体技术实现
-
-### 关键流程
-
+### 1.3 架构位置
 ```
-start_command()
-├── _validate_startup_requirements()
-│   ├── DatabaseManager.test_connection()
-│   └── 目录创建 (logs/, backups/)
-├── _setup_signal_handlers()
-├── _create_pid_file() [daemon模式]
-├── _initialize_database()
-│   └── DatabaseManager.initialize()
-├── _start_background_tasks()
-│   ├── run_periodic_cleanup()
-│   ├── run_periodic_monitoring()
-│   └── run_periodic_backup()
-└── _run_server() / _run_as_daemon()
-    └── uvicorn.Server.serve()
+CLI Entry (cli.py)
+    ↓
+start_command() ← 本模块主入口
+    ↓
+├── _validate_startup_requirements() 依赖验证
+├── _initialize_database()            数据库初始化
+├── _start_background_tasks()         后台任务启动
+└── _run_server() / _run_as_daemon()  服务器运行
 ```
 
-### 数据结构
+---
 
-**Uvicorn 配置字典**:
+## 2. 功能点目的
+
+### 2.1 核心功能清单
+
+| 功能点 | 目的 | 关键参数 |
+|--------|------|----------|
+| 启动验证 | 确保所有依赖就绪，避免运行时失败 | settings |
+| 数据库初始化 | 建立 PostgreSQL/SQLite 连接池 | pool_size, max_overflow |
+| 后台任务启动 | 启动 cleanup/monitoring/backup 任务 | interval_seconds |
+| 守护进程模式 | 脱离终端，后台运行服务 | daemon=True |
+| PID 文件管理 | 防止重复启动，支持进程追踪 | log_directory/wifi-densepose-api.pid |
+| 信号处理 | 支持优雅关闭和热重载 | SIGINT, SIGTERM, SIGHUP |
+
+### 2.2 启动流程时序
+
+```
+[开始]
+   ↓
+[参数解析] ← host, port, workers, reload, daemon
+   ↓
+[依赖验证] ← 数据库连接测试、Redis连接测试、目录检查
+   ↓
+[信号注册] ← SIGINT/SIGTERM/SIGHUP 处理器
+   ↓
+[PID文件] ← 检查/创建 PID 文件（daemon模式）
+   ↓
+[数据库初始化] ← 连接池、会话工厂、表结构
+   ↓
+[后台任务启动] ← cleanup, monitoring, backup（条件判断）
+   ↓
+[Uvicorn配置] ← workers=1（reload模式）或指定workers
+   ↓
+[运行服务器] ← 前台模式或守护进程模式
+   ↓
+[等待信号/请求]
+```
+
+### 2.3 守护进程实现细节
+
+采用经典的 **Unix double-fork 模式**：
+
+```python
+# First fork
+pid = os.fork()
+if pid > 0:
+    sys.exit(0)  # Parent exits
+
+# Decouple from parent
+os.chdir("/")
+os.setsid()    # Create new session
+os.umask(0)
+
+# Second fork
+pid = os.fork()
+if pid > 0:
+    sys.exit(0)  # Second parent exits
+
+# Grandchild continues as daemon
+```
+
+**目的**：
+1. 第一 fork：脱离控制终端
+2. `setsid()`：创建新会话，成为会话组长
+3. 第二 fork：确保不会重新获取控制终端
+4. 重定向标准 I/O 到 `/dev/null`
+
+---
+
+## 3. 具体技术实现
+
+### 3.1 关键数据结构
+
+#### 3.1.1 Uvicorn 配置字典
 ```python
 uvicorn_config = {
     "app": "src.app:app",           # ASGI 应用入口
-    "host": host,                    # 监听地址
-    "port": port,                    # 监听端口
-    "reload": reload,                # 自动重载
-    "workers": workers,              # 工作进程数
-    "log_level": "debug"/"info",     # 日志级别
-    "access_log": True,              # 访问日志
-    "use_colors": not daemon,        # 彩色输出
+    "host": host,                    # 绑定地址
+    "port": port,                    # 绑定端口
+    "reload": reload,                # 热重载开关
+    "workers": workers if not reload else 1,  # worker 数量
+    "log_level": "debug" if settings.debug else "info",
+    "access_log": True,
+    "use_colors": not daemon,        # daemon 模式禁用颜色
 }
 ```
 
-**服务器状态字典** (`get_server_status` 返回):
+#### 3.1.2 后台任务字典
 ```python
-{
-    "running": bool,           # 是否运行中
-    "pid": int | None,         # 进程 ID
-    "pid_file": str,           # PID 文件路径
-    "pid_file_exists": bool,   # PID 文件是否存在
+tasks = {
+    'cleanup': asyncio.Task,      # 数据清理任务
+    'monitoring': asyncio.Task,   # 系统监控任务
+    'backup': asyncio.Task,       # 数据备份任务
 }
 ```
 
-### 协议与命令
+### 3.2 核心流程详解
 
-**进程检测协议**:
+#### 3.2.1 启动验证流程 (`_validate_startup_requirements`)
+
 ```python
-os.kill(pid, 0)  # 信号 0 仅检测进程是否存在，不发送实际信号
+async def _validate_startup_requirements(settings: Settings) -> None:
+    # 1. 数据库连接测试
+    db_manager = get_database_manager(settings)
+    await db_manager.test_connection()  # 执行 SELECT 1
+    
+    # 2. Redis 连接测试（如果启用）
+    if settings.redis_enabled:
+        redis_stats = await db_manager.get_connection_stats()
+        # 非阻塞，失败仅警告
+    
+    # 3. 必需目录检查/创建
+    directories = [
+        ("Log directory", settings.log_directory),
+        ("Backup directory", settings.backup_directory),
+    ]
+    for name, directory in directories:
+        path = Path(directory)
+        path.mkdir(parents=True, exist_ok=True)
 ```
 
-**守护进程创建** (Unix 双 fork 模式):
+**技术要点**：
+- 使用 `test_connection()` 验证数据库可用性
+- Redis 失败不阻断启动（降级模式）
+- 自动创建缺失目录
+
+#### 3.2.2 后台任务启动逻辑
+
 ```python
-# 第一次 fork
-pid = os.fork()
-if pid > 0:
-    sys.exit(0)  # 父进程退出
-
-# 脱离终端
-os.setsid()
-
-# 第二次 fork
-pid = os.fork()
-if pid > 0:
-    sys.exit(0)  # 第二父进程退出
+async def _start_background_tasks(settings: Settings) -> dict:
+    tasks = {}
+    
+    # Cleanup 任务（条件：interval > 0）
+    if settings.cleanup_interval_seconds > 0:
+        from src.tasks.cleanup import run_periodic_cleanup
+        cleanup_task = asyncio.create_task(run_periodic_cleanup(settings))
+        tasks['cleanup'] = cleanup_task
+    
+    # Monitoring 任务（条件：interval > 0）
+    if settings.monitoring_interval_seconds > 0:
+        from src.tasks.monitoring import run_periodic_monitoring
+        monitoring_task = asyncio.create_task(run_periodic_monitoring(settings))
+        tasks['monitoring'] = monitoring_task
+    
+    # Backup 任务（条件：interval > 0）
+    if settings.backup_interval_seconds > 0:
+        from src.tasks.backup import run_periodic_backup
+        backup_task = asyncio.create_task(run_periodic_backup(settings))
+        tasks['backup'] = backup_task
+    
+    return tasks
 ```
 
-## 关键代码路径与文件引用
+**任务控制参数**（来自 Settings）：
+- `cleanup_interval_seconds`: 默认 3600s (1小时)
+- `monitoring_interval_seconds`: 默认 60s (1分钟)
+- `backup_interval_seconds`: 默认 86400s (24小时)
 
-### 内部依赖
-
-| 模块路径 | 用途 |
-|---------|------|
-| `src.config.settings.Settings` | 配置管理 |
-| `src.logger.get_logger` | 日志记录 |
-| `src.database.connection.get_database_manager` | 数据库连接管理 |
-| `src.tasks.cleanup.run_periodic_cleanup` | 清理任务 |
-| `src.tasks.monitoring.run_periodic_monitoring` | 监控任务 |
-| `src.tasks.backup.run_periodic_backup` | 备份任务 |
-
-### 外部依赖
-
-| 包 | 用途 |
-|---|------|
-| `uvicorn` | ASGI 服务器 |
-| `asyncio` | 异步运行时 |
-| `signal` | 信号处理 |
-| `os` | 进程管理、fork |
-
-### 关键代码行
-
-- **L19-86**: `start_command` 主入口函数
-- **L88-128**: `_validate_startup_requirements` 启动验证
-- **L131-146**: `_initialize_database` 数据库初始化
-- **L149-189**: `_start_background_tasks` 后台任务启动
-- **L210-223**: `_setup_signal_handlers` 信号处理
-- **L226-257**: `_create_pid_file` PID 文件管理
-- **L260-269**: `_run_server` 前台运行模式
-- **L272-325**: `_run_as_daemon` 守护进程模式
-- **L328-359**: `get_server_status` 状态查询
-
-## 依赖与外部交互
-
-### 数据库交互
+#### 3.2.3 PID 文件管理机制
 
 ```python
-# 启动时验证连接
-db_manager = get_database_manager(settings)
-await db_manager.test_connection()
-
-# 初始化数据库
-await db_manager.initialize()
-```
-
-### 后台任务交互
-
-后台任务通过 `asyncio.create_task()` 创建为独立协程：
-
-```python
-cleanup_task = asyncio.create_task(run_periodic_cleanup(settings))
-tasks['cleanup'] = cleanup_task
-```
-
-任务取消通过 `task.cancel()` 实现，在 finally 块中统一清理。
-
-### 文件系统交互
-
-- **PID 文件**: `{log_directory}/wifi-densepose-api.pid`
-- **日志目录**: `settings.log_directory` (默认 `./logs`)
-- **备份目录**: `settings.backup_directory` (默认 `./backups`)
-
-### Uvicorn 集成
-
-```python
-server = uvicorn.Server(uvicorn.Config(**config))
-await server.serve()
-```
-
-## 风险、边界与改进建议
-
-### 已知风险
-
-1. **PID 文件竞争条件**
-   - 风险: 高并发启动时可能出现 PID 文件读写竞争
-   - 缓解: 文件操作非原子性，依赖文件锁机制缺失
-
-2. **守护进程孤儿进程**
-   - 风险: 双重 fork 后若父进程异常退出，子进程可能被 init 接管
-   - 缓解: 当前实现正确，但需确保 `setsid` 成功
-
-3. **后台任务异常**
-   - 风险: 单个后台任务崩溃可能影响其他任务
-   - 现状: 各任务有独立异常处理，但共享事件循环
-
-4. **数据库连接泄露**
-   - 风险: 启动验证时创建连接但未显式关闭
-   - 位置: `_validate_startup_requirements` 第 98 行
-
-### 边界条件
-
-| 场景 | 行为 |
-|------|------|
-| PID 文件存在但进程已死 | 自动清理并继续启动 |
-| PID 文件内容无效 | 删除文件并继续 |
-| 数据库连接失败 | 抛出异常，启动失败 |
-| Redis 连接失败 | 警告日志，继续启动 |
-| 目录创建失败 | 异常抛出，启动失败 |
-| `reload=True` 且 `workers>1` | 强制 workers=1 |
-
-### 改进建议
-
-1. **添加文件锁机制**
-```python
-import fcntl
-def _create_pid_file_with_lock(settings):
+def _create_pid_file(settings: Settings) -> Path:
     pid_file = Path(settings.log_directory) / "wifi-densepose-api.pid"
-    fd = os.open(pid_file, os.O_CREAT | os.O_RDWR)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        os.write(fd, str(os.getpid()).encode())
-    except BlockingIOError:
-        raise RuntimeError("Another instance is starting")
+    
+    # 检查是否已有实例运行
+    if pid_file.exists():
+        with open(pid_file, 'r') as f:
+            old_pid = int(f.read().strip())
+        
+        try:
+            os.kill(old_pid, 0)  # Signal 0 仅检查进程是否存在
+            logger.error(f"Server already running with PID {old_pid}")
+            sys.exit(1)  # 已存在运行实例，退出
+        except OSError:
+            # 进程不存在，删除陈旧 PID 文件
+            pid_file.unlink()
+    
+    # 写入当前 PID
+    with open(pid_file, 'w') as f:
+        f.write(str(os.getpid()))
+    
+    return pid_file
 ```
 
-2. **优雅关闭超时控制**
+### 3.3 协议与接口
+
+#### 3.3.1 信号处理协议
+
+| 信号 | 处理行为 | 场景 |
+|------|----------|------|
+| SIGINT (2) | 优雅关闭 | Ctrl+C |
+| SIGTERM (15) | 优雅关闭 | systemd stop |
+| SIGHUP (1) | 优雅关闭/重载 | 配置重载请求 |
+
 ```python
-# 当前信号处理直接 exit，建议增加超时
-async def graceful_shutdown(timeout=30):
-    # 等待后台任务完成
-    await asyncio.wait_for(_stop_background_tasks(tasks), timeout=timeout)
+def _setup_signal_handlers() -> None:
+    def signal_handler(signum, frame):
+        logger.info(f"Received signal {signum}, initiating graceful shutdown...")
+        sys.exit(0)  # 触发 finally 块清理
+    
+    signal.signal(signal.SIGINT, signal_handler)
+    signal.signal(signal.SIGTERM, signal_handler)
+    if hasattr(signal, 'SIGHUP'):
+        signal.signal(signal.SIGHUP, signal_handler)
 ```
 
-3. **健康检查端点启动确认**
+#### 3.3.2 服务器状态查询接口
+
 ```python
-# 启动后等待服务就绪
-async def wait_for_healthy(timeout=60):
-    # 轮询健康检查端点
+def get_server_status(settings: Settings) -> dict:
+    """返回服务器状态字典，供 status/stop 命令使用"""
+    return {
+        "running": bool,       # 是否运行中
+        "pid": int or None,    # 进程ID
+        "pid_file": str,       # PID文件路径
+        "pid_file_exists": bool,  # PID文件是否存在
+    }
 ```
 
-4. **配置热重载支持**
+---
+
+## 4. 关键代码路径与文件引用
+
+### 4.1 内部依赖关系
+
+```
+start.py
+├── src.config.settings.Settings          # 配置类 [v1/src/config/settings.py]
+├── src.logger.get_logger                 # 日志获取 [v1/src/logger.py]
+├── src.database.connection
+│   └── get_database_manager              # 数据库管理器 [v1/src/database/connection.py]
+├── src.tasks.cleanup
+│   └── run_periodic_cleanup              # 清理任务 [v1/src/tasks/cleanup.py]
+├── src.tasks.monitoring
+│   └── run_periodic_monitoring           # 监控任务 [v1/src/tasks/monitoring.py]
+├── src.tasks.backup
+│   └── run_periodic_backup               # 备份任务 [v1/src/tasks/backup.py]
+└── src.app:app                           # FastAPI 应用 [v1/src/app.py]
+```
+
+### 4.2 外部依赖
+
+| 包 | 用途 | 版本要求 |
+|----|------|----------|
+| uvicorn | ASGI 服务器 | >=0.24.0 |
+| asyncio | 异步任务管理 | 标准库 |
+| psutil | 进程信息获取（status 使用）| >=5.9.0 |
+| signal | Unix 信号处理 | 标准库 |
+
+### 4.3 关键代码行引用
+
+| 功能 | 行号 | 代码片段 |
+|------|------|----------|
+| 主入口 | 19-86 | `async def start_command(...)` |
+| 依赖验证 | 88-129 | `async def _validate_startup_requirements(...)` |
+| 数据库初始化 | 131-147 | `async def _initialize_database(...)` |
+| 后台任务启动 | 149-190 | `async def _start_background_tasks(...)` |
+| 信号处理 | 210-224 | `def _setup_signal_handlers(...)` |
+| PID 文件创建 | 226-258 | `def _create_pid_file(...)` |
+| 守护进程运行 | 272-326 | `async def _run_as_daemon(...)` |
+| 状态查询 | 328-359 | `def get_server_status(...)` |
+
+---
+
+## 5. 依赖与外部交互
+
+### 5.1 配置依赖
+
+**必需配置项**：
 ```python
-# 当前 SIGHUP 直接退出，可实现配置重载
+# 数据库（至少一个）
+database_url: str  # 或 db_host + db_name + db_user 组合
+
+# 目录路径
+log_directory: str      # 默认 "./logs"
+backup_directory: str   # 默认 "./backups"
+
+# 安全
+secret_key: str  # JWT 密钥
+```
+
+**可选配置项**：
+```python
+redis_enabled: bool = True
+redis_url: Optional[str] = None
+cleanup_interval_seconds: int = 3600
+monitoring_interval_seconds: int = 60
+backup_interval_seconds: int = 86400
+```
+
+### 5.2 数据库交互
+
+```python
+# 连接测试
+from src.database.connection import get_database_manager
+db_manager = get_database_manager(settings)
+await db_manager.test_connection()  # 执行 SELECT 1
+
+# 初始化
+await db_manager.initialize()
+# - 创建 async/sync 引擎
+# - 创建会话工厂
+# - 测试连接
+```
+
+### 5.3 后台任务交互
+
+```python
+# 清理任务 - 周期性数据清理
+from src.tasks.cleanup import run_periodic_cleanup
+# 清理：旧CSI数据、姿态检测结果、系统指标、审计日志、孤立会话
+
+# 监控任务 - 系统资源监控
+from src.tasks.monitoring import run_periodic_monitoring
+# 监控：CPU、内存、磁盘、网络、数据库连接池
+
+# 备份任务 - 数据备份
+from src.tasks.backup import run_periodic_backup
+# 备份：数据库、配置、日志、数据导出
+```
+
+---
+
+## 6. 风险、边界与改进建议
+
+### 6.1 已知风险
+
+| 风险 | 严重程度 | 描述 | 缓解措施 |
+|------|----------|------|----------|
+| PID 文件残留 | 中 | 异常退出导致 PID 文件未清理 | 启动时检查进程是否存在 |
+| 端口占用 | 中 | 端口被其他进程占用 | uvicorn 会抛出异常，需用户处理 |
+| 数据库连接失败 | 高 | PostgreSQL 不可用 | 支持 SQLite fallback 模式 |
+| 守护进程调试困难 | 低 | daemon 模式无控制台输出 | 使用日志文件记录 |
+| 信号处理竞争 | 低 | 信号在初始化前到达 | 尽早注册信号处理器 |
+
+### 6.2 边界条件
+
+```python
+# 1. reload 与 workers 互斥
+workers = 1 if reload else workers  # 行60
+
+# 2. 后台任务间隔为 0 时禁用
+if settings.cleanup_interval_seconds > 0:  # 行158
+
+# 3. daemon 模式禁用颜色输出
+use_colors: not daemon  # 行63
+
+# 4. 重复启动检测
+os.kill(old_pid, 0)  # 行239，Signal 0 测试进程存在性
+```
+
+### 6.3 改进建议
+
+#### 6.3.1 高优先级
+
+1. **启动超时机制**
+```python
+# 建议添加启动超时，避免无限等待
+try:
+    await asyncio.wait_for(_initialize_database(settings), timeout=30)
+except asyncio.TimeoutError:
+    logger.error("Database initialization timeout")
+    raise
+```
+
+2. **健康检查端点预启动**
+```python
+# 在 uvicorn 启动前添加预启动健康检查
+await _validate_startup_requirements(settings)
+# 建议：添加 /health/ready 预检
+```
+
+3. **PID 文件锁机制**
+```python
+# 使用文件锁替代简单的存在性检查
+import fcntl
+with open(pid_file, 'w') as f:
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+```
+
+#### 6.3.2 中优先级
+
+4. **启动进度报告**
+```python
+# 添加启动阶段回调，支持外部监控
+class StartupProgress:
+    def on_phase_start(self, phase: str): ...
+    def on_phase_complete(self, phase: str): ...
+```
+
+5. **配置热重载**
+```python
+# 支持 SIGHUP 触发配置重载（当前仅关闭）
 def signal_handler(signum, frame):
     if signum == signal.SIGHUP:
-        reload_configuration()  # 而非 exit
+        reload_configuration()  # 而非 sys.exit
 ```
 
-5. **资源限制设置**
+#### 6.3.3 低优先级
+
+6. **启动性能指标**
 ```python
-# 守护进程模式设置资源限制
-import resource
-resource.setrlimit(resource.RLIMIT_NOFILE, (65536, 65536))
+# 记录各阶段耗时，用于性能分析
+startup_metrics = {
+    'validation_time_ms': ...,
+    'db_init_time_ms': ...,
+    'total_startup_time_ms': ...,
+}
 ```
 
-### 测试建议
+7. **优雅关闭超时**
+```python
+# 当前无限等待，建议添加超时
+await asyncio.wait_for(_stop_background_tasks(tasks), timeout=30)
+```
 
-1. 单元测试: 模拟 PID 文件各种状态
-2. 集成测试: 验证数据库连接失败时的行为
-3. 压力测试: 快速重复启动/停止的稳定性
-4. 守护进程测试: 验证进程组脱离和会话创建
+### 6.4 测试建议
+
+| 测试类型 | 测试内容 |
+|----------|----------|
+| 单元测试 | 各辅助函数独立测试（依赖 mock）|
+| 集成测试 | 完整启动流程（使用测试数据库）|
+| 异常测试 | 数据库失败、端口占用、权限不足 |
+| 守护进程测试 | fork 行为、PID 文件管理 |
+| 信号测试 | SIGINT/SIGTERM 处理 |
+
+---
+
+## 7. 附录
+
+### 7.1 相关文件清单
+
+| 文件路径 | 说明 |
+|----------|------|
+| v1/src/commands/start.py | 本文件 |
+| v1/src/commands/stop.py | 停止命令（互补）|
+| v1/src/commands/status.py | 状态查询（互补）|
+| v1/src/cli.py | CLI 入口 |
+| v1/src/config/settings.py | 配置定义 |
+| v1/src/database/connection.py | 数据库连接 |
+| v1/src/tasks/cleanup.py | 清理任务 |
+| v1/src/tasks/monitoring.py | 监控任务 |
+| v1/src/tasks/backup.py | 备份任务 |
+| v1/src/app.py | FastAPI 应用 |
+
+### 7.2 日志输出示例
+
+```
+INFO - Starting WiFi-DensePose API server...
+INFO - Environment: development
+INFO - Debug mode: True
+INFO - Host: 0.0.0.0
+INFO - Port: 8000
+INFO - Workers: 1
+INFO - Validating startup requirements...
+INFO - ✓ Database connection validated
+INFO - ✓ Redis connection validated
+INFO - ✓ Log directory ready: ./logs
+INFO - ✓ Backup directory ready: ./backups
+INFO - All startup requirements validated
+INFO - Initializing database...
+INFO - Database initialized successfully
+INFO - Starting background tasks...
+INFO - ✓ Cleanup task started
+INFO - ✓ Monitoring task started
+INFO - Starting server in foreground mode...
+```

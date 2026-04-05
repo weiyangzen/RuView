@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:19:53 +0800
+Generated at: 2026-04-05 08:23:06 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1136,7 +1136,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/src/api/middleware/__init__.py
 - [x] [FILE] v1/src/api/middleware/auth.py
 - [x] [FILE] v1/src/api/middleware/rate_limit.py
-- [ ] [FILE] v1/src/api/routers/__init__.py
+- [x] [FILE] v1/src/api/routers/__init__.py
 - [x] [FILE] v1/src/api/routers/health.py
 - [x] [FILE] v1/src/api/routers/pose.py
 - [x] [FILE] v1/src/api/routers/stream.py
@@ -1157,25 +1157,25 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/src/core/phase_sanitizer.py
 - [x] [FILE] v1/src/core/router_interface.py
 - [x] [FILE] v1/src/database/connection.py
-- [ ] [FILE] v1/src/database/migrations/001_initial.py
-- [ ] [FILE] v1/src/database/migrations/env.py
+- [x] [FILE] v1/src/database/migrations/001_initial.py
+- [x] [FILE] v1/src/database/migrations/env.py
 - [x] [FILE] v1/src/database/model_types.py
 - [x] [FILE] v1/src/database/models.py
 - [ ] [FILE] v1/src/hardware/__init__.py
-- [ ] [FILE] v1/src/hardware/csi_extractor.py
-- [ ] [FILE] v1/src/hardware/router_interface.py
+- [x] [FILE] v1/src/hardware/csi_extractor.py
+- [x] [FILE] v1/src/hardware/router_interface.py
 - [ ] [FILE] v1/src/logger.py
 - [ ] [FILE] v1/src/main.py
-- [ ] [FILE] v1/src/middleware/auth.py
-- [ ] [FILE] v1/src/middleware/cors.py
+- [x] [FILE] v1/src/middleware/auth.py
+- [x] [FILE] v1/src/middleware/cors.py
 - [ ] [FILE] v1/src/middleware/error_handler.py
 - [ ] [FILE] v1/src/middleware/rate_limit.py
 - [x] [FILE] v1/src/models/__init__.py
-- [ ] [FILE] v1/src/models/densepose_head.py
-- [ ] [FILE] v1/src/models/modality_translation.py
-- [ ] [FILE] v1/src/sensing/__init__.py
-- [ ] [FILE] v1/src/sensing/backend.py
-- [ ] [FILE] v1/src/sensing/classifier.py
+- [x] [FILE] v1/src/models/densepose_head.py
+- [x] [FILE] v1/src/models/modality_translation.py
+- [x] [FILE] v1/src/sensing/__init__.py
+- [x] [FILE] v1/src/sensing/backend.py
+- [x] [FILE] v1/src/sensing/classifier.py
 - [ ] [FILE] v1/src/sensing/feature_extractor.py
 - [ ] [FILE] v1/src/sensing/mac_wifi.swift
 - [ ] [FILE] v1/src/sensing/rssi_collector.py
