@@ -1,199 +1,144 @@
-# StreamService 研究文档
-
-## 文件信息
-- **目标文件**: `v1/src/services/stream_service.py`
-- **文件大小**: 397 行
-- **研究执行器**: kimi (k2p5)
-- **研究日期**: 2026-04-05
-
----
+# StreamService 深度研究文档
 
 ## 1. 场景与职责
 
-### 1.1 业务场景
+### 1.1 定位
 
-`StreamService` 是 WiFi-DensePose API 的**实时数据流服务**，负责处理以下核心业务场景：
+`StreamService` 是 WiFi-DensePose API v1 的核心实时数据流服务，负责管理 WebSocket 连接、广播姿态/CSI数据、维护数据缓冲区以及提供流式传输的基础设施。它是连接后端处理逻辑与前端实时展示的关键桥梁。
 
-1. **实时姿态数据流**: 将 WiFi CSI (Channel State Information) 数据处理后的人体姿态估计结果，通过 WebSocket 实时推送给客户端
-2. **CSI 原始数据流**: 向订阅客户端广播原始 CSI 数据，用于调试和分析
-3. **系统状态广播**: 向所有连接客户端广播系统健康状态和事件通知
-4. **多客户端管理**: 支持多个 WebSocket 客户端同时连接，维护连接生命周期
+### 1.2 核心职责
 
-### 1.2 服务定位
+| 职责领域 | 具体说明 |
+|---------|---------|
+| WebSocket 连接管理 | 维护客户端连接集合，处理连接的添加/移除 |
+| 实时数据广播 | 广播姿态数据(pose)、CSI数据、系统状态 |
+| 数据缓冲 | 维护姿态和CSI数据的循环缓冲区，支持历史数据回放 |
+| 心跳保活 | 定期发送心跳消息维持连接活性 |
+| 统计监控 | 收集连接数、消息发送成功率等关键指标 |
+| 生命周期管理 | 支持服务的启动、停止、重置操作 |
 
-在系统架构中，`StreamService` 位于**服务层**，作为**数据流中枢**：
+### 1.3 使用场景
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      客户端层 (Web/Mobile)                    │
-└───────────────────────┬─────────────────────────────────────┘
-                        │ WebSocket
-┌───────────────────────▼─────────────────────────────────────┐
-│                   API 层 (FastAPI)                           │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐  │
-│  │ stream.py   │  │ pose.py     │  │ health.py           │  │
-│  │ (WebSocket) │  │ (REST API)  │  │ (Health Check)      │  │
-│  └──────┬──────┘  └─────────────┘  └─────────────────────┘  │
-└─────────┼─────────────────────────────────────────────────────┘
-          │ Depends(get_stream_service)
-┌─────────▼─────────────────────────────────────────────────────┐
-│                   服务层 (Services)                            │
-│  ┌─────────────────┐  ┌─────────────┐  ┌─────────────────┐   │
-│  │ StreamService   │  │ PoseService │  │ HardwareService │   │
-│  │ ← 本研究目标     │  │ (姿态估计)   │  │ (硬件接口)       │   │
-│  └────────┬────────┘  └─────────────┘  └─────────────────┘   │
-└───────────┼─────────────────────────────────────────────────────┘
-            │
-┌───────────▼─────────────────────────────────────────────────────┐
-│              WebSocket 连接管理层 (ConnectionManager)            │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### 1.3 核心职责
-
-| 职责类别 | 具体职责 | 对应方法 |
-|---------|---------|---------|
-| 连接管理 | WebSocket 连接的生命周期管理 | `add_connection()`, `remove_connection()` |
-| 数据广播 | 向所有连接客户端广播数据 | `broadcast_pose_data()`, `broadcast_csi_data()`, `_broadcast_message()` |
-| 数据缓冲 | 维护姿态和 CSI 数据的循环缓冲区 | `pose_buffer`, `csi_buffer` |
-| 心跳维护 | 定期发送心跳包检测连接活性 | `_streaming_loop()` |
-| 状态监控 | 提供服务状态和性能指标 | `get_status()`, `get_metrics()`, `health_check()` |
-| 服务控制 | 启动/停止流服务 | `start()`, `stop()` |
+1. **实时监控界面**: 前端通过 WebSocket 连接接收实时姿态数据流
+2. **CSI 数据可视化**: 将原始 CSI 数据流推送给分析工具
+3. **系统状态监控**: 广播服务健康状态给管理界面
+4. **历史数据回放**: 新连接接入时推送近期历史数据
 
 ---
 
 ## 2. 功能点目的
 
-### 2.1 功能点清单
+### 2.1 功能清单
 
-| 功能点 | 目的 | 优先级 |
-|-------|------|-------|
-| WebSocket 连接管理 | 维护客户端连接集合，处理连接建立和断开 | P0 |
-| 姿态数据广播 | 将姿态估计结果实时推送给订阅客户端 | P0 |
-| CSI 数据广播 | 广播原始 CSI 数据用于调试 | P1 |
-| 心跳机制 | 保持连接活性，检测死连接 | P0 |
-| 数据缓冲 | 为新连接提供历史数据回放 | P1 |
-| 系统状态广播 | 广播系统事件和状态变更 | P1 |
-| 统计监控 | 收集流服务性能指标 | P2 |
+| 功能方法 | 目的 | 调用场景 |
+|---------|------|---------|
+| `initialize()` | 初始化服务状态 | 服务启动时由 Orchestrator 调用 |
+| `start()` | 启动服务，开启后台流循环 | 应用启动或手动启动流服务 |
+| `stop()` | 停止服务，清理资源 | 应用关闭或手动停止 |
+| `add_connection()` | 接受新的 WebSocket 连接 | 有新的客户端连接时 |
+| `remove_connection()` | 移除断开的连接 | 客户端断开或发送失败时 |
+| `broadcast_pose_data()` | 广播姿态估计结果 | PoseService 产生新数据时 |
+| `broadcast_csi_data()` | 广播 CSI 原始数据 | HardwareService 采集到新数据时 |
+| `broadcast_system_status()` | 广播系统状态更新 | 系统状态变化时 |
+| `send_to_connection()` | 向特定连接发送消息 | 需要定向通信时 |
+| `get_status()` | 获取服务运行状态 | 健康检查、监控接口 |
+| `get_metrics()` | 获取详细指标 | 性能监控、数据分析 |
+| `reset()` | 重置服务状态 | 开发调试、故障恢复 |
+| `health_check()` | 执行健康检查 | 定期健康检查 |
 
-### 2.2 功能详细说明
+### 2.2 数据流类型
 
-#### 2.2.1 WebSocket 连接管理
-
-**目的**: 管理多个客户端的 WebSocket 连接，确保数据能够可靠地推送到所有订阅者。
-
-**关键设计**:
-- 使用 `Set[WebSocket]` 存储活跃连接，保证唯一性
-- 使用 `Dict[WebSocket, Dict]` 存储连接元数据（连接时间、User-Agent、IP 等）
-- 新连接建立时自动发送历史数据（最近 10 条姿态数据 + 最近 5 条 CSI 数据）
-
-#### 2.2.2 姿态数据广播
-
-**目的**: 将 `PoseService` 处理后的姿态估计结果实时分发给客户端。
-
-**数据格式**:
-```python
-{
-    "type": "pose_update",
-    "timestamp": "2026-04-05T08:23:28.694943",
-    "data": {
-        "persons": [...],
-        "confidence": 0.85,
-        "zone_id": "living_room"
-    }
-}
 ```
-
-#### 2.2.3 心跳机制
-
-**目的**: 检测死连接，及时清理无效客户端，释放资源。
-
-**实现方式**:
-- 后台任务 `_streaming_loop()` 定期执行
-- 间隔由 `settings.websocket_ping_interval` 控制（默认 60 秒）
-- 发送心跳消息包含当前活跃连接数
+┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
+│  PoseService    │────▶│  StreamService  │────▶│  WebSocket      │
+│  (姿态估计)      │     │  (数据流管理)    │     │  Clients        │
+└─────────────────┘     └─────────────────┘     └─────────────────┘
+                               │
+                               ▼
+┌─────────────────┐     ┌─────────────────┐
+│ HardwareService │────▶│  Data Buffers   │
+│  (CSI采集)       │     │  (pose/csi)     │
+└─────────────────┘     └─────────────────┘
+```
 
 ---
 
 ## 3. 具体技术实现
 
-### 3.1 关键流程
+### 3.1 核心数据结构
 
-#### 3.1.1 服务启动流程
+#### 3.1.1 类属性定义 (stream_service.py:24-53)
+
+```python
+class StreamService:
+    def __init__(self, settings: Settings, domain_config: DomainConfig):
+        self.settings = settings                    # 配置对象
+        self.domain_config = domain_config          # 域配置
+        self.logger = logging.getLogger(__name__)
+        
+        # WebSocket 连接管理
+        self.connections: Set[WebSocket] = set()                    # 活跃连接集合
+        self.connection_metadata: Dict[WebSocket, Dict[str, Any]] = {}  # 连接元数据
+        
+        # 数据缓冲区 - 使用 deque 实现循环缓冲区
+        self.pose_buffer = deque(maxlen=self.settings.stream_buffer_size)  # 姿态数据缓冲
+        self.csi_buffer = deque(maxlen=self.settings.stream_buffer_size)   # CSI数据缓冲
+        
+        # 服务状态
+        self.is_running = False
+        self.last_error = None
+        
+        # 统计信息
+        self.stats = {
+            "active_connections": 0,
+            "total_connections": 0,
+            "messages_sent": 0,
+            "messages_failed": 0,
+            "data_points_streamed": 0,
+            "average_latency_ms": 0.0
+        }
+        
+        # 后台任务
+        self.streaming_task = None
+```
+
+#### 3.1.2 缓冲区设计
+
+- **类型**: `collections.deque` 循环双端队列
+- **容量**: 由 `settings.stream_buffer_size` 控制（默认100）
+- **行为**: 自动淘汰旧数据，保持固定大小
+- **用途**: 
+  - 新连接接入时发送历史数据
+  - 数据流中断时的短暂缓冲
+
+### 3.2 关键流程实现
+
+#### 3.2.1 服务启动流程 (lines 59-69)
 
 ```python
 async def start(self):
-    """Start the stream service."""
     if self.is_running:
         return
     
     self.is_running = True
     self.logger.info("Stream service started")
     
-    # Start background streaming task
+    # 启动后台流循环（如果启用实时处理）
     if self.settings.enable_real_time_processing:
         self.streaming_task = asyncio.create_task(self._streaming_loop())
 ```
 
-**流程说明**:
-1. 检查服务是否已在运行，避免重复启动
-2. 设置 `is_running` 标志
-3. 如果启用实时处理，创建后台任务运行心跳循环
+**关键点**:
+- 幂等性检查防止重复启动
+- 依赖 `enable_real_time_processing` 配置决定是否启动后台任务
 
-#### 3.1.2 客户端连接建立流程
-
-```python
-async def add_connection(self, websocket: WebSocket, metadata: Dict[str, Any] = None):
-    """Add a new WebSocket connection."""
-    try:
-        await websocket.accept()                    # 1. 接受 WebSocket 连接
-        self.connections.add(websocket)             # 2. 添加到连接集合
-        self.connection_metadata[websocket] = metadata or {}  # 3. 存储元数据
-        
-        self.stats["active_connections"] = len(self.connections)
-        self.stats["total_connections"] += 1
-        
-        # Send initial data if available
-        await self._send_initial_data(websocket)    # 4. 发送历史数据
-        
-    except Exception as e:
-        self.logger.error(f"Error adding WebSocket connection: {e}")
-        raise
-```
-
-#### 3.1.3 数据广播流程
-
-```python
-async def _broadcast_message(self, message: Dict[str, Any]):
-    """Broadcast message to all connected clients."""
-    if not self.connections:
-        return
-    
-    disconnected = set()
-    
-    for websocket in self.connections.copy():       # 1. 遍历所有连接（复制避免修改迭代）
-        try:
-            await websocket.send_text(json.dumps(message))  # 2. 发送 JSON 消息
-            self.stats["messages_sent"] += 1
-            
-        except Exception as e:
-            self.logger.warning(f"Failed to send message to connection: {e}")
-            self.stats["messages_failed"] += 1
-            disconnected.add(websocket)             # 3. 记录失效连接
-    
-    # Remove disconnected clients
-    for websocket in disconnected:
-        await self.remove_connection(websocket)     # 4. 清理失效连接
-```
-
-#### 3.1.4 心跳循环流程
+#### 3.2.2 后台流循环 (lines 243-262)
 
 ```python
 async def _streaming_loop(self):
-    """Background streaming loop for periodic updates."""
     try:
         while self.is_running:
-            # Send periodic heartbeat
+            # 发送周期性心跳
             if self.connections:
                 await self._broadcast_message({
                     "type": "heartbeat",
@@ -201,7 +146,7 @@ async def _streaming_loop(self):
                     "active_connections": len(self.connections)
                 })
             
-            # Wait for next iteration
+            # 等待下一次迭代
             await asyncio.sleep(self.settings.websocket_ping_interval)
             
     except asyncio.CancelledError:
@@ -211,123 +156,168 @@ async def _streaming_loop(self):
         self.last_error = str(e)
 ```
 
-### 3.2 数据结构
+**设计特点**:
+- 心跳间隔由 `websocket_ping_interval` 配置（默认60秒）
+- 优雅处理取消异常
+- 错误记录到 `last_error` 供监控使用
 
-#### 3.2.1 核心数据结构
-
-```python
-class StreamService:
-    def __init__(self, settings: Settings, domain_config: DomainConfig):
-        # WebSocket 连接管理
-        self.connections: Set[WebSocket] = set()
-        self.connection_metadata: Dict[WebSocket, Dict[str, Any]] = {}
-        
-        # 循环缓冲区（自动丢弃旧数据）
-        self.pose_buffer = deque(maxlen=self.settings.stream_buffer_size)  # 姿态数据缓冲
-        self.csi_buffer = deque(maxlen=self.settings.stream_buffer_size)   # CSI 数据缓冲
-        
-        # 服务状态
-        self.is_running = False
-        self.last_error = None
-        
-        # 统计信息
-        self.stats = {
-            "active_connections": 0,      # 当前活跃连接数
-            "total_connections": 0,       # 历史总连接数
-            "messages_sent": 0,           # 成功发送消息数
-            "messages_failed": 0,         # 发送失败消息数
-            "data_points_streamed": 0,    # 数据点流计数
-            "average_latency_ms": 0.0     # 平均延迟（当前未实际计算）
-        }
-        
-        # 后台任务引用
-        self.streaming_task = None
-```
-
-#### 3.2.2 缓冲区数据格式
+#### 3.2.3 姿态数据广播 (lines 121-138)
 
 ```python
-# 姿态数据缓冲区条目
-{
-    "type": "pose_data",
-    "timestamp": "2026-04-05T08:23:28.694943",
-    "data": {
-        "persons": [...],
-        "confidence": 0.85
-    }
-}
-
-# CSI 数据缓冲区条目
-{
-    "type": "csi_data",
-    "timestamp": "2026-04-05T08:23:28.694943",
-    "data": [...],  # numpy array converted to list
-    "metadata": {
-        "router_id": "main_router",
-        "frequency": 5.0
-    }
-}
+async def broadcast_pose_data(self, pose_data: Dict[str, Any]):
+    if not self.is_running:
+        return
+    
+    # 添加到缓冲区
+    self.pose_buffer.append({
+        "type": "pose_data",
+        "timestamp": datetime.now().isoformat(),
+        "data": pose_data
+    })
+    
+    # 广播给所有连接
+    await self._broadcast_message({
+        "type": "pose_update",
+        "timestamp": datetime.now().isoformat(),
+        "data": pose_data
+    })
 ```
+
+**数据流向**:
+1. PoseService 调用 `broadcast_pose_data()`
+2. 数据存入 `pose_buffer`
+3. 消息广播给所有 WebSocket 连接
+
+#### 3.2.4 CSI 数据广播 (lines 140-162)
+
+```python
+async def broadcast_csi_data(self, csi_data: np.ndarray, metadata: Dict[str, Any]):
+    if not self.is_running:
+        return
+    
+    # NumPy 数组转列表以便 JSON 序列化
+    csi_list = csi_data.tolist() if isinstance(csi_data, np.ndarray) else csi_data
+    
+    # 添加到缓冲区
+    self.csi_buffer.append({
+        "type": "csi_data",
+        "timestamp": datetime.now().isoformat(),
+        "data": csi_list,
+        "metadata": metadata
+    })
+    
+    # 广播
+    await self._broadcast_message({
+        "type": "csi_update",
+        "timestamp": datetime.now().isoformat(),
+        "data": csi_list,
+        "metadata": metadata
+    })
+```
+
+**关键处理**:
+- NumPy 数组转换为 Python 列表以支持 JSON 序列化
+- 保留元数据用于后续分析
+
+#### 3.2.5 消息广播核心逻辑 (lines 187-209)
+
+```python
+async def _broadcast_message(self, message: Dict[str, Any]):
+    if not self.connections:
+        return
+    
+    disconnected = set()
+    
+    for websocket in self.connections.copy():  # 复制集合避免修改迭代
+        try:
+            await websocket.send_text(json.dumps(message))
+            self.stats["messages_sent"] += 1
+            
+        except Exception as e:
+            self.logger.warning(f"Failed to send message to connection: {e}")
+            self.stats["messages_failed"] += 1
+            disconnected.add(websocket)
+    
+    # 清理断开连接
+    for websocket in disconnected:
+        await self.remove_connection(websocket)
+    
+    # 更新数据点统计
+    if message.get("type") in ["pose_update", "csi_update"]:
+        self.stats["data_points_streamed"] += 1
+```
+
+**容错设计**:
+- 复制连接集合避免迭代时修改异常
+- 批量收集失败连接后统一清理
+- 区分消息类型统计流数据点
+
+#### 3.2.6 初始数据推送 (lines 211-241)
+
+```python
+async def _send_initial_data(self, websocket: WebSocket):
+    try:
+        # 发送最近10个姿态数据
+        if self.pose_buffer:
+            recent_poses = list(self.pose_buffer)[-10:]
+            await self.send_to_connection(websocket, {
+                "type": "initial_poses",
+                "timestamp": datetime.now().isoformat(),
+                "data": recent_poses
+            })
+        
+        # 发送最近5个CSI数据
+        if self.csi_buffer:
+            recent_csi = list(self.csi_buffer)[-5:]
+            await self.send_to_connection(websocket, {
+                "type": "initial_csi",
+                "timestamp": datetime.now().isoformat(),
+                "data": recent_csi
+            })
+        
+        # 发送服务状态
+        status = await self.get_status()
+        await self.send_to_connection(websocket, {
+            "type": "service_status",
+            "timestamp": datetime.now().isoformat(),
+            "data": status
+        })
+        
+    except Exception as e:
+        self.logger.error(f"Error sending initial data: {e}")
+```
+
+**设计意图**:
+- 新连接立即获得上下文数据
+- 限制历史数据量避免 overwhelming
+- 包含服务状态帮助客户端初始化
 
 ### 3.3 协议与消息格式
 
 #### 3.3.1 WebSocket 消息类型
 
-| 消息类型 | 方向 | 用途 |
+| 消息类型 | 方向 | 说明 |
 |---------|------|------|
-| `pose_update` | Server → Client | 姿态数据更新 |
-| `csi_update` | Server → Client | CSI 数据更新 |
-| `system_status` | Server → Client | 系统状态通知 |
-| `heartbeat` | Server → Client | 心跳包 |
-| `initial_poses` | Server → Client | 新连接初始姿态数据 |
-| `initial_csi` | Server → Client | 新连接初始 CSI 数据 |
-| `service_status` | Server → Client | 服务状态信息 |
-| `ping` | Client → Server | 客户端心跳 |
-| `pong` | Server → Client | 心跳响应 |
-| `update_config` | Client → Server | 更新订阅配置 |
+| `pose_update` | Server→Client | 姿态数据更新 |
+| `csi_update` | Server→Client | CSI数据更新 |
+| `system_status` | Server→Client | 系统状态通知 |
+| `heartbeat` | Server→Client | 心跳保活 |
+| `initial_poses` | Server→Client | 初始姿态历史 |
+| `initial_csi` | Server→Client | 初始CSI历史 |
+| `service_status` | Server→Client | 服务状态 |
 
 #### 3.3.2 消息格式示例
 
-**姿态更新消息**:
 ```json
 {
-    "type": "pose_update",
-    "timestamp": "2026-04-05T08:23:28.694943",
-    "data": {
-        "persons": [
-            {
-                "person_id": 0,
-                "confidence": 0.85,
-                "keypoints": [...],
-                "bounding_box": {...},
-                "activity": "standing"
-            }
-        ],
-        "zone_summary": {"living_room": 1}
-    }
+  "type": "pose_update",
+  "timestamp": "2026-04-05T08:27:13.688630",
+  "data": {
+    "persons": [...],
+    "confidence": 0.85
+  }
 }
 ```
-
-**心跳消息**:
-```json
-{
-    "type": "heartbeat",
-    "timestamp": "2026-04-05T08:23:28.694943",
-    "active_connections": 5
-}
-```
-
-### 3.4 配置参数
-
-`StreamService` 依赖以下配置项（来自 `Settings` 类）：
-
-| 配置项 | 默认值 | 说明 |
-|-------|-------|------|
-| `stream_buffer_size` | 100 | 循环缓冲区大小 |
-| `stream_fps` | 30 | 目标流帧率 |
-| `websocket_ping_interval` | 60 | 心跳间隔（秒） |
-| `websocket_timeout` | 300 | WebSocket 超时（秒） |
-| `enable_real_time_processing` | True | 是否启用实时处理 |
 
 ---
 
@@ -337,141 +327,119 @@ class StreamService:
 
 ```
 stream_service.py
-    │
-    ├── 被调用方 (调用 StreamService)
-    │   ├── src/api/dependencies.py:38
-    │   │   └── get_stream_service() → StreamService
-    │   ├── src/api/routers/stream.py:270, 303, 333
-    │   │   ├── get_stream_status() → stream_service.get_status()
-    │   │   ├── start_streaming() → stream_service.start()
-    │   │   └── stop_streaming() → stream_service.stop()
-    │   ├── src/api/routers/health.py:139
-    │   │   └── health_check() → stream_service.health_check()
-    │   ├── src/services/orchestrator.py:93-94, 151-152, 253-254, 308-309
-    │   │   ├── _initialize_application_services()
-    │   │   ├── _start_application_services()
-    │   │   ├── _shutdown_application_services()
-    │   │   └── reset_services()
-    │   └── src/api/websocket/pose_stream.py:39, 43
-    │       └── PoseStreamHandler.__init__() 接收 stream_service
-    │
-    ├── 调用方 (StreamService 调用)
-    │   └── FastAPI WebSocket (外部库)
-    │       └── websocket.send_text(), websocket.accept(), websocket.close()
-    │
-    └── 依赖配置
-        ├── src/config/settings.py:99-102
-        │   └── stream_fps, stream_buffer_size, websocket_ping_interval, websocket_timeout
-        └── src/config/domains.py:186-224
-            └── StreamingConfig (fps, buffer_size, ping_interval, timeout)
+│
+├── 被调用方 (上游)
+│   ├── orchestrator.py:92-95       # ServiceOrchestrator 初始化
+│   ├── orchestrator.py:150-152     # ServiceOrchestrator 启动
+│   ├── api/main.py:71-72           # FastAPI 服务初始化
+│   ├── api/main.py:125-126         # FastAPI 启动流服务
+│   ├── api/routers/stream.py:302-328 # HTTP API 控制接口
+│   └── api/websocket/pose_stream.py:38-43 # PoseStreamHandler 依赖
+│
+├── 调用方 (下游)
+│   ├── broadcast_pose_data() ◄── pose_service.py (姿态数据产出)
+│   ├── broadcast_csi_data() ◄── hardware_service.py (CSI数据产出)
+│   └── WebSocket.send_text() ──▶ 客户端浏览器/应用
+│
+└── 依赖
+    ├── Settings (settings.py:98-102)        # 流配置
+    ├── DomainConfig (domains.py:186-224)    # 域配置
+    └── WebSocket (fastapi)                  # WebSocket 对象
 ```
 
-### 4.2 关键代码路径
+### 4.2 核心文件路径
 
-#### 路径 1: 服务初始化
-```
-src/api/main.py:71
-    → get_stream_service() [src/api/dependencies.py:38]
-        → StreamService.__init__() [src/services/stream_service.py:24]
-            → StreamService.initialize() [src/services/stream_service.py:55]
-```
+| 文件 | 路径 | 关联说明 |
+|------|------|---------|
+| 目标文件 | `v1/src/services/stream_service.py` | 本研究对象 |
+| 依赖注入 | `v1/src/api/dependencies.py:37-46` | `get_stream_service()` 工厂函数 |
+| 服务编排 | `v1/src/services/orchestrator.py` | 服务生命周期管理 |
+| HTTP 路由 | `v1/src/api/routers/stream.py` | REST API 控制接口 |
+| WebSocket 路由 | `v1/src/api/websocket/pose_stream.py` | 流处理器 |
+| 连接管理器 | `v1/src/api/websocket/connection_manager.py` | 替代连接管理方案 |
+| 配置定义 | `v1/src/config/settings.py` | 流相关配置 |
+| 域配置 | `v1/src/config/domains.py` | 区域/设备配置 |
 
-#### 路径 2: WebSocket 连接建立
-```
-src/api/routers/stream.py:68-153 (websocket_pose_stream)
-    → connection_manager.connect() [src/api/websocket/connection_manager.py:125]
-    → 同时 StreamService.add_connection() 未被直接调用，由 ConnectionManager 管理
-```
+### 4.3 配置项关联
 
-**注意**: 当前代码存在设计不一致 - `StreamService` 提供了 `add_connection()` 方法但未被使用，实际连接管理由 `ConnectionManager` 处理。
-
-#### 路径 3: 数据广播
+```python
+# settings.py 中与 StreamService 相关的配置
+stream_fps: int = Field(default=30)                    # 流帧率
+stream_buffer_size: int = Field(default=100)           # 缓冲区大小
+websocket_ping_interval: int = Field(default=60)       # 心跳间隔
+websocket_timeout: int = Field(default=300)            # 连接超时（当前未直接使用）
+enable_real_time_processing: bool = Field(default=True) # 启用实时处理
 ```
-src/api/websocket/pose_stream.py:140-173 (_broadcast_pose_data)
-    → connection_manager.broadcast() [src/api/websocket/connection_manager.py:230]
-    
-# 或内部广播
-src/services/stream_service.py:121-138 (broadcast_pose_data)
-    → _broadcast_message() [src/services/stream_service.py:187-209]
-```
-
-#### 路径 4: 健康检查
-```
-src/api/routers/health.py:55-188 (health_check)
-    → stream_service.health_check() [src/services/stream_service.py:373-393]
-```
-
-### 4.3 相关文件清单
-
-| 文件路径 | 与 StreamService 的关系 |
-|---------|------------------------|
-| `v1/src/api/dependencies.py` | 依赖注入，创建 StreamService 实例 |
-| `v1/src/api/routers/stream.py` | HTTP API 路由，控制流服务启停 |
-| `v1/src/api/routers/health.py` | 健康检查端点，调用 health_check() |
-| `v1/src/api/websocket/connection_manager.py` | WebSocket 连接管理（实际使用） |
-| `v1/src/api/websocket/pose_stream.py` | 姿态流处理器，使用 stream_service |
-| `v1/src/services/orchestrator.py` | 服务编排器，管理 StreamService 生命周期 |
-| `v1/src/config/settings.py` | 配置定义（stream_buffer_size, websocket_ping_interval 等） |
-| `v1/src/config/domains.py` | 域配置（StreamingConfig） |
-| `v1/tests/integration/test_websocket_streaming.py` | WebSocket 流测试 |
-| `v1/tests/integration/test_streaming_pipeline.py` | 流管道集成测试 |
 
 ---
 
 ## 5. 依赖与外部交互
 
-### 5.1 依赖清单
+### 5.1 直接依赖
 
-#### 5.1.1 内部依赖
+| 依赖 | 类型 | 用途 |
+|------|------|------|
+| `Settings` | 配置类 | 获取流配置参数 |
+| `DomainConfig` | 配置类 | 获取区域/设备配置 |
+| `WebSocket` (FastAPI) | 第三方类 | WebSocket 连接对象 |
+| `deque` (collections) | 标准库 | 循环缓冲区实现 |
+| `numpy` | 第三方库 | CSI 数据处理 |
 
-| 依赖模块 | 用途 | 导入位置 |
-|---------|------|---------|
-| `src.config.settings.Settings` | 配置访问 | 行 15 |
-| `src.config.domains.DomainConfig` | 域配置 | 行 16 |
+### 5.2 服务间交互
 
-#### 5.1.2 外部依赖
-
-| 依赖包 | 用途 | 版本要求 |
-|-------|------|---------|
-| `fastapi.WebSocket` | WebSocket 连接类型 | FastAPI >= 0.100.0 |
-| `numpy` | CSI 数据处理 | >=1.24.0 |
-| `asyncio` | 异步任务管理 | 标准库 |
-
-### 5.2 外部交互
-
-#### 5.2.1 与 ConnectionManager 的关系
-
-当前架构中存在**职责重叠**问题：
-
-- `StreamService` 提供了连接管理方法（`add_connection`, `remove_connection`）
-- 但实际 WebSocket 连接管理由 `ConnectionManager` 处理
-- `PoseStreamHandler` 使用 `ConnectionManager` 进行广播
-
-**建议**: 统一连接管理职责，或明确分工。
-
-#### 5.2.2 与 PoseService 的交互
+#### 5.2.1 与 PoseService 的交互
 
 ```
-PoseService (姿态估计)
-    ↓ 生成姿态数据
-PoseStreamHandler (流处理器)
-    ↓ 调用 broadcast
-ConnectionManager (连接管理)
-    ↓ 分发到各客户端
-WebSocket Clients
+PoseService.process_csi_data() 
+    └── 产出姿态数据
+        └── StreamService.broadcast_pose_data() 
+            └── 推送给 WebSocket 客户端
 ```
 
-`StreamService` 的 `broadcast_pose_data()` 方法目前**未被直接调用**，实际广播由 `PoseStreamHandler` 通过 `ConnectionManager` 完成。
+#### 5.2.2 与 HardwareService 的交互
 
-### 5.3 配置依赖
+```
+HardwareService._process_collected_data()
+    └── 产出 CSI 数据
+        └── (潜在调用) StreamService.broadcast_csi_data()
+```
+
+**注意**: 当前代码中 HardwareService 并未直接调用 StreamService，而是通过 PoseStreamHandler 间接使用。
+
+#### 5.2.3 与 PoseStreamHandler 的关系
+
+`PoseStreamHandler` (`v1/src/api/websocket/pose_stream.py`) 是更高层的流处理器：
 
 ```python
-# 来自 Settings 类的配置项
-self.settings.stream_buffer_size      # 缓冲区大小
-self.settings.websocket_ping_interval # 心跳间隔
-self.settings.websocket_timeout       # 超时时间
-self.settings.stream_fps              # 流帧率
-self.settings.enable_real_time_processing  # 启用实时处理
+# pose_stream.py:35-43
+class PoseStreamHandler:
+    def __init__(
+        self,
+        connection_manager: ConnectionManager,  # 使用 ConnectionManager
+        pose_service: PoseService,
+        stream_service: StreamService           # 保留 StreamService 依赖
+    ):
+```
+
+**设计观察**: 存在两个并行的连接管理方案：
+1. `StreamService` - 内置简单连接管理
+2. `ConnectionManager` - 更复杂的专用管理器
+
+### 5.3 配置依赖详解
+
+```python
+# 来自 settings.py
+
+# 流性能配置
+stream_fps = 30                    # 控制 PoseStreamHandler 的拉取频率
+stream_buffer_size = 100           # pose_buffer 和 csi_buffer 的容量
+
+# WebSocket 保活配置
+websocket_ping_interval = 60       # _streaming_loop 的睡眠间隔
+websocket_timeout = 300            # 连接超时（当前未直接使用）
+
+# 功能开关
+enable_real_time_processing = True # 是否启动 _streaming_loop
 ```
 
 ---
@@ -480,201 +448,263 @@ self.settings.enable_real_time_processing  # 启用实时处理
 
 ### 6.1 已知风险
 
-#### 6.1.1 代码级风险
+#### 6.1.1 并发安全风险
 
-| 风险 | 严重程度 | 描述 | 位置 |
-|------|---------|------|------|
-| 方法未实现 | 中 | `shutdown()` 方法被调用但不存在 | orchestrator.py:253-254 |
-| 职责重叠 | 中 | `StreamService` 和 `ConnectionManager` 都管理连接 | 全局 |
-| 死代码 | 低 | `add_connection()`/`remove_connection()` 未被使用 | 行 88-119 |
-| 延迟计算缺失 | 低 | `average_latency_ms` 始终为 0 | 行 49 |
-| 异常处理粗糙 | 低 | 广播异常仅记录警告，无重试机制 | 行 199-202 |
+**问题**: `_broadcast_message()` 中遍历 `self.connections` 时存在并发修改风险
 
-#### 6.1.2 运行时风险
+```python
+# 当前实现 (line 194)
+for websocket in self.connections.copy():  # 复制集合
+```
 
-| 风险 | 严重程度 | 描述 |
-|------|---------|------|
-| 内存泄漏 | 中 | `connection_metadata` 字典在连接断开时可能未清理 |
-| 广播阻塞 | 高 | 同步遍历所有连接发送，单个慢连接会阻塞其他连接 |
-| 无连接限流 | 中 | 无最大连接数限制，可能导致资源耗尽 |
-| 心跳间隔固定 | 低 | 无法根据网络状况动态调整心跳频率 |
+虽然使用了 `.copy()`，但在高并发场景下：
+- 连接在迭代过程中可能被其他任务修改
+- `disconnected` 集合清理是异步的，可能延迟
+
+**风险等级**: 中
+
+#### 6.1.2 内存泄漏风险
+
+**问题**: `connection_metadata` 字典在连接异常断开时可能未清理
+
+```python
+# remove_connection (lines 107-119)
+async def remove_connection(self, websocket: WebSocket):
+    if websocket in self.connections:
+        self.connections.remove(websocket)
+        self.connection_metadata.pop(websocket, None)  # 尝试清理
+```
+
+如果 `remove_connection` 未被调用（如异常中断），元数据将残留。
+
+**风险等级**: 低
+
+#### 6.1.3 消息丢失风险
+
+**问题**: 缓冲区满时旧数据自动丢弃，无持久化机制
+
+```python
+self.pose_buffer = deque(maxlen=self.settings.stream_buffer_size)
+```
+
+对于关键应用，缓冲区溢出导致的数据丢失不可接受。
+
+**风险等级**: 中（取决于应用场景）
+
+#### 6.1.4 单点故障风险
+
+**问题**: 所有连接共享同一个广播循环，一个慢客户端可能阻塞整体
+
+```python
+# _broadcast_message 中是顺序发送
+for websocket in self.connections.copy():
+    await websocket.send_text(...)  # 阻塞直到发送完成
+```
+
+**风险等级**: 高（高并发场景）
 
 ### 6.2 边界条件
 
-#### 6.2.1 已处理的边界
-
-- **空连接列表**: `_broadcast_message()` 在 `self.connections` 为空时直接返回
-- **服务未启动**: 广播方法检查 `is_running` 标志
-- **连接异常**: 发送失败时记录并标记为断开
-- **取消任务**: `_streaming_loop()` 正确处理 `CancelledError`
-
-#### 6.2.2 未处理的边界
-
-- **消息大小限制**: 无单条消息大小限制
-- **广播超时**: 无单客户端发送超时控制
-- **缓冲区溢出**: `deque` 自动丢弃旧数据，但无告警机制
-- **并发广播**: 无广播队列，可能并发执行导致资源竞争
+| 边界条件 | 当前行为 | 潜在问题 |
+|---------|---------|---------|
+| 0 个连接 | 心跳和广播直接返回 | 资源浪费（空循环） |
+| 1000+ 连接 | 顺序遍历发送 | 延迟累积，尾部客户端体验差 |
+| 消息序列化失败 | 记录日志，标记断开 | 单个消息失败影响其他客户端 |
+| 缓冲区满 | 自动丢弃旧数据 | 历史数据不完整 |
+| 后台任务取消 | 捕获 CancelledError | 无优雅关闭保证 |
 
 ### 6.3 改进建议
 
-#### 6.3.1 架构改进
+#### 6.3.1 架构层面
 
+**建议 1: 统一连接管理方案**
+
+当前存在两个并行的连接管理实现：
+- `StreamService` 内置的简单管理
+- `ConnectionManager` 的复杂管理
+
+建议：
 ```python
-# 建议 1: 统一连接管理职责
 # 方案 A: StreamService 委托给 ConnectionManager
 class StreamService:
-    async def add_connection(self, websocket, metadata=None):
-        # 委托给 ConnectionManager
-        return await connection_manager.connect(websocket, "stream", **metadata)
-
-# 方案 B: 移除 StreamService 的连接管理，专注于数据流
-class StreamService:
-    # 移除 connections, connection_metadata 相关代码
-    # 专注于数据缓冲和广播逻辑
+    def __init__(self, settings, domain_config, connection_manager):
+        self.connection_manager = connection_manager
+        
+    async def broadcast_pose_data(self, pose_data):
+        await self.connection_manager.broadcast(...)
 ```
 
-#### 6.3.2 性能改进
+**建议 2: 引入消息队列解耦**
 
 ```python
-# 建议 2: 异步广播优化
-async def _broadcast_message(self, message: Dict[str, Any]):
-    """优化后的广播方法 - 使用 gather 并发发送"""
-    if not self.connections:
-        return
-    
-    message_json = json.dumps(message)
-    
-    # 创建发送任务
-    async def send_to(websocket):
-        try:
-            await websocket.send_text(message_json)
-            return (websocket, True, None)
-        except Exception as e:
-            return (websocket, False, e)
-    
-    # 并发发送，设置超时
-    tasks = [send_to(ws) for ws in self.connections.copy()]
-    results = await asyncio.gather(*tasks, return_exceptions=True)
-    
-    # 处理结果
-    for websocket, success, error in results:
-        if success:
-            self.stats["messages_sent"] += 1
-        else:
-            self.stats["messages_failed"] += 1
-            await self.remove_connection(websocket)
-```
-
-#### 6.3.3 功能增强
-
-```python
-# 建议 3: 添加消息队列和背压控制
+# 使用 asyncio.Queue 解耦生产和消费
 class StreamService:
-    def __init__(self, settings, domain_config):
-        # ... 现有初始化 ...
+    def __init__(self, ...):
         self.message_queue = asyncio.Queue(maxsize=1000)
-        self._broadcast_task = None
+        self.dispatch_task = None
     
     async def start(self):
-        # ... 现有启动逻辑 ...
-        self._broadcast_task = asyncio.create_task(self._broadcast_worker())
+        self.dispatch_task = asyncio.create_task(self._dispatch_loop())
     
-    async def _broadcast_worker(self):
-        """独立广播工作线程"""
+    async def broadcast_pose_data(self, pose_data):
+        await self.message_queue.put({"type": "pose", "data": pose_data})
+    
+    async def _dispatch_loop(self):
         while self.is_running:
-            try:
-                message = await asyncio.wait_for(
-                    self.message_queue.get(), 
-                    timeout=1.0
-                )
-                await self._broadcast_message(message)
-            except asyncio.TimeoutError:
-                continue
-            except asyncio.CancelledError:
-                break
-    
-    async def broadcast_pose_data(self, pose_data: Dict[str, Any]):
-        """非阻塞广播 - 放入队列"""
-        try:
-            self.message_queue.put_nowait({
-                "type": "pose_update",
-                "timestamp": datetime.now().isoformat(),
-                "data": pose_data
-            })
-        except asyncio.QueueFull:
-            self.logger.warning("Broadcast queue full, dropping message")
-            self.stats["messages_dropped"] += 1
+            message = await self.message_queue.get()
+            await self._broadcast_to_all(message)
 ```
 
-#### 6.3.4 监控增强
+#### 6.3.2 性能优化
+
+**建议 3: 并发发送优化**
 
 ```python
-# 建议 4: 实现真实的延迟计算
 async def _broadcast_message(self, message: Dict[str, Any]):
-    """带延迟统计的广播"""
     if not self.connections:
         return
     
-    start_time = time.time()
-    disconnected = set()
-    
-    for websocket in self.connections.copy():
-        send_start = time.time()
+    # 并发发送，设置超时
+    async def send_with_timeout(ws):
         try:
-            await websocket.send_text(json.dumps(message))
-            send_latency = (time.time() - send_start) * 1000
-            self._update_latency_stats(send_latency)
-            self.stats["messages_sent"] += 1
+            await asyncio.wait_for(
+                ws.send_text(json.dumps(message)),
+                timeout=5.0
+            )
+            return True, None
         except Exception as e:
-            disconnected.add(websocket)
+            return False, ws
     
-    # 清理和更新统计...
-
-def _update_latency_stats(self, latency_ms: float):
-    """更新延迟统计 - 使用滑动窗口平均"""
-    alpha = 0.1  # 平滑因子
-    self.stats["average_latency_ms"] = (
-        alpha * latency_ms + 
-        (1 - alpha) * self.stats["average_latency_ms"]
+    # 并发执行所有发送
+    results = await asyncio.gather(
+        *[send_with_timeout(ws) for ws in self.connections.copy()],
+        return_exceptions=True
     )
+    
+    # 批量清理失败连接
+    failed = [ws for success, ws in results if not success and ws]
+    for ws in failed:
+        await self.remove_connection(ws)
+```
+
+**建议 4: 分级广播策略**
+
+```python
+async def broadcast_pose_data(self, pose_data: Dict[str, Any], priority: str = "normal"):
+    """支持优先级的广播"""
+    message = {
+        "type": "pose_update",
+        "timestamp": datetime.now().isoformat(),
+        "data": pose_data,
+        "priority": priority
+    }
+    
+    if priority == "high":
+        # 高优先级：立即发送，使用独立任务
+        asyncio.create_task(self._broadcast_message(message))
+    else:
+        # 普通优先级：加入队列批量处理
+        await self.message_buffer.put(message)
+```
+
+#### 6.3.3 可靠性增强
+
+**建议 5: 添加持久化缓冲区**
+
+```python
+class PersistentBuffer:
+    """支持持久化的缓冲区"""
+    
+    def __init__(self, maxlen: int, persist_path: Optional[str] = None):
+        self.memory_buffer = deque(maxlen=maxlen)
+        self.persist_path = persist_path
+        self.wal = []  # Write-ahead log
+    
+    def append(self, item):
+        self.memory_buffer.append(item)
+        if self.persist_path:
+            self.wal.append(item)
+            if len(self.wal) >= 10:
+                self._flush_wal()
+    
+    def _flush_wal(self):
+        # 异步写入磁盘
+        pass
+```
+
+**建议 6: 连接健康检查增强**
+
+```python
+async def _connection_health_loop(self):
+    """定期检测连接健康状态"""
+    while self.is_running:
+        stale_connections = []
+        
+        for ws, meta in self.connection_metadata.items():
+            last_pong = meta.get("last_pong")
+            if last_pong and (datetime.now() - last_pong).seconds > self.settings.websocket_timeout:
+                stale_connections.append(ws)
+        
+        for ws in stale_connections:
+            await self.remove_connection(ws)
+        
+        await asyncio.sleep(30)
+```
+
+#### 6.3.4 可观测性增强
+
+**建议 7: 详细指标收集**
+
+```python
+self.stats = {
+    # 现有指标
+    "active_connections": 0,
+    "total_connections": 0,
+    "messages_sent": 0,
+    "messages_failed": 0,
+    
+    # 建议新增
+    "bytes_sent": 0,                    # 总发送字节
+    "broadcast_latency_ms": [],         # 广播延迟分布
+    "connection_duration": {},          # 连接时长统计
+    "message_types": defaultdict(int),  # 各类型消息计数
+    "peak_connections": 0,              # 峰值连接数
+}
 ```
 
 ### 6.4 测试覆盖建议
 
-基于对测试文件的分析，建议增加以下测试：
+基于对测试文件的分析 (`test_websocket_streaming.py`, `test_streaming_pipeline.py`)，建议补充：
 
-1. **并发广播测试**: 验证多客户端并发接收
-2. **内存压力测试**: 验证长时间运行的内存稳定性
-3. **断网恢复测试**: 验证连接异常后的恢复行为
-4. **大消息测试**: 验证大数据包的传输行为
-5. **背压测试**: 验证生产速度超过消费速度时的行为
+1. **压力测试**: 1000+ 并发连接场景
+2. **故障注入测试**: 网络分区、客户端异常断开
+3. **长连接稳定性测试**: 7x24 小时运行
+4. **内存泄漏测试**: 连接频繁创建/销毁场景
 
 ---
 
 ## 7. 总结
 
-`StreamService` 是 WiFi-DensePose API 中负责实时数据流的核心服务，提供了 WebSocket 连接管理、数据广播、心跳维护等基础功能。
+`StreamService` 是 WiFi-DensePose API 的核心实时数据流组件，提供了基础的 WebSocket 连接管理和数据广播功能。其设计简洁，适用于中等规模的实时数据流场景。
 
-### 7.1 当前状态评估
+**核心优势**:
+- 代码结构清晰，职责单一
+- 内置缓冲机制支持历史数据回放
+- 完善的统计和监控接口
 
-| 维度 | 评分 | 说明 |
-|------|------|------|
-| 功能完整性 | 7/10 | 基础功能完备，但部分方法未被使用 |
-| 代码质量 | 6/10 | 结构清晰，但存在职责重叠和死代码 |
-| 性能优化 | 5/10 | 同步广播可能成为瓶颈 |
-| 错误处理 | 6/10 | 基本异常捕获，但无重试机制 |
-| 可维护性 | 7/10 | 文档和类型注解良好 |
+**主要局限**:
+- 顺序广播可能成为性能瓶颈
+- 缺乏消息持久化机制
+- 与 `ConnectionManager` 存在功能重叠
 
-### 7.2 关键发现
+**演进方向**:
+- 与 `ConnectionManager` 合并统一
+- 引入消息队列解耦
+- 添加持久化层保障数据可靠性
+- 实现分级广播策略优化延迟
 
-1. **架构不一致**: `StreamService` 和 `ConnectionManager` 存在职责重叠
-2. **死代码**: `add_connection()`/`remove_connection()` 未被实际调用
-3. **性能隐患**: 同步遍历广播可能成为高并发瓶颈
-4. **监控缺失**: `average_latency_ms` 统计未实际实现
+---
 
-### 7.3 优先级建议
-
-1. **P0**: 解决 `shutdown()` 方法缺失问题（orchestrator 调用但不存在）
-2. **P1**: 明确 `StreamService` 和 `ConnectionManager` 的职责边界
-3. **P2**: 优化广播性能，考虑异步并发发送
-4. **P3**: 实现真实的延迟统计和监控指标
+*文档生成时间: 2026-04-05*
+*研究对象: v1/src/services/stream_service.py (397 lines)*
+*代码版本: WiFi-DensePose v1.0.0*

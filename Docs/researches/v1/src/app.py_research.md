@@ -1,426 +1,428 @@
 # v1/src/app.py 深度研究文档
 
-## 1. 场景与职责
+## 场景与职责
 
-### 1.1 文件定位
-`v1/src/app.py` 是 WiFi-DensePose API 的 FastAPI 应用工厂模块，承担以下核心职责：
+`v1/src/app.py` 是 WiFi-DensePose API 的 FastAPI 应用程序工厂和配置中心。它负责：
 
-- **应用生命周期管理**：通过 `lifespan` 上下文管理器控制应用启动和关闭流程
-- **中间件编排**：按正确顺序注册认证、限流、CORS、错误处理等中间件
-- **路由注册**：组织并挂载 API 路由（health、pose、stream）
-- **异常处理**：配置全局异常处理器，统一错误响应格式
-- **根端点定义**：提供 API 信息、状态、指标等元数据端点
+1. **应用生命周期管理**：通过 `lifespan` 上下文管理器控制应用启动和关闭
+2. **中间件配置**：注册认证、限流、CORS、错误处理等中间件
+3. **路由注册**：组织并挂载 API 路由
+4. **异常处理**：设置全局异常处理器
+5. **根端点定义**：提供 API 信息和状态端点
 
-### 1.2 使用场景
-1. **生产部署**：`uvicorn src.app:app --host 0.0.0.0 --port 8000`
-2. **开发调试**：通过 `get_app()` 工厂函数创建应用实例
-3. **测试环境**：创建配置化的应用实例进行集成测试
-4. **CLI 启动**：`wifi-densepose start` 命令内部调用
+该文件是应用的中央配置枢纽，协调所有组件的集成。
 
----
+## 功能点目的
 
-## 2. 功能点目的
+### 1. 应用生命周期管理（Lifespan）
+`lifespan` 是一个异步上下文管理器，管理应用的完整生命周期：
 
-### 2.1 生命周期管理 (行 27-59)
+**启动阶段**：
+- 获取 ServiceOrchestrator 实例
+- 启动 WebSocket 连接管理器
+- 启动所有服务（硬件、姿态估计、流处理等）
+
+**关闭阶段**：
+- 关闭连接管理器
+- 关闭编排器中的所有服务
+- 资源清理
+
+### 2. 应用工厂（create_app）
+创建并配置 FastAPI 应用实例：
+
+**配置项**：
+- 标题、版本、描述（用于 OpenAPI 文档）
+- 文档端点（开发环境启用，生产环境禁用）
+- 生命周期管理器
+
+**状态存储**：
+- `app.state.orchestrator`：服务编排器
+- `app.state.settings`：应用配置
+
+### 3. 中间件配置（setup_middleware）
+按逆序添加中间件（后添加的先执行）：
+
+| 中间件 | 条件 | 功能 |
+|--------|------|------|
+| RateLimitMiddleware | `enable_rate_limiting=True` | 请求限流 |
+| AuthenticationMiddleware | `enable_authentication=True` | JWT 认证 |
+| CORSMiddleware | `cors_enabled=True` | 跨域支持 |
+| TrustedHostMiddleware | `is_production=True` | 主机验证 |
+
+### 4. 异常处理（setup_exception_handlers）
+注册三类异常处理器：
+
+1. **HTTPException**：标准 HTTP 错误（4xx/5xx）
+2. **RequestValidationError**：请求参数验证失败（422）
+3. **通用 Exception**：未捕获的服务器错误（500）
+
+### 5. 路由配置（setup_routers）
+挂载 API 路由：
+
+| 路由 | 前缀 | 标签 | 功能 |
+|------|------|------|------|
+| health | `/health` | Health | 健康检查 |
+| pose | `/api/v1/pose` | Pose Estimation | 姿态估计 API |
+| stream | `/api/v1/stream` | Streaming | 流处理 API |
+
+### 6. 根端点（setup_root_endpoints）
+
+**`GET /`**：API 基本信息
+- 应用名称、版本、环境
+- 功能开关状态（认证、限流、WebSocket、实时处理）
+
+**`GET /api/v1/info`**：详细信息
+- API 元数据
+- 服务信息（通过 orchestrator）
+- 功能开关和限制配置
+
+**`GET /api/v1/status`**：运行状态
+- API 健康状态
+- 各服务状态
+- WebSocket 连接统计
+
+**`GET /api/v1/metrics`**：指标数据（可选）
+- 连接指标
+- 服务指标
+
+**开发端点**（仅开发环境）：
+- `GET /api/v1/dev/config`：配置查看（敏感信息脱敏）
+- `POST /api/v1/dev/reset`：服务重置
+
+## 具体技术实现
+
+### 关键流程
+
+#### 1. 应用创建流程
 ```python
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Application lifespan manager."""
-    logger.info("Starting WiFi-DensePose API...")
-    try:
-        orchestrator: ServiceOrchestrator = app.state.orchestrator
-        await connection_manager.start()
-        await orchestrator.start()
-        yield
-    finally:
-        await connection_manager.shutdown()
-        await app.state.orchestrator.shutdown()
-```
-
-**目的**：
-- 确保服务按正确顺序启动（连接管理器 → 服务编排器）
-- 保证优雅关闭，即使启动失败也能执行清理
-- 支持异步初始化操作（数据库连接、硬件初始化等）
-
-### 2.2 应用工厂模式 (行 61-91)
-```python
-def create_app(settings: Settings, orchestrator: ServiceOrchestrator) -> FastAPI:
-    """Create and configure FastAPI application."""
-    app = FastAPI(
-        title=settings.app_name,
-        version=settings.version,
-        lifespan=lifespan
-    )
+def create_app(settings, orchestrator):
+    # 1. 创建 FastAPI 实例
+    app = FastAPI(..., lifespan=lifespan)
+    
+    # 2. 存储状态
     app.state.orchestrator = orchestrator
     app.state.settings = settings
+    
+    # 3. 配置中间件（逆序添加）
     setup_middleware(app, settings)
+    
+    # 4. 配置异常处理
     setup_exception_handlers(app)
+    
+    # 5. 注册路由
     setup_routers(app, settings)
+    
+    # 6. 设置根端点
     setup_root_endpoints(app, settings)
+    
     return app
 ```
 
-**目的**：
-- 支持依赖注入，便于测试时 mock 依赖
-- 根据配置动态调整应用行为（如生产环境禁用文档）
-- 分离关注点，每个 setup 函数负责单一职责
-
-### 2.3 中间件配置 (行 94-120)
-**中间件执行顺序**（FastAPI 中后添加的先执行）：
-1. `TrustedHostMiddleware` - 生产环境主机验证（最先执行）
-2. `CORSMiddleware` - 跨域处理
-3. `AuthenticationMiddleware` - JWT 认证
-4. `RateLimitMiddleware` - 请求限流（最后执行，最先接触请求）
-
-**目的**：
-- 安全层在外，业务层在内
-- 限流在认证之后，支持按用户身份差异化限流
-
-### 2.4 全局异常处理 (行 123-172)
-**处理的异常类型**：
-- `StarletteHTTPException` - HTTP 异常（4xx, 5xx）
-- `RequestValidationError` - 请求参数验证失败
-- `Exception` - 未捕获的通用异常
-
-**统一响应格式**：
-```json
-{
-  "error": {
-    "code": 500,
-    "message": "Internal server error",
-    "type": "internal_error",
-    "path": "/api/v1/pose"
-  }
-}
-```
-
-### 2.5 根端点 (行 199-323)
-| 端点 | 功能 | 环境限制 |
-|------|------|----------|
-| `GET /` | API 基本信息 | 无 |
-| `GET /api/v1/info` | 详细服务信息 | 无 |
-| `GET /api/v1/status` | 实时状态检查 | 无 |
-| `GET /api/v1/metrics` | 性能指标 | 需启用 metrics |
-| `GET /api/v1/dev/config` | 配置查看 | 仅开发环境 |
-| `POST /api/v1/dev/reset` | 服务重置 | 仅开发环境 |
-
----
-
-## 3. 具体技术实现
-
-### 3.1 生命周期上下文管理器
+#### 2. 生命周期管理流程
 ```python
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup
-    orchestrator: ServiceOrchestrator = app.state.orchestrator
+    # ===== 启动阶段 =====
+    logger.info("Starting WiFi-DensePose API...")
+    
+    # 获取编排器
+    orchestrator = app.state.orchestrator
+    
+    # 启动连接管理器
     await connection_manager.start()
+    
+    # 启动所有服务
     await orchestrator.start()
+    
+    logger.info("WiFi-DensePose API started successfully")
     
     yield  # 应用运行期间
     
-    # Shutdown
+    # ===== 关闭阶段 =====
+    logger.info("Shutting down WiFi-DensePose API...")
+    
+    # 关闭连接管理器
     await connection_manager.shutdown()
+    
+    # 关闭编排器
     if hasattr(app.state, 'orchestrator'):
         await app.state.orchestrator.shutdown()
+    
+    logger.info("WiFi-DensePose API shutdown complete")
 ```
 
-**技术细节**：
-- 使用 `asynccontextmanager` 确保异步资源正确释放
-- `yield` 前后分别是启动和关闭逻辑
-- 异常处理确保即使启动失败也执行清理
-
-### 3.2 中间件注册顺序
-```python
-def setup_middleware(app: FastAPI, settings: Settings):
-    # 后添加的中间件先执行（洋葱模型）
-    
-    # 4. 最外层：限流（最先接触请求）
-    if settings.enable_rate_limiting:
-        app.add_middleware(RateLimitMiddleware, settings=settings)
-    
-    # 3. 认证层
-    if settings.enable_authentication:
-        app.add_middleware(AuthenticationMiddleware, settings=settings)
-    
-    # 2. CORS 层
-    if settings.cors_enabled:
-        app.add_middleware(CORSMiddleware, ...)
-    
-    # 1. 最内层：主机验证（最后执行，最先返回响应）
-    if settings.is_production:
-        app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+#### 3. 中间件执行顺序
+```
+请求 → TrustedHostMiddleware → CORSMiddleware → AuthenticationMiddleware → RateLimitMiddleware → 路由处理
 ```
 
-### 3.3 异常处理标准化
+注意：FastAPI 中间件是"洋葱模型"，后添加的中间件先处理请求、后处理响应。
+
+#### 4. 异常处理流程
 ```python
-@app.exception_handler(StarletteHTTPException)
-async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+@app.exception_handler(Exception)
+async def general_exception_handler(request: Request, exc: Exception):
+    # 1. 记录错误日志（带堆栈）
+    logger.error(f"Unhandled exception: {exc}", exc_info=True)
+    
+    # 2. 返回标准化错误响应
     return JSONResponse(
-        status_code=exc.status_code,
+        status_code=500,
         content={
             "error": {
-                "code": exc.status_code,
-                "message": exc.detail,
-                "type": "http_error",
+                "code": 500,
+                "message": "Internal server error",
+                "type": "internal_error",
                 "path": str(request.url.path)
             }
         }
     )
 ```
 
-### 3.4 开发端点安全配置
-```python
-if settings.is_development and settings.enable_test_endpoints:
-    @app.get(f"{settings.api_prefix}/dev/config")
-    async def dev_config():
-        # 敏感信息脱敏
-        _sensitive = {"secret", "password", "token", "key", "credential", "auth"}
-        sanitized = {
-            k: "***REDACTED***" if any(s in k.lower() for s in _sensitive) else v
-            for k, v in raw.items()
-        }
+### 数据结构
+
+**错误响应结构**：
+```json
+{
+  "error": {
+    "code": 422,
+    "message": "Validation error",
+    "type": "validation_error",
+    "path": "/api/v1/pose",
+    "details": [...]
+  }
+}
 ```
 
-**安全考量**：
-- 仅在开发环境启用
-- 自动识别并脱敏敏感字段
-- 不暴露原始环境变量
+**API 信息响应结构**：
+```json
+{
+  "api": {
+    "name": "WiFi-DensePose API",
+    "version": "1.1.0",
+    "environment": "development",
+    "prefix": "/api/v1"
+  },
+  "services": {...},
+  "features": {
+    "authentication": true,
+    "rate_limiting": true,
+    "websockets": true,
+    "real_time_processing": true,
+    "historical_data": true
+  },
+  "limits": {
+    "rate_limit_requests": 100,
+    "rate_limit_window": 3600
+  }
+}
+```
 
----
+## 关键代码路径与文件引用
 
-## 4. 关键代码路径与文件引用
-
-### 4.1 依赖关系图
+### 导入依赖
 ```
 v1/src/app.py
-├── src.config.settings → v1/src/config/settings.py
-│   └── Settings 类，应用配置
-├── src.services.orchestrator → v1/src/services/orchestrator.py
-│   └── ServiceOrchestrator，服务生命周期管理
-├── src.middleware.auth → v1/src/middleware/auth.py
-│   └── AuthenticationMiddleware
-├── src.middleware.rate_limit → v1/src/middleware/rate_limit.py
-│   └── RateLimitMiddleware
-├── src.middleware.error_handler → v1/src/middleware/error_handler.py
-│   └── ErrorHandlingMiddleware
-├── src.api.routers.pose → v1/src/api/routers/pose.py
-│   └── 姿态估计 API 路由
-├── src.api.routers.stream → v1/src/api/routers/stream.py
-│   └── 流式数据 API 路由
-├── src.api.routers.health → v1/src/api/routers/health.py
-│   └── 健康检查 API 路由
-└── src.api.websocket.connection_manager → v1/src/api/websocket/connection_manager.py
-    └── WebSocket 连接管理
+├── src.config.settings → Settings
+├── src.services.orchestrator → ServiceOrchestrator
+├── src.middleware.auth → AuthenticationMiddleware
+├── src.middleware.rate_limit → RateLimitMiddleware
+├── src.middleware.error_handler → ErrorHandlingMiddleware
+├── src.api.routers.pose → pose router
+├── src.api.routers.stream → stream router
+├── src.api.routers.health → health router
+└── src.api.websocket.connection_manager → connection_manager
 ```
 
-### 4.2 调用时序图
+### 被调用场景
+1. **Uvicorn 启动**：`uvicorn src.app:app`
+2. **CLI 启动**：`wifi-densepose start`
+3. **测试**：pytest 创建测试客户端时
+4. **模块执行**：`python -m src`
+
+### 调用关系
 ```
-启动流程：
-  uvicorn → app = get_app()
-    → create_app(settings, orchestrator)
-      → FastAPI(lifespan=lifespan)
-      → setup_middleware()
-      → setup_exception_handlers()
-      → setup_routers()
-      → setup_root_endpoints()
-  uvicorn → lifespan startup
-    → connection_manager.start()
-    → orchestrator.start()
-
-关闭流程：
-  信号触发 → lifespan shutdown
-    → connection_manager.shutdown()
-    → orchestrator.shutdown()
+main.py
+  └── create_app(settings, orchestrator)
+        ├── lifespan() [上下文管理器]
+        │     ├── connection_manager.start()
+        │     └── orchestrator.start()
+        ├── setup_middleware()
+        │     ├── RateLimitMiddleware
+        │     ├── AuthenticationMiddleware
+        │     ├── CORSMiddleware
+        │     └── TrustedHostMiddleware
+        ├── setup_exception_handlers()
+        ├── setup_routers()
+        │     ├── health.router
+        │     ├── pose.router
+        │     └── stream.router
+        └── setup_root_endpoints()
+              ├── GET /
+              ├── GET /api/v1/info
+              ├── GET /api/v1/status
+              └── GET /api/v1/metrics
 ```
 
-### 4.3 配置驱动的条件功能
-| 配置项 | 功能影响 |
-|--------|----------|
-| `is_production` | 禁用文档端点、启用主机验证 |
-| `enable_rate_limiting` | 注册限流中间件 |
-| `enable_authentication` | 注册认证中间件 |
-| `cors_enabled` | 注册 CORS 中间件 |
-| `metrics_enabled` | 注册指标端点 |
-| `is_development` + `enable_test_endpoints` | 注册开发调试端点 |
+## 依赖与外部交互
 
----
+### 内部依赖
+| 模块 | 用途 | 生命周期 |
+|------|------|----------|
+| ServiceOrchestrator | 服务生命周期管理 | 贯穿应用全程 |
+| connection_manager | WebSocket 连接管理 | 启动/关闭时 |
+| AuthenticationMiddleware | 请求认证 | 每个请求 |
+| RateLimitMiddleware | 请求限流 | 每个请求 |
+| ErrorHandlingMiddleware | 错误处理 | 每个请求 |
 
-## 5. 依赖与外部交互
-
-### 5.1 直接依赖
-| 依赖 | 用途 |
+### FastAPI 集成
+| 组件 | 用途 |
 |------|------|
-| `fastapi` | Web 框架核心 |
-| `fastapi.middleware.cors` | 跨域处理 |
-| `fastapi.middleware.trustedhost` | 主机验证 |
-| `fastapi.exceptions` | 异常处理 |
-| `starlette.exceptions` | 底层 HTTP 异常 |
+| FastAPI | Web 框架核心 |
+| CORSMiddleware | 跨域资源共享 |
+| TrustedHostMiddleware | 主机头验证 |
+| RequestValidationError | 请求验证异常 |
+| JSONResponse | JSON 响应封装 |
 
-### 5.2 内部模块依赖
-- **配置层**：`src.config.settings`
-- **服务层**：`src.services.orchestrator`
-- **中间件层**：`src.middleware.*`
-- **API 层**：`src.api.routers.*`, `src.api.websocket.*`
+### 外部库
+| 库 | 用途 |
+|----|------|
+| fastapi | Web 框架 |
+| starlette | ASGI 工具集 |
 
-### 5.3 外部交互
-- **uvicorn**：ASGI 服务器运行应用
-- **ServiceOrchestrator**：管理服务生命周期
-- **ConnectionManager**：管理 WebSocket 连接
+## 风险、边界与改进建议
 
----
+### 风险点
 
-## 6. 风险、边界与改进建议
+1. **生命周期异常处理**
+   ```python
+   # 当前：异常会传播，可能导致部分服务未关闭
+   try:
+       await orchestrator.start()
+   except Exception as e:
+       logger.error(f"Failed to start: {e}")
+       raise  # 异常传播，但关闭逻辑在 finally 中
+   ```
+   **建议**：确保即使启动失败也能执行清理
 
-### 6.1 已知风险
+2. **中间件顺序依赖**
+   - 认证中间件必须在限流之前执行（需要用户信息）
+   - 顺序错误会导致限流无法区分用户
+   
+3. **状态管理风险**
+   - `app.state` 是动态属性，拼写错误不会报错
+   - 建议：使用类型化的状态管理
 
-#### 风险 1：中间件顺序敏感
-**描述**：中间件注册顺序错误会导致安全或功能问题。
+4. **开发端点暴露风险**
+   ```python
+   if settings.is_development and settings.enable_test_endpoints:
+       @app.get("/api/v1/dev/config")  # 可能暴露敏感配置
+   ```
+   **缓解**：已做敏感信息脱敏处理
 
-**示例**：
-```python
-# 错误顺序：CORS 在认证之后
-app.add_middleware(AuthenticationMiddleware)  # 先添加，后执行
-app.add_middleware(CORSMiddleware)  # 后添加，先执行
-# 结果：预检请求被认证中间件拦截
-```
+### 边界条件
 
-**缓解**：
-- 代码注释明确说明顺序逻辑
-- 集成测试验证中间件行为
+1. **编排器未初始化**
+   ```python
+   orchestrator: ServiceOrchestrator = app.state.orchestrator
+   # 如果 orchestrator 为 None，会抛出 AttributeError
+   ```
 
-#### 风险 2：生命周期异常处理
-**描述**：启动失败时 `finally` 块可能访问未初始化的属性。
+2. **连接管理器启动失败**
+   - WebSocket 端口被占用
+   - 会导致整个应用启动失败
 
-**代码**：
-```python
-# 当前实现（行 49-58）
-finally:
-    await connection_manager.shutdown()  # 即使启动失败也执行
-    if hasattr(app.state, 'orchestrator'):  # 防御性检查
-        await app.state.orchestrator.shutdown()
-```
+3. **生产环境文档暴露**
+   ```python
+   docs_url=settings.docs_url if not settings.is_production else None
+   # 已通过环境判断禁用，但配置错误可能暴露
+   ```
 
-**问题**：`connection_manager` 可能未完全初始化
+### 改进建议
 
-#### 风险 3：开发端点暴露
-**描述**：配置错误可能导致开发端点在生产环境暴露。
+1. **类型安全的状态管理**
+   ```python
+   from typing import TypedDict
+   
+   class AppState(TypedDict):
+       orchestrator: ServiceOrchestrator
+       settings: Settings
+   
+   # 使用类型检查确保状态完整性
+   def get_state(app: FastAPI) -> AppState:
+       return app.state  # type: ignore
+   ```
 
-### 6.2 边界条件
+2. **健康检查端点增强**
+   ```python
+   @app.get("/health/ready")
+   async def readiness_check():
+       """Kubernetes 风格的就绪检查"""
+       checks = {
+           "database": await check_database(),
+           "redis": await check_redis(),
+           "services": await orchestrator.health_check()
+       }
+       ready = all(checks.values())
+       return {"ready": ready, "checks": checks}
+   
+   @app.get("/health/live")
+   async def liveness_check():
+       """Kubernetes 风格的存活检查"""
+       return {"alive": True}
+   ```
 
-| 场景 | 行为 |
-|------|------|
-| 启动时 orchestrator 为 None | `lifespan` 中抛出 AttributeError |
-| 关闭时连接已断开 | `connection_manager.shutdown()` 静默处理 |
-| 中间件初始化失败 | 应用启动失败，抛出异常 |
-| 路由注册冲突 | FastAPI 自动处理，后注册优先 |
+3. **中间件配置验证**
+   ```python
+   def validate_middleware_order(app: FastAPI):
+       """验证中间件顺序是否正确"""
+       # 确保认证在限流之前
+       pass
+   ```
 
-### 6.3 改进建议
+4. **优雅降级策略**
+   ```python
+   async def lifespan(app: FastAPI):
+       # 启动阶段允许部分服务失败
+       startup_errors = []
+       
+       try:
+           await connection_manager.start()
+       except Exception as e:
+           startup_errors.append(f"WebSocket: {e}")
+           logger.warning(f"WebSocket unavailable: {e}")
+       
+       try:
+           await orchestrator.start()
+       except Exception as e:
+           startup_errors.append(f"Services: {e}")
+           logger.error(f"Service startup failed: {e}")
+           raise
+       
+       if startup_errors:
+           logger.warning(f"Partial startup with errors: {startup_errors}")
+       
+       yield
+       
+       # 关闭阶段...
+   ```
 
-#### 建议 1：强化生命周期异常处理
-```python
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    startup_errors = []
-    
-    try:
-        orchestrator = getattr(app.state, 'orchestrator', None)
-        if orchestrator is None:
-            raise RuntimeError("Orchestrator not configured in app.state")
-        
-        await connection_manager.start()
-        await orchestrator.start()
-        
-    except Exception as e:
-        logger.error(f"Startup failed: {e}")
-        # 清理已启动的资源
-        await connection_manager.shutdown()
-        raise  # 阻止应用启动
-    
-    yield
-    
-    # 关闭逻辑保持不变
-```
+5. **配置热重载支持**
+   ```python
+   @app.post("/api/v1/admin/reload-config")
+   async def reload_config():
+       """运行时重载配置（管理员权限）"""
+       # 重新加载 settings
+       # 通知 orchestrator 更新配置
+       pass
+   ```
 
-#### 建议 2：中间件顺序验证
-```python
-def setup_middleware(app: FastAPI, settings: Settings):
-    middleware_stack = []
-    
-    if settings.enable_rate_limiting:
-        middleware_stack.append(("rate_limit", RateLimitMiddleware))
-    if settings.enable_authentication:
-        middleware_stack.append(("auth", AuthenticationMiddleware))
-    
-    # 验证顺序
-    expected_order = ["auth", "rate_limit"]  # 执行顺序
-    actual_order = [name for name, _ in middleware_stack]
-    if actual_order != expected_order:
-        logger.warning(f"Middleware order may be incorrect: {actual_order}")
-```
-
-#### 建议 3：健康检查端点增强
-```python
-@app.get(f"{settings.api_prefix}/status")
-async def api_status(request: Request):
-    # 添加超时控制
-    try:
-        status = await asyncio.wait_for(
-            _get_status_internal(request),
-            timeout=5.0
-        )
-        return status
-    except asyncio.TimeoutError:
-        return {
-            "api": {"status": "degraded", "error": "Status check timeout"}
-        }
-```
-
-#### 建议 4：配置验证
-```python
-def create_app(settings: Settings, orchestrator: ServiceOrchestrator) -> FastAPI:
-    # 前置验证
-    if settings.is_production and settings.enable_test_endpoints:
-        logger.warning("Test endpoints enabled in production!")
-    
-    if not settings.secret_key or settings.secret_key == "change-me":
-        if settings.is_production:
-            raise ValueError("Secret key must be configured for production")
-    
-    # 原有逻辑...
-```
-
-#### 建议 5：指标端点标准化
-```python
-# 当前返回自定义格式
-# 建议支持 Prometheus 格式
-@app.get(f"{settings.api_prefix}/metrics")
-async def api_metrics(request: Request):
-    if request.headers.get("Accept") == "text/plain":
-        # Prometheus 格式
-        return PlainTextResponse(generate_prometheus_metrics())
-    # 默认 JSON 格式
-    return await get_json_metrics(request)
-```
-
-### 6.4 测试建议
-1. **生命周期测试**：验证启动失败时的清理行为
-2. **中间件集成测试**：验证中间件执行顺序
-3. **异常处理测试**：验证各类异常的正确响应格式
-4. **配置组合测试**：测试不同配置组合下的应用行为
-5. **并发启动测试**：验证多 worker 启动时的资源竞争
-
----
-
-## 7. 总结
-
-`v1/src/app.py` 是 WiFi-DensePose API 的核心应用工厂，采用现代化的 FastAPI 生命周期管理和依赖注入模式。其设计亮点包括：
-
-1. **清晰的关注点分离**：工厂函数、中间件配置、路由注册各司其职
-2. **配置驱动的行为**：通过 Settings 对象动态调整应用特性
-3. **防御性编程**：异常处理和边界条件检查完善
-
-主要改进方向：
-- 强化启动失败处理
-- 中间件顺序验证
-- 监控指标标准化（Prometheus）
+6. **OpenAPI 文档安全**
+   ```python
+   # 添加文档访问认证
+   def custom_docs_url():
+       if settings.is_production:
+           # 生产环境需要认证才能访问文档
+           return "/docs" if is_authenticated() else None
+       return "/docs"
+   ```
