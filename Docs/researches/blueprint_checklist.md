@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:27:35 +0800
+Generated at: 2026-04-05 08:27:40 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1129,7 +1129,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/scripts/validate-deployment.sh
 - [x] [FILE] v1/scripts/validate-integration.sh
 - [x] [FILE] v1/setup.py
-- [ ] [FILE] v1/src/__init__.py
+- [x] [FILE] v1/src/__init__.py
 - [x] [FILE] v1/src/api/__init__.py
 - [x] [FILE] v1/src/api/dependencies.py
 - [x] [FILE] v1/src/api/main.py
@@ -1143,8 +1143,8 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/src/api/websocket/__init__.py
 - [x] [FILE] v1/src/api/websocket/connection_manager.py
 - [x] [FILE] v1/src/api/websocket/pose_stream.py
-- [ ] [FILE] v1/src/app.py
-- [ ] [FILE] v1/src/cli.py
+- [x] [FILE] v1/src/app.py
+- [x] [FILE] v1/src/cli.py
 - [x] [FILE] v1/src/commands/start.py
 - [x] [FILE] v1/src/commands/status.py
 - [x] [FILE] v1/src/commands/stop.py
@@ -1169,7 +1169,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/src/middleware/auth.py
 - [x] [FILE] v1/src/middleware/cors.py
 - [x] [FILE] v1/src/middleware/error_handler.py
-- [ ] [FILE] v1/src/middleware/rate_limit.py
+- [x] [FILE] v1/src/middleware/rate_limit.py
 - [x] [FILE] v1/src/models/__init__.py
 - [x] [FILE] v1/src/models/densepose_head.py
 - [x] [FILE] v1/src/models/modality_translation.py
@@ -1180,13 +1180,13 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/src/sensing/mac_wifi.swift
 - [x] [FILE] v1/src/sensing/rssi_collector.py
 - [x] [FILE] v1/src/sensing/ws_server.py
-- [ ] [FILE] v1/src/services/__init__.py
-- [ ] [FILE] v1/src/services/hardware_service.py
-- [ ] [FILE] v1/src/services/health_check.py
+- [x] [FILE] v1/src/services/__init__.py
+- [x] [FILE] v1/src/services/hardware_service.py
+- [x] [FILE] v1/src/services/health_check.py
 - [ ] [FILE] v1/src/services/metrics.py
 - [ ] [FILE] v1/src/services/orchestrator.py
 - [ ] [FILE] v1/src/services/pose_service.py
-- [ ] [FILE] v1/src/services/stream_service.py
+- [x] [FILE] v1/src/services/stream_service.py
 - [ ] [FILE] v1/src/tasks/backup.py
 - [ ] [FILE] v1/src/tasks/cleanup.py
 - [ ] [FILE] v1/src/tasks/monitoring.py

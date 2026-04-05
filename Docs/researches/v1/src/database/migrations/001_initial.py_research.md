@@ -2,150 +2,276 @@
 
 ## 场景与职责
 
-`001_initial.py` 是 WiFi-DensePose API 项目的初始数据库迁移脚本，基于 Alembic 迁移框架实现。该文件负责创建项目所需的完整数据库 Schema，包括 6 个核心数据表、索引、约束、触发器以及初始种子数据。
+`001_initial.py` 是 WiFi-DensePose API 项目的**初始数据库迁移脚本**，基于 Alembic 迁移框架实现。该文件负责：
 
-**核心职责：**
-1. 定义并创建所有数据库表结构（devices, sessions, csi_data, pose_detections, system_metrics, audit_logs）
-2. 建立表之间的外键关系和参照完整性约束
-3. 创建性能优化索引
-4. 设置数据库级触发器（自动更新 updated_at 字段）
-5. 插入初始演示数据（Demo Router、Demo Session、系统指标、审计日志）
-6. 提供 downgrade 能力用于回滚迁移
+1. **数据库 Schema 初始化**：创建项目所需的全部核心数据表
+2. **Schema 版本管理**：作为迁移链的起点（`down_revision = None`），为后续增量迁移奠定基础
+3. **约束与索引定义**：建立数据完整性约束和查询优化索引
+4. **初始数据填充**：插入演示设备和会话数据，以及系统指标和审计日志的初始记录
+5. **自动化触发器**：实现 `updated_at` 字段的自动更新机制
 
-**业务场景：**
-- 新项目首次部署时初始化数据库
-- 开发环境快速搭建
-- 测试环境数据重置
-- CI/CD 流水线中的数据库准备
+该迁移文件在以下场景被调用：
+- 新环境首次部署时执行 `alembic upgrade head` 或 `cli db init`
+- 开发环境数据库重建
+- 测试环境初始化
+- CI/CD 流水线中的数据库准备阶段
 
 ---
 
 ## 功能点目的
 
-### 1. 设备管理表（devices）
+### 1. 核心数据表创建（6个表）
 
-**目的：** 存储 WiFi 路由器和传感器设备信息
+| 表名 | 业务目的 | 关键特征 |
+|------|----------|----------|
+| `devices` | WiFi 设备（路由器/传感器）管理 | MAC 地址唯一约束、3D 坐标支持、能力标签数组 |
+| `sessions` | 数据采集会话追踪 | 外键关联设备、帧处理统计、会话生命周期管理 |
+| `csi_data` | CSI（信道状态信息）原始数据存储 | 纳秒级时间戳、振幅/相位数组、处理状态机 |
+| `pose_detections` | 人体姿态检测结果 | 关键点 JSON、置信度评分、处理性能指标 |
+| `system_metrics` | 系统监控指标 | 指标类型分类（counter/gauge/histogram）、标签系统 |
+| `audit_logs` | 审计日志追踪 | 状态变更前后快照、用户行为追踪、合规支持 |
 
-**核心字段：**
-- `id`: UUID 主键，使用 PostgreSQL 的 `gen_random_uuid()` 生成
-- `mac_address`: 设备 MAC 地址，唯一约束，格式验证
-- `device_type`: 设备类型（router, sensor 等）
-- `status`: 设备状态（active/inactive/maintenance/error），Check 约束
-- `coordinates_x/y/z`: 3D 空间坐标，支持位置追踪
-- `capabilities`: 设备能力数组（如 wifi6, csi, beamforming）
-- `config`: JSON 配置存储，灵活扩展
+### 2. 索引策略
 
-### 2. 会话表（sessions）
+每个表都配置了针对性索引以优化查询性能：
+- **devices**: `mac_address`, `status`, `device_type` - 支持设备查找和状态筛选
+- **sessions**: `device_id`, `status`, `started_at` - 支持会话查询和时间范围筛选
+- **csi_data**: `device_id`, `session_id`, `timestamp_ns`, `sequence_number`, `processing_status` - 支持时间序列数据查询和处理状态跟踪
+- **pose_detections**: `session_id`, `timestamp_ns`, `frame_number`, `person_count` - 支持视频帧查询和人员统计
+- **system_metrics**: `metric_name`, `metric_type`, `created_at`, `source`, `component` - 支持指标聚合和来源分析
+- **audit_logs**: `event_type`, `user_id`, `(resource_type, resource_id)`, `created_at`, `success` - 支持审计查询和合规报告
 
-**目的：** 跟踪数据采集会话的生命周期
+### 3. 数据完整性约束
 
-**核心字段：**
-- `device_id`: 外键关联 devices 表
-- `started_at/ended_at`: 会话起止时间
-- `duration_seconds`: 会话持续时间
-- `status`: 会话状态（active/completed/failed/cancelled）
-- `total_frames/processed_frames/error_count`: 帧处理统计
+**Check 约束**确保业务规则：
+- 状态枚举约束：`status IN ('active', 'inactive', ...)`
+- 数值范围约束：`confidence >= 0 AND confidence <= 1`
+- 正数约束：`total_frames >= 0`, `frequency > 0`
+- 唯一性约束：`(device_id, sequence_number, timestamp_ns)` 防止 CSI 数据重复
 
-### 3. CSI 数据表（csi_data）
+### 4. 自动化机制
 
-**目的：** 存储 Channel State Information（信道状态信息）原始数据
+**updated_at 触发器**：
+```sql
+CREATE TRIGGER update_{table}_updated_at
+    BEFORE UPDATE ON {table}
+    FOR EACH ROW
+    EXECUTE FUNCTION update_updated_at_column();
+```
 
-**核心字段：**
-- `sequence_number`: 数据包序列号，用于排序和去重
-- `timestamp_ns`: 纳秒级时间戳，高精度时序分析
-- `amplitude/phase`: CSI 幅度和相位数据数组
-- `frequency/bandwidth`: 频率和带宽（MHz）
-- `rssi/snr/noise_floor`: 信号质量指标
-- `tx_antenna/rx_antenna`: 天线配置
-- `num_subcarriers`: 子载波数量
-- `processing_status`: 处理状态（pending/processing/completed/failed）
-- `quality_score/is_valid`: 数据质量评估
+该触发器确保所有表的 `updated_at` 字段在记录更新时自动刷新为当前时间。
 
-**唯一约束：** `uq_csi_device_seq_time` - 确保同一设备同一时间戳只有一个 CSI 记录
+### 5. 初始数据种子
 
-### 4. 姿态检测结果表（pose_detections）
-
-**目的：** 存储 DensePose 姿态估计结果
-
-**核心字段：**
-- `frame_number/timestamp_ns`: 帧编号和时间戳
-- `session_id`: 外键关联 sessions 表
-- `person_count`: 检测到的人数
-- `keypoints`: JSON 格式关键点数据（人体骨骼关键点）
-- `bounding_boxes`: JSON 格式边界框
-- `detection_confidence/pose_confidence/overall_confidence`: 多级置信度评分（0-1 范围）
-- `processing_time_ms`: 处理耗时
-- `model_version/algorithm`: 模型版本和算法标识
-
-### 5. 系统指标表（system_metrics）
-
-**目的：** 存储运行时监控指标
-
-**核心字段：**
-- `metric_name/metric_type`: 指标名称和类型（counter/gauge/histogram）
-- `value/unit`: 指标值和单位
-- `labels/tags`: 标签和分类
-- `source/component`: 指标来源和组件
-
-### 6. 审计日志表（audit_logs）
-
-**目的：** 记录系统事件和用户操作
-
-**核心字段：**
-- `event_type/event_name`: 事件类型和名称
-- `user_id/session_id`: 用户和会话标识
-- `ip_address/user_agent`: 客户端信息
-- `resource_type/resource_id`: 被操作资源
-- `before_state/after_state/changes`: 状态变更追踪
-- `success/error_message`: 操作结果
+- **演示设备**: `Demo Router` (MAC: 00:11:22:33:44:55)，包含完整配置示例
+- **演示会话**: 关联到演示设备，展示会话数据结构
+- **系统指标**: 5 类基础指标（系统启动计数、数据库连接数、API 请求数、内存/CPU 使用率）
+- **审计记录**: 记录迁移本身作为系统事件
 
 ---
 
 ## 具体技术实现
 
-### 1. 数据库方言与类型
+### 关键流程
 
-```python
-from alembic import op
-import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
+#### 1. Upgrade 流程（升级/初始化）
+
+```
+upgrade()
+├── 创建 devices 表
+│   ├── 定义列（UUID 主键、时间戳、设备信息、坐标、配置 JSON）
+│   ├── 创建索引（mac_address, status, device_type）
+│   └── 添加约束（状态枚举、MAC 唯一性）
+├── 创建 sessions 表
+│   ├── 定义列（含外键 device_id）
+│   ├── 创建索引
+│   └── 添加约束（状态枚举、正数约束）
+├── 创建 csi_data 表
+│   ├── 定义列（含外键 device_id, session_id）
+│   ├── 创建索引（含时间戳和序列号）
+│   └── 添加约束（含复合唯一约束）
+├── 创建 pose_detections 表
+│   ├── 定义列（含外键 session_id）
+│   ├── 创建索引
+│   └── 添加约束（置信度范围 0-1）
+├── 创建 system_metrics 表
+│   ├── 定义列
+│   └── 创建索引
+├── 创建 audit_logs 表
+│   ├── 定义列
+│   └── 创建索引
+├── 创建触发器函数 update_updated_at_column()
+├── 为 6 个表添加 updated_at 触发器（带白名单验证）
+└── 调用 _insert_initial_data() 插入种子数据
 ```
 
-**PostgreSQL 特定类型使用：**
-- `postgresql.UUID(as_uuid=True)`: UUID 主键
-- `postgresql.ARRAY(sa.String())`: PostgreSQL 原生数组类型
-- `postgresql.ARRAY(sa.Float())`: 浮点数数组（用于 CSI 数据）
+#### 2. Downgrade 流程（回滚）
 
-### 2. 升级流程（upgrade 函数）
-
-**执行顺序：**
-1. 创建 devices 表（无依赖）
-2. 创建 sessions 表（依赖 devices）
-3. 创建 csi_data 表（依赖 devices, sessions）
-4. 创建 pose_detections 表（依赖 sessions）
-5. 创建 system_metrics 表（无依赖）
-6. 创建 audit_logs 表（无依赖）
-7. 创建触发器函数和触发器
-8. 插入初始数据
-
-**索引策略：**
-```python
-# 设备表索引
-op.create_index('idx_device_mac_address', 'devices', ['mac_address'])
-op.create_index('idx_device_status', 'devices', ['status'])
-op.create_index('idx_device_type', 'devices', ['device_type'])
-
-# CSI 数据表索引（高频查询优化）
-op.create_index('idx_csi_device_id', 'csi_data', ['device_id'])
-op.create_index('idx_csi_session_id', 'csi_data', ['session_id'])
-op.create_index('idx_csi_timestamp', 'csi_data', ['timestamp_ns'])
-op.create_index('idx_csi_sequence', 'csi_data', ['sequence_number'])
-op.create_index('idx_csi_processing_status', 'csi_data', ['processing_status'])
+```
+downgrade()
+├── 按相反顺序删除触发器（6 个表）
+├── 删除触发器函数
+└── 按依赖顺序删除表（先删子表）
+    ├── audit_logs
+    ├── system_metrics
+    ├── pose_detections
+    ├── csi_data
+    ├── sessions
+    └── devices
 ```
 
-### 3. 触发器实现
+### 数据结构
 
-**自动更新时间戳：**
+#### devices 表结构
+```python
+{
+    'id': UUID (主键),
+    'created_at': DateTime (服务器默认 now()),
+    'updated_at': DateTime (触发器自动更新),
+    'name': String(255),
+    'device_type': String(50),  # router, sensor, etc.
+    'mac_address': String(17),  # 唯一约束
+    'ip_address': String(45),   # 支持 IPv6
+    'status': String(20),       # active/inactive/maintenance/error
+    'firmware_version': String(50),
+    'hardware_version': String(50),
+    'location_name': String(255),
+    'room_id': String(100),
+    'coordinates_x/y/z': Float,  # 3D 定位
+    'config': JSON,              # 灵活配置存储
+    'capabilities': ARRAY(String),  # 能力标签
+    'description': Text,
+    'tags': ARRAY(String)
+}
+```
+
+#### csi_data 表结构（核心业务表）
+```python
+{
+    'id': UUID (主键),
+    'sequence_number': Integer,     # 数据包序列号
+    'timestamp_ns': BigInteger,     # 纳秒级时间戳
+    'device_id': UUID (外键 → devices),
+    'session_id': UUID (外键 → sessions, 可选),
+    'amplitude': ARRAY(Float),      # 振幅数据（子载波级别）
+    'phase': ARRAY(Float),          # 相位数据
+    'frequency': Float,             # MHz
+    'bandwidth': Float,             # MHz
+    'rssi': Float,                  # dBm
+    'snr': Float,                   # dB
+    'noise_floor': Float,           # dBm
+    'tx_antenna': Integer,
+    'rx_antenna': Integer,
+    'num_subcarriers': Integer,
+    'processing_status': String,    # pending/processing/completed/failed
+    'processed_at': DateTime,
+    'quality_score': Float,
+    'is_valid': Boolean,
+    'metadata': JSON
+}
+```
+
+### 安全实现
+
+#### SQL 注入防护
+
+**白名单验证模式**：
+```python
+# 表名白名单验证
+allowed_tables = set(tables_with_updated_at)
+for table in tables_with_updated_at:
+    if table not in allowed_tables:
+        continue
+    # 只有白名单中的表名才会被用于 SQL 构建
+    op.execute(sa.text(f"CREATE TRIGGER ... ON {table} ..."))
+```
+
+**参数化查询**：
+```python
+# 使用 SQLAlchemy text() 配合 bindparams
+op.execute(
+    sa.text("""
+        INSERT INTO system_metrics (...)
+        VALUES (...)
+    """).bindparams(
+        metric_name=safe_metric_name,
+        metric_type=safe_metric_type,
+        ...
+    )
+)
+```
+
+**字符串转义**：
+```python
+# 单引号转义防止注入
+safe_metric_name = metric_name.replace("'", "''")
+```
+
+---
+
+## 关键代码路径与文件引用
+
+### 文件引用关系
+
+```
+001_initial.py
+├── 被调用方
+│   ├── alembic.ini (配置迁移环境)
+│   ├── v1/src/database/migrations/env.py (迁移执行环境)
+│   └── v1/src/cli.py:db init/migrate/rollback (CLI 命令)
+├── 依赖的模型定义
+│   └── v1/src/database/models.py (SQLAlchemy ORM 模型)
+├── 依赖的类型系统
+│   └── v1/src/database/model_types.py (数组类型兼容层)
+├── 依赖的配置
+│   └── v1/src/config/settings.py (数据库连接配置)
+└── 模板文件
+    └── v1/src/database/migrations/script.py.mako (迁移生成模板)
+```
+
+### 调用路径
+
+#### CLI 初始化路径
+```
+cli.py:db init
+├── get_database_manager(settings)
+│   └── db_manager.initialize()
+└── alembic.config.Config("alembic.ini")
+    └── alembic.command.upgrade(cfg, "head")
+        └── env.py:run_migrations_online()
+            └── 001_initial.py:upgrade()
+```
+
+#### 应用启动路径
+```
+start.py:start_command
+├── _initialize_database(settings)
+│   └── db_manager.initialize()
+│       └── 自动建表（如使用 SQLAlchemy create_all）
+└── 背景任务启动
+```
+
+### 关键代码段
+
+**表创建示例**（devices）：
+```python
+op.create_table(
+    'devices',
+    sa.Column('id', postgresql.UUID(as_uuid=True), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    # ... 其他列
+    sa.CheckConstraint("status IN ('active', 'inactive', 'maintenance', 'error')", name='check_device_status'),
+    sa.PrimaryKeyConstraint('id'),
+    sa.UniqueConstraint('mac_address')
+)
+```
+
+**复合唯一约束**（csi_data）：
+```python
+sa.UniqueConstraint('device_id', 'sequence_number', 'timestamp_ns', name='uq_csi_device_seq_time')
+```
+
+**触发器创建**（带白名单）：
 ```python
 op.execute("""
     CREATE OR REPLACE FUNCTION update_updated_at_column()
@@ -156,13 +282,9 @@ op.execute("""
     END;
     $$ language 'plpgsql';
 """)
-```
 
-**白名单验证防止 SQL 注入：**
-```python
-tables_with_updated_at = ['devices', 'sessions', 'csi_data', 'pose_detections', 'system_metrics', 'audit_logs']
+# 白名单保护
 allowed_tables = set(tables_with_updated_at)
-
 for table in tables_with_updated_at:
     if table not in allowed_tables:
         continue
@@ -174,243 +296,186 @@ for table in tables_with_updated_at:
     """))
 ```
 
-### 4. 降级流程（downgrade 函数）
-
-**执行顺序（与升级相反）：**
-1. 删除所有触发器
-2. 删除触发器函数
-3. 按依赖顺序删除表（先删子表，后删父表）
-
-```python
-# 删除顺序：audit_logs -> system_metrics -> pose_detections -> csi_data -> sessions -> devices
-op.drop_table('audit_logs')
-op.drop_table('system_metrics')
-op.drop_table('pose_detections')
-op.drop_table('csi_data')
-op.drop_table('sessions')
-op.drop_table('devices')
-```
-
-### 5. 初始数据插入
-
-**Demo Router 设备：**
-```python
-op.execute("""
-    INSERT INTO devices (
-        id, name, device_type, mac_address, ip_address, status,
-        firmware_version, hardware_version, location_name, room_id,
-        coordinates_x, coordinates_y, coordinates_z,
-        config, capabilities, description, tags
-    ) VALUES (
-        gen_random_uuid(),
-        'Demo Router',
-        'router',
-        '00:11:22:33:44:55',
-        '192.168.1.1',
-        'active',
-        '1.0.0',
-        'v1.0',
-        'Living Room',
-        'room_001',
-        0.0, 0.0, 2.5,
-        '{"channel": 6, "power": 20, "bandwidth": 80}',
-        ARRAY['wifi6', 'csi', 'beamforming'],
-        'Demo WiFi router for testing',
-        ARRAY['demo', 'testing']
-    );
-""")
-```
-
-**系统指标初始化（使用参数化查询防注入）：**
-```python
-metrics_data = [
-    ('system_startup', 'counter', 1.0, 'count', 'system', 'application'),
-    ('database_connections', 'gauge', 0.0, 'count', 'database', 'postgresql'),
-    ('api_requests_total', 'counter', 0.0, 'count', 'api', 'http'),
-    ('memory_usage', 'gauge', 0.0, 'bytes', 'system', 'memory'),
-    ('cpu_usage', 'gauge', 0.0, 'percent', 'system', 'cpu'),
-]
-
-for metric_name, metric_type, value, unit, source, component in metrics_data:
-    # 字符串转义防注入
-    safe_metric_name = metric_name.replace("'", "''")
-    # 使用 SQLAlchemy text() 和 bindparams 参数化
-    op.execute(sa.text("...").bindparams(...))
-```
-
----
-
-## 关键代码路径与文件引用
-
-### 直接依赖
-
-| 文件路径 | 依赖类型 | 说明 |
-|---------|---------|------|
-| `alembic` | 第三方库 | 数据库迁移框架 |
-| `sqlalchemy` | 第三方库 | ORM 和 SQL 工具 |
-| `sqlalchemy.dialects.postgresql` | 第三方库 | PostgreSQL 特定类型 |
-
-### 被调用方
-
-| 文件路径 | 调用方式 | 说明 |
-|---------|---------|------|
-| `v1/src/cli.py` | `alembic.config.Config` + `command.upgrade()` | CLI 数据库初始化命令 |
-| `v1/src/commands/start.py` | 间接调用 | 服务启动时初始化数据库 |
-| `v1/setup.py` | 依赖声明 | 安装时依赖 alembic>=1.13.0 |
-
-### 相关模型定义
-
-| 文件路径 | 关联关系 | 说明 |
-|---------|---------|------|
-| `v1/src/database/models.py` | Schema 定义源 | SQLAlchemy 模型类，迁移基于此生成 |
-| `v1/src/database/model_types.py` | 类型辅助 | 数组类型兼容性处理 |
-| `v1/src/database/connection.py` | 连接管理 | 数据库连接池和会话管理 |
-
-### 迁移配置
-
-| 文件路径 | 用途 | 说明 |
-|---------|------|------|
-| `v1/src/database/migrations/env.py` | Alembic 环境配置 | 配置数据库连接和元数据 |
-| `v1/src/database/migrations/script.py.mako` | 迁移脚本模板 | 生成新迁移文件的模板 |
-
 ---
 
 ## 依赖与外部交互
 
-### 1. Alembic 框架集成
+### 外部依赖
 
-**版本标识：**
+| 依赖 | 用途 | 版本要求 |
+|------|------|----------|
+| `alembic` | 数据库迁移框架 | >=1.12.0 |
+| `sqlalchemy` | SQL 工具包和 ORM | >=2.0.0 |
+| `postgresql` | 目标数据库（主要） | >=13 |
+| `psycopg2` / `asyncpg` | PostgreSQL 驱动 | - |
+
+### 数据库方言特性
+
+**PostgreSQL 特有类型**：
+- `postgresql.UUID(as_uuid=True)` - 原生 UUID 支持
+- `postgresql.ARRAY(sa.String())` - 数组类型
+- `sa.text('now()')` - 服务器端时间戳
+- `gen_random_uuid()` - PostgreSQL 13+ 内置 UUID 生成
+
+**SQLite 兼容性**：
+- 通过 `model_types.py` 的 `ArrayType` 实现数组类型的跨数据库兼容
+- 在 SQLite 环境下，数组会被序列化为 JSON
+
+### 配置依赖
+
+迁移脚本依赖以下配置（来自 `settings.py`）：
 ```python
-revision = '001_initial'
-down_revision = None  # 初始迁移，无父版本
-branch_labels = None
-depends_on = None
+# 数据库连接
+database_url: Optional[str]
+db_host, db_port, db_name, db_user, db_password: 连接参数
+
+# 失败安全
+enable_database_failsafe: bool
+sqlite_fallback_path: str
 ```
-
-**函数契约：**
-- `upgrade()`: 执行升级操作，创建所有表结构
-- `downgrade()`: 执行降级操作，删除所有表
-
-### 2. 数据库方言兼容性
-
-**PostgreSQL 特定功能：**
-- `gen_random_uuid()`: 生成 UUID
-- `ARRAY` 类型：原生数组支持
-- `plpgsql`: 触发器函数语言
-- `now()`: 当前时间戳
-
-**降级兼容性考虑：**
-- 如果迁移到 SQLite，ARRAY 类型需要特殊处理（参见 `model_types.py` 的 `ArrayType`）
-- 触发器是 PostgreSQL 特有，SQLite 不支持
-
-### 3. 配置依赖
-
-**运行时配置（通过 env.py）：**
-```python
-from src.config.settings import get_settings
-# 获取数据库连接 URL
-settings.get_database_url()
-```
-
-**环境变量：**
-- `DATABASE_URL`: 数据库连接字符串
-- `DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD`: 分体式配置
 
 ---
 
 ## 风险、边界与改进建议
 
-### 1. 已知风险
+### 已知风险
 
-**风险 1：SQL 注入可能性**
-- **位置：** 触发器创建循环中的 f-string 格式化
-- **现状：** 虽有白名单验证，但仍使用 f-string 拼接 SQL
-- **建议：** 完全避免动态 SQL，或改用存储过程
+#### 1. 数据类型兼容性风险
+**风险**：`postgresql.ARRAY` 类型在 SQLite 中不可用
+- **影响**：如果迁移在 SQLite 上运行，数组类型会失败
+- **缓解**：项目通过 `model_types.py` 的 `ArrayType` 提供兼容层，但迁移脚本直接使用 `postgresql.ARRAY`
+- **建议**：考虑在迁移中也使用兼容类型，或明确禁止 SQLite 作为迁移目标
 
-**风险 2：硬编码初始数据**
-- **位置：** `_insert_initial_data()` 函数
-- **问题：** MAC 地址 `00:11:22:33:44:55` 和 IP `192.168.1.1` 硬编码
-- **建议：** 通过环境变量或配置文件注入初始数据
-
-**风险 3：PostgreSQL 强依赖**
-- **问题：** 大量使用 PostgreSQL 特有类型和函数
-- **影响：** 无法直接迁移到 MySQL 或 SQLite
-- **建议：** 使用 SQLAlchemy 通用类型，通过 `model_types.py` 的兼容层处理差异
-
-**风险 4：触发器与 SQLite 不兼容**
-- **问题：** `update_updated_at_column` 触发器使用 plpgsql
-- **影响：** SQLite 回退模式无法自动更新时间戳
-- **建议：** 在应用层处理 updated_at 更新，或针对 SQLite 使用不同机制
-
-### 2. 边界情况
-
-**边界 1：降级数据丢失**
-- `downgrade()` 会无条件删除所有表
-- 生产环境执行 downgrade 将导致数据丢失
-- **缓解：** 添加确认提示或备份检查
-
-**边界 2：并发迁移**
-- Alembic 默认无分布式锁
-- 多实例同时启动可能导致重复迁移
-- **缓解：** 使用 `alembic lock` 或应用层协调
-
-**边界 3：大表索引创建**
-- 生产环境已有数据时创建索引可能阻塞
-- **建议：** 使用 `CONCURRENTLY` 选项（PostgreSQL）
-
-### 3. 改进建议
-
-**建议 1：分阶段迁移**
+#### 2. 初始数据硬编码
+**风险**：演示设备 MAC 地址和 IP 硬编码
 ```python
-# 将大迁移拆分为多个小迁移
-# 001_create_devices.py
-# 002_create_sessions.py
-# 003_create_csi_data.py
-# ...
+mac_address='00:11:22:33:44:55'
+ip_address='192.168.1.1'
+```
+- **影响**：可能与真实网络环境冲突
+- **建议**：使用环境变量或配置注入演示数据
+
+#### 3. 触发器函数重复创建
+**风险**：`update_updated_at_column()` 函数在每次升级时都被重新创建
+- **影响**：无功能影响，但增加了不必要的 DDL 操作
+- **建议**：使用 `CREATE OR REPLACE` 是正确做法，但可考虑条件创建
+
+#### 4. 外键约束顺序依赖
+**风险**：`downgrade()` 中表删除顺序必须严格遵循外键依赖
+- **影响**：顺序错误会导致外键约束违反错误
+- **缓解**：当前实现已按正确顺序排列
+- **建议**：添加注释说明依赖关系，或考虑使用 `CASCADE`
+
+### 边界条件
+
+#### 1. 大规模数据迁移
+- **边界**：初始数据插入使用简单 `INSERT`，无批量优化
+- **影响**：如果初始数据量增大，可能导致性能问题
+- **建议**：对于大量种子数据，考虑使用 `COPY` 或分批插入
+
+#### 2. 并发执行
+- **边界**：迁移脚本未考虑并发执行场景
+- **影响**：如果多个实例同时运行迁移，可能出现竞争条件
+- **建议**：使用 Alembic 的锁定机制或外部协调
+
+#### 3. 版本回滚限制
+- **边界**：`downgrade()` 会删除所有数据
+- **影响**：生产环境回滚将导致数据丢失
+- **建议**：添加警告日志，或实现数据备份机制
+
+### 改进建议
+
+#### 高优先级
+
+1. **添加迁移幂等性检查**
+```python
+def upgrade():
+    # 检查表是否已存在
+    if not op.get_bind().has_table('devices'):
+        op.create_table('devices', ...)
 ```
 
-**建议 2：数据迁移分离**
-- 将 `_insert_initial_data()` 移到独立的 data migration
-- 参考 Django 的 `RunPython` 模式
-
-**建议 3：添加迁移测试**
+2. **分离种子数据**
+将 `_insert_initial_data()` 移至独立的种子脚本，避免生产环境插入测试数据：
 ```python
-# test_migration.py
+# 添加环境检查
+if os.getenv('ENVIRONMENT') == 'development':
+    _insert_initial_data()
+```
+
+3. **增强日志记录**
+```python
+import logging
+logger = logging.getLogger('alembic.env')
+
+def upgrade():
+    logger.info("Creating devices table...")
+    # ...
+    logger.info("Devices table created successfully")
+```
+
+#### 中优先级
+
+4. **索引命名规范化**
+当前索引命名混合使用 `idx_` 和 `ix_` 前缀，建议统一：
+```python
+# 建议统一为 idx_{table}_{column}
+op.create_index('idx_devices_mac_address', 'devices', ['mac_address'])
+```
+
+5. **添加表注释**
+为表和列添加数据库注释，便于 DBA 理解：
+```python
+op.create_table(
+    'csi_data',
+    sa.Column('id', postgresql.UUID(as_uuid=True), nullable=False, comment='唯一标识符'),
+    # ...
+    comment='CSI 信道状态信息数据表'
+)
+```
+
+#### 低优先级
+
+6. **分区支持准备**
+对于 `csi_data` 等时间序列表，可添加分区准备：
+```python
+# 为未来分区做准备
+sa.Column('created_date', sa.Date, nullable=False, server_default=sa.text('CURRENT_DATE'))
+```
+
+7. **迁移测试自动化**
+建议添加迁移测试：
+```python
+# tests/test_migrations.py
 def test_upgrade_downgrade():
     # 测试升级
-    upgrade()
+    alembic.command.upgrade(alembic_cfg, "head")
     # 验证表存在
     # 测试降级
-    downgrade()
+    alembic.command.downgrade(alembic_cfg, "base")
     # 验证表已删除
 ```
 
-**建议 4：Schema 版本检查**
-```python
-# 在应用启动时验证 Schema 版本
-from alembic.runtime import migration
-from alembic.script import ScriptDirectory
+### 监控与运维建议
 
-def check_schema_version():
-    # 验证当前数据库 Schema 与代码期望一致
-    pass
+1. **迁移执行监控**
+```python
+# 在 env.py 中添加
+import time
+start_time = time.time()
+context.run_migrations()
+duration = time.time() - start_time
+logger.info(f"Migration completed in {duration:.2f}s")
 ```
 
-**建议 5：索引优化**
-- 根据实际查询模式调整索引
-- 考虑部分索引（如 `WHERE is_valid = true`）
-- 添加复合索引覆盖常见查询
+2. **迁移版本追踪**
+确保 `alembic_version` 表被监控，以便追踪部署状态。
 
-### 4. 监控与运维
-
-**建议添加的监控指标：**
-- 迁移执行时间
-- 迁移失败率
-- Schema 版本分布（多实例环境）
-
-**运维检查清单：**
-- [ ] 迁移前备份数据库
-- [ ] 验证迁移脚本在测试环境通过
-- [ ] 检查磁盘空间（索引创建需要额外空间）
-- [ ] 监控迁移期间的锁等待
-- [ ] 验证降级脚本可用性
+3. **备份策略**
+在生产环境执行迁移前，强制要求数据库备份：
+```python
+def upgrade():
+    if os.getenv('REQUIRE_BACKUP'):
+        confirm_backup()
+    # ... 迁移逻辑
+```

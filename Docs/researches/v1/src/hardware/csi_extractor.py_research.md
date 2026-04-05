@@ -2,256 +2,247 @@
 
 ## 场景与职责
 
-`csi_extractor.py` 是 WiFi-DensePose 系统的核心硬件交互模块，负责从 WiFi 硬件设备（ESP32、路由器等）提取信道状态信息（Channel State Information, CSI）数据。CSI 数据包含 WiFi 信号的幅度和相位信息，是后续人体姿态估计的基础数据源。
+CSI (Channel State Information) 提取器是 WiFi-DensePose 系统的核心硬件数据采集组件，负责从 WiFi 设备（ESP32、路由器等）提取原始 CSI 数据并解析为结构化格式。该模块处于系统数据流的最前端，直接决定后续姿态估计的数据质量。
 
-### 在系统中的定位
-- **所属模块**: `v1/src/hardware/` - 硬件抽象层
-- **上层调用方**:
-  - `v1/src/core/csi_processor.py` - 调用 `CSIData` 进行数据处理
-  - `v1/src/services/hardware_service.py` - 通过硬件服务层间接调用
-  - `v1/tests/unit/test_csi_extractor*.py` - 单元测试
-  - `v1/tests/integration/test_csi_pipeline.py` - 集成测试
-- **依赖方**:
-  - `v1/src/hardware/router_interface.py` - 通过相对导入使用 `CSIData`
+### 核心职责
+
+1. **多硬件支持**：支持 ESP32（文本/二进制格式）和路由器（Atheros 格式）两种 CSI 数据源
+2. **数据解析**：将原始字节流解析为结构化的 `CSIData` 对象
+3. **数据验证**：对解析后的数据进行有效性校验
+4. **流式采集**：支持异步流式数据采集模式
+5. **错误处理**：提供详细的错误信息，指导用户排查硬件配置问题
 
 ## 功能点目的
 
-### 1. CSI 数据结构定义 (`CSIData`)
-定义标准化的 CSI 数据结构，包含：
-- 时间戳、幅度/相位数组、频率、带宽
-- 子载波数量、天线数量、信噪比
-- 元数据字典
+### 1. 异常体系 (`CSIParseError`, `CSIValidationError`, `CSIExtractionError`)
 
-### 2. 多硬件类型解析器
-支持多种硬件设备的 CSI 数据格式：
-- **ESP32CSIParser**: 解析 ESP32 的文本格式 CSI 数据
-- **ESP32BinaryParser**: 解析 ADR-018 规范的二进制帧格式
-- **RouterCSIParser**: 解析路由器 CSI 数据（Atheros 格式预留）
+**目的**：建立清晰的错误分类体系，区分解析错误、验证错误和采集错误
 
-### 3. 统一提取器 (`CSIExtractor`)
-提供统一的 CSI 数据提取接口：
-- 硬件连接管理（连接/断开）
-- 数据提取与解析
-- 数据验证
-- 流式数据采集
-- 重试机制
+**设计原则**：
+- 不返回随机/占位数据，强制调用方处理真实硬件数据需求
+- 错误信息包含故障排查指导，如 "Ensure the ESP32 firmware is configured..."
 
-## 具体技术实现
+### 2. 数据结构 (`CSIData`)
 
-### 关键数据结构
+**目的**：统一 CSI 数据的内存表示
 
-#### CSIData (行 31-42)
+**字段说明**：
+| 字段 | 类型 | 说明 |
+|-----|------|------|
+| `timestamp` | datetime | UTC 时间戳 |
+| `amplitude` | np.ndarray | 幅度矩阵 (n_antennas, n_subcarriers) |
+| `phase` | np.ndarray | 相位矩阵 (n_antennas, n_subcarriers) |
+| `frequency` | float | 载波频率 (Hz) |
+| `bandwidth` | float | 信道带宽 (Hz) |
+| `num_subcarriers` | int | 子载波数量 |
+| `num_antennas` | int | 天线数量 |
+| `snr` | float | 信噪比 (dB) |
+| `metadata` | Dict | 扩展元数据 |
+
+### 3. 解析器协议 (`CSIParser`)
+
+**目的**：定义统一的解析器接口，支持多种硬件格式
+
 ```python
-@dataclass
-class CSIData:
-    timestamp: datetime
-    amplitude: np.ndarray      # 形状: (num_antennas, num_subcarriers)
-    phase: np.ndarray          # 形状: (num_antennas, num_subcarriers)
-    frequency: float           # Hz
-    bandwidth: float           # Hz
-    num_subcarriers: int
-    num_antennas: int
-    snr: float
-    metadata: Dict[str, Any]
+class CSIParser(Protocol):
+    def parse(self, raw_data: bytes) -> CSIData: ...
 ```
 
-#### ADR-018 二进制帧格式 (行 133-152)
+### 4. ESP32 文本解析器 (`ESP32CSIParser`)
+
+**目的**：解析 ESP32 的 CSV 格式 CSI 数据
+
+**格式规范**：
 ```
-Offset  Size  Field
-0       4     Magic: 0xC5110001 (LE)
-4       1     Node ID
-5       1     Number of antennas
-6       2     Number of subcarriers (LE u16)
-8       4     Frequency MHz (LE u32)
-12      4     Sequence number (LE u32)
-16      1     RSSI (i8)
-17      1     Noise floor (i8)
-18      2     Reserved
-20      N*2   I/Q pairs (n_antennas * n_subcarriers * 2 bytes)
+CSI_DATA:timestamp,antennas,subcarriers,freq,bw,snr,[amplitude...],[phase...]
 ```
 
-### 关键流程
+**关键流程**：
+1. 验证数据前缀 `CSI_DATA:`
+2. 解析头部字段（时间戳、天线数、子载波数等）
+3. 解析幅度/相位数组
+4. 单位转换（MHz → Hz）
+5. 数据完整性校验
 
-#### ESP32 文本格式解析流程 (行 56-131)
-1. 验证数据非空
-2. 解码 UTF-8 并验证 `CSI_DATA:` 前缀
-3. 解析 CSV 字段：timestamp, antennas, subcarriers, freq, bw, snr
-4. 解析幅度/相位数组（交错存储）
-5. 重塑为 (antennas, subcarriers) 形状
-6. 返回 `CSIData` 对象
+### 5. ESP32 二进制解析器 (`ESP32BinaryParser`)
 
-#### 二进制帧解析流程 (行 154-230)
-1. 验证帧长度 >= 20 字节头部
-2. 解包头部字段（magic, node_id, n_antennas, n_subcarriers, freq, seq, rssi, noise）
-3. 验证 magic number (0xC5110001)
-4. 将有符号字节转换为数值
-5. 解析 I/Q 数据对
-6. 计算幅度: `sqrt(I² + Q²)`
-7. 计算相位: `arctan2(Q, I)`
-8. 根据子载波数量推断带宽
+**目的**：解析 ADR-018 规范定义的二进制 CSI 帧格式
 
-#### UDP 数据读取流程 (行 472-516)
+**帧格式**（20 字节头部 + I/Q 数据）：
+| Offset | Size | Field | 说明 |
+|--------|------|-------|------|
+| 0 | 4 | Magic | 0xC5110001 (LE) |
+| 4 | 1 | Node ID | 节点标识 |
+| 5 | 1 | Num Antennas | 天线数量 |
+| 6 | 2 | Num Subcarriers | 子载波数量 (LE u16) |
+| 8 | 4 | Frequency MHz | 频率 (LE u32) |
+| 12 | 4 | Sequence | 序列号 |
+| 16 | 1 | RSSI | 信号强度 (i8) |
+| 17 | 1 | Noise Floor | 噪声底 (i8) |
+| 18 | 2 | Reserved | 保留 |
+| 20 | N×2 | I/Q Pairs | I/Q 采样对 (signed i8) |
+
+**I/Q 到幅度/相位转换**：
 ```python
-async def _read_udp_data(self) -> bytes:
-    # 1. 创建 UDP 端点
-    # 2. 使用 asyncio DatagramProtocol 接收数据
-    # 3. 设置超时处理
-    # 4. 重置 future 以供下次读取
+amplitude = np.sqrt(i_vals ** 2 + q_vals ** 2)
+phase = np.arctan2(q_vals, i_vals)
 ```
 
-### 异常体系
-
-| 异常类 | 用途 | 触发条件 |
-|--------|------|----------|
-| `CSIParseError` | 解析错误 | 数据格式无效、空数据 |
-| `CSIValidationError` | 验证错误 | 数据值超出有效范围 |
-| `CSIExtractionError` | 提取错误 | 硬件连接失败、超时 |
-
-### 配置参数
-
-#### CSIExtractor 配置 (行 280-314)
+**带宽推断**：根据子载波数量推断带宽
 ```python
-{
-    'hardware_type': 'esp32' | 'router',
-    'parser_format': 'binary' | None,  # 二进制模式开关
-    'sampling_rate': int,              # Hz
-    'buffer_size': int,
-    'timeout': float,                  # 秒
-    'validation_enabled': bool,
-    'retry_attempts': int,
-    # UDP 配置（二进制模式）
-    'aggregator_host': str,
-    'aggregator_port': int
-}
+if n_subcarriers <= 56: bandwidth = 20e6      # 20 MHz
+elif n_subcarriers <= 114: bandwidth = 40e6   # 40 MHz
+elif n_subcarriers <= 242: bandwidth = 80e6   # 80 MHz
+else: bandwidth = 160e6                        # 160 MHz
 ```
+
+### 6. 路由器解析器 (`RouterCSIParser`)
+
+**目的**：预留路由器 CSI 格式支持（当前未实现）
+
+**当前状态**：检测到 `ATHEROS_CSI:` 前缀时抛出 `CSIExtractionError`，提示需要实现 Atheros CSI Tool 二进制格式解析器
+
+### 7. CSI 提取器主类 (`CSIExtractor`)
+
+**目的**：提供统一的 CSI 数据采集接口
+
+**配置参数**：
+| 参数 | 类型 | 默认值 | 说明 |
+|-----|------|-------|------|
+| `hardware_type` | str | 必填 | `esp32` 或 `router` |
+| `parser_format` | str | `text` | `text` 或 `binary` |
+| `sampling_rate` | int | 必填 | 采样率 (Hz) |
+| `buffer_size` | int | 必填 | 缓冲区大小 |
+| `timeout` | float | 必填 | 超时时间 (秒) |
+| `retry_attempts` | int | 3 | 重试次数 |
+| `validation_enabled` | bool | True | 是否启用数据验证 |
+| `aggregator_host` | str | `0.0.0.0` | UDP 聚合器地址 |
+| `aggregator_port` | int | 5005 | UDP 聚合器端口 |
+
+**核心方法**：
+
+| 方法 | 说明 |
+|-----|------|
+| `connect()` | 建立硬件连接 |
+| `disconnect()` | 断开硬件连接 |
+| `extract_csi()` | 提取单帧 CSI 数据（带重试） |
+| `start_streaming(callback)` | 启动流式采集 |
+| `stop_streaming()` | 停止流式采集 |
+| `validate_csi_data()` | 验证 CSI 数据有效性 |
+
+**UDP 数据采集流程** (`_read_udp_data`)：
+1. 创建异步 UDP 端点
+2. 使用 `_UdpProtocol` 处理数据报接收
+3. 设置超时等待数据
+4. 重置 Future 以支持连续读取
+5. 超时或失败时抛出 `CSIExtractionError`
 
 ## 关键代码路径与文件引用
 
 ### 类继承与协议关系
+
 ```
 CSIParser (Protocol)
-    ├── ESP32CSIParser
-    ├── ESP32BinaryParser
-    └── RouterCSIParser
+├── ESP32CSIParser
+├── ESP32BinaryParser
+└── RouterCSIParser
 
-CSIExtractor
-    └── parser: CSIParser (运行时注入)
+CSIExtractor (主控类)
+├── self.parser: CSIParser (根据配置选择具体解析器)
+└── _read_raw_data() → parser.parse() → CSIData
 ```
 
-### 核心方法调用链
-```
-CSIExtractor.extract_csi()
-    ├── _read_raw_data()
-    │   ├── _read_udp_data()  # 二进制模式
-    │   └── placeholder       # 文本模式
-    ├── parser.parse()
-    │   ├── ESP32CSIParser.parse()
-    │   ├── ESP32BinaryParser.parse()
-    │   └── RouterCSIParser.parse()
-    └── validate_csi_data()
-```
+### 被调用方（上游依赖）
 
-### 测试覆盖
-| 测试文件 | 覆盖范围 |
-|----------|----------|
-| `test_csi_extractor_tdd.py` | 伦敦学派 TDD 测试 |
-| `test_csi_extractor_tdd_complete.py` | 100% 覆盖测试 |
-| `test_esp32_binary_parser.py` | ADR-018 二进制格式测试 |
-| `test_csi_pipeline.py` | 集成测试 |
+| 文件路径 | 引用内容 | 用途 |
+|---------|---------|------|
+| `v1/src/core/csi_processor.py` | `CSIData` | CSI 数据处理 |
+| `v1/src/services/pose_service.py` | `CSIData` | 姿态估计服务 |
+| `v1/src/hardware/router_interface.py` | `CSIData` | 路由器 CSI 数据返回类型 |
+| `v1/tests/unit/test_csi_extractor.py` | `CSIExtractor`, `CSIExtractionError` | 单元测试 |
+| `v1/tests/unit/test_esp32_binary_parser.py` | `ESP32BinaryParser`, `CSIExtractor` | 二进制解析测试 |
+| `v1/tests/integration/test_csi_pipeline.py` | `CSIExtractor` | 集成测试 |
+| `v1/tests/fixtures/csi_data.py` | `CSIData` | 测试数据生成 |
+
+### 调用方（下游依赖）
+
+| 依赖 | 用途 |
+|-----|------|
+| `numpy` | 数值数组操作 |
+| `asyncio` | 异步 I/O 和 UDP 通信 |
+| `struct` | 二进制数据解包 |
+| `datetime` | 时间戳处理 |
 
 ## 依赖与外部交互
 
-### 外部依赖
-| 包 | 用途 |
-|----|------|
-| `numpy` | 数组操作、数学计算 |
-| `asyncio` | 异步 I/O |
-| `struct` | 二进制数据解包 |
-| `datetime` | 时间戳处理 |
-| `typing` | 类型注解 |
-| `dataclasses` | 数据类定义 |
-| `logging` | 日志记录 |
+### 外部系统交互
 
-### 内部依赖
-| 模块 | 关系 |
-|------|------|
-| `router_interface.py` | 被依赖方使用 `CSIData` |
+1. **ESP32 设备**：通过 UDP 接收二进制或文本格式 CSI 数据
+2. **聚合器服务**：UDP 端口 5005（可配置）监听 CSI 数据流
+3. **路由器**：通过 SSH 执行 CSI 采集命令（预留接口）
+
+### 配置依赖
+
+配置通常来自：
+- `v1/src/config/settings.py` - 应用配置
+- `v1/src/config/domains.py` - 域配置
+
+### 测试依赖
+
+| 测试文件 | 测试重点 |
+|---------|---------|
+| `test_csi_extractor.py` | 基础提取功能、配置验证 |
+| `test_esp32_binary_parser.py` | ADR-018 二进制帧解析、UDP 通信 |
+| `test_csi_extractor_tdd.py` | TDD 原则下的功能测试 |
+| `test_csi_pipeline.py` | 端到端管道测试 |
 
 ## 风险、边界与改进建议
 
-### 已知限制
+### 当前风险
 
-1. **Atheros 格式未实现** (行 259-274)
-   ```python
-   raise CSIExtractionError(
-       "Atheros CSI format parsing is not yet implemented. "
-       "..."
-   )
-   ```
-   - 仅支持 ESP32 格式，路由器 CSI 需要额外开发
+1. **Atheros 格式未实现**：路由器 CSI 采集功能不完整，仅返回错误提示
+2. **UDP 连接无复用**：每次读取都重新创建 UDP 端点，存在性能开销
+3. **带宽推断简化**：基于子载波数量的带宽推断可能不准确
+4. **错误恢复有限**：连接断开后缺乏自动重连机制
 
-2. **UDP 单包限制**
-   - 每次 `extract_csi()` 调用只读取一个 UDP 包
-   - 高采样率场景可能丢包
+### 边界限制
 
-3. **带宽推断简化** (行 204-211)
-   ```python
-   if n_subcarriers <= 56:
-       bandwidth = 20e6
-   elif n_subcarriers <= 114:
-       bandwidth = 40e6
-   # ...
-   ```
-   - 基于子载波数量的启发式推断，可能不准确
-
-4. **SNR 范围硬编码** (行 421-422)
-   ```python
-   if csi_data.snr < -50 or csi_data.snr > 50:
-       raise CSIValidationError("Invalid SNR value")
-   ```
-   - 固定范围可能不适用于所有硬件
+| 限制项 | 说明 |
+|-------|------|
+| 子载波数量 | 受 WiFi 标准限制（20MHz: 56, 40MHz: 114, 80MHz: 242） |
+| 天线数量 | 受硬件限制（通常 1-4 根） |
+| 采样率 | 受固件和 USB/UART 带宽限制 |
+| 时间同步 | 依赖 ESP32 本地时钟，无 NTP 同步 |
 
 ### 改进建议
 
-1. **Atheros 解析器实现**
-   - 参考 Atheros CSI Tool 文档实现二进制解析
-   - 支持 Nexmon 固件格式
+1. **实现 Atheros 解析器**：
+   - 研究 Atheros CSI Tool 二进制格式
+   - 添加 `AtherosCSIParser` 类
 
-2. **UDP 缓冲区优化**
+2. **优化 UDP 连接**：
    ```python
-   # 建议: 批量读取模式
-   async def extract_csi_batch(self, batch_size: int) -> List[CSIData]:
-       # 实现批量读取减少系统调用
+   # 建议：连接复用和连接池
+   self._udp_transport = None  # 已存在但未充分利用
    ```
 
-3. **配置化验证规则**
-   ```python
-   # 将验证规则外置到配置
-   validation_rules = {
-       'snr_range': (config.min_snr, config.max_snr),
-       'frequency_range': (config.min_freq, config.max_freq)
-   }
-   ```
+3. **添加数据缓冲**：
+   - 实现环形缓冲区处理突发数据
+   - 添加数据丢失检测
 
-4. **性能监控**
-   - 添加提取延迟指标
-   - 统计丢包率
+4. **增强错误恢复**：
+   - 实现指数退避重连
+   - 添加连接健康检查心跳
 
-### 安全考虑
+5. **性能优化**：
+   - 使用 `np.frombuffer` 替代列表推导式解析二进制数据
+   - 考虑使用 `numba` 加速 I/Q 转换
 
-1. **命令注入防护** (行 177-181)
-   ```python
-   # 当前实现有验证
-   if not isinstance(channel, int) or not (1 <= channel <= 196):
-       raise ValueError(f"Invalid WiFi channel: {channel}")
-   ```
-   - 已通过类型和范围检查防护
+6. **监控增强**：
+   - 添加数据速率统计
+   - 记录丢包率和错误率
 
-2. **UDP 端口安全**
-   - 默认绑定 `0.0.0.0`，建议可配置为 `127.0.0.1`
+---
 
-### 测试建议
-
-1. **模糊测试**: 对二进制解析器进行随机输入测试
-2. **性能测试**: 高采样率下的 UDP 接收性能
-3. **硬件在环测试**: 真实 ESP32 设备测试
+*文档生成时间：2026-04-05*
+*研究范围：代码、配置、测试、协议规范*

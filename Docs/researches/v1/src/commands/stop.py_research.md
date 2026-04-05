@@ -1,468 +1,634 @@
-# Research: v1/src/commands/stop.py
+# stop.py 深度研究文档
 
-## 场景与职责
+## 1. 场景与职责
 
-`stop.py` 是 WiFi-DensePose API 的服务器停止命令实现模块，负责服务的优雅关闭和进程管理。该模块在以下场景中使用：
+### 1.1 定位与用途
+`stop.py` 是 WiFi-DensePose API 的服务器停止命令核心实现模块，负责：
+- **优雅关闭服务**：发送 SIGTERM 信号，等待服务自然退出
+- **强制停止服务**：发送 SIGKILL 信号，立即终止进程
+- **进程状态检测**：通过 PID 文件和系统调用判断服务运行状态
+- **资源清理**：关闭数据库连接、清理临时文件、删除 PID 文件
+- **重启支持**：封装 stop + start 的完整重启流程
+- **信号发送**：支持配置重载信号 (SIGHUP) 发送
 
-1. **计划内停机**: 系统维护、升级前的正常关闭
-2. **故障恢复**: 服务异常时的强制终止
-3. **配置重载**: 先停止再启动以加载新配置
-4. **资源清理**: 关闭时释放数据库连接、临时文件
-5. **进程管理**: 通过 PID 文件定位和管理服务进程
-6. **自动化运维**: CI/CD 流程中的服务控制
+### 1.2 使用场景
 
-核心职责包括：
-- 服务停止（优雅/强制两种模式）
-- 进程状态检测与管理
-- PID 文件清理
-- 后台任务停止信号发送
-- 资源清理（数据库连接、临时文件）
-- 服务重启功能
-- 重载信号发送（SIGHUP）
-- 停止操作状态摘要
+| 场景 | 命令示例 | 行为 |
+|------|----------|------|
+| 优雅停止 | `wifi-densepose stop` | SIGTERM → 等待 30s → 清理 |
+| 强制停止 | `wifi-densepose stop --force` | SIGKILL → 立即终止 |
+| 自定义超时 | `stop --timeout 60` | SIGTERM → 等待 60s |
+| 服务重启 | `restart_server(settings)` | stop → wait → start |
+| 配置重载 | `send_reload_signal(settings)` | SIGHUP → 服务重载配置 |
+| 状态检查 | `is_server_running(settings)` | 返回布尔值 |
 
-## 功能点目的
-
-### 1. 服务停止主入口 (`stop_command`)
-**目的**: 提供统一的异步服务停止接口
-
-**参数**:
-- `force`: 是否强制停止（SIGKILL 而非 SIGTERM）
-- `timeout`: 优雅停止超时时间（默认 30 秒）
-
-**流程**:
+### 1.3 架构位置
 ```
-获取服务器状态
-├── 未运行 + PID 文件存在 → 清理 PID 文件
-├── 未运行 + PID 文件不存在 → 直接返回
-└── 运行中
-    ├── force=True → _force_stop_server()
-    └── force=False → _graceful_stop_server()
+CLI Entry (cli.py)
+    ↓
+stop_command() ← 本模块主入口
+    ↓
+get_server_status() 获取当前状态
+    ↓
+[未运行] → 清理 PID 文件 → 返回
+    ↓
+[运行中] → 选择停止策略
+    ├── graceful → _graceful_stop_server()
+    │               ├── os.kill(pid, SIGTERM)
+    │               ├── 轮询等待进程退出
+    │               └── 超时后强制停止
+    └── force → _force_stop_server()
+                    ├── os.kill(pid, SIGKILL)
+                    ├── 等待 2s
+                    └── 验证进程终止
+    ↓
+_cleanup_pid_file() 删除 PID 文件
+cleanup_resources() 清理系统资源
 ```
 
-### 2. 优雅停止 (`_graceful_stop_server`)
-**目的**: 给服务足够时间完成当前请求和清理工作
+---
 
-**实现机制**:
-1. 发送 SIGTERM 信号
-2. 轮询等待进程终止（每秒检查）
-3. 超时后自动转为强制停止
-4. 清理 PID 文件
+## 2. 功能点目的
 
-**信号说明**:
-- `SIGTERM` (15): 请求终止，可被捕获和处理
+### 2.1 核心功能清单
 
-### 3. 强制停止 (`_force_stop_server`)
-**目的**: 立即终止服务，不等待清理
+| 功能点 | 目的 | 关键参数 |
+|--------|------|----------|
+| 进程状态检测 | 判断服务是否运行，获取 PID | settings |
+| 优雅停止 | 给服务清理机会，避免数据丢失 | timeout=30s |
+| 强制停止 | 服务无响应时的最后手段 | force=True |
+| PID 文件清理 | 防止残留文件导致误判 | 自动执行 |
+| 资源清理 | 关闭数据库连接、清理临时文件 | 自动执行 |
+| 重启服务 | 封装完整的重启流程 | timeout |
+| 重载信号 | 支持配置热重载 | SIGHUP |
+| 等待停止 | 阻塞直到服务停止或超时 | timeout |
 
-**实现机制**:
-1. 发送 SIGKILL 信号
-2. 等待 2 秒确认进程终止
-3. 验证进程是否仍在运行
-4. 清理 PID 文件
+### 2.2 停止流程时序
 
-**信号说明**:
-- `SIGKILL` (9): 强制终止，不可被捕获或忽略
+#### 2.2.1 优雅停止流程
 
-### 4. PID 文件清理 (`_cleanup_pid_file`)
-**目的**: 移除 PID 文件，避免状态不一致
+```
+[收到停止命令]
+   ↓
+[读取 PID 文件] → 获取进程 ID
+   ↓
+[检查进程存在] → os.kill(pid, 0)
+   ↓
+[发送 SIGTERM] → os.kill(pid, signal.SIGTERM)
+   ↓
+[轮询等待] ← 每秒检查一次
+   ↓
+[进程已退出?]
+   ├── 是 → [清理 PID 文件] → [完成]
+   └── 否 → [超时?]
+              ├── 否 → [继续轮询]
+              └── 是 → [强制停止] → [SIGKILL]
+```
 
-**文件位置**: `{settings.log_directory}/wifi-densepose-api.pid`
+#### 2.2.2 强制停止流程
 
-### 5. 服务器状态查询 (`get_server_status`)
-**目的**: 获取服务运行状态，是进程管理的基础
+```
+[收到强制停止命令]
+   ↓
+[发送 SIGKILL] → os.kill(pid, signal.SIGKILL)
+   ↓
+[等待 2 秒] → 给操作系统时间终止进程
+   ↓
+[验证进程状态] → os.kill(pid, 0)
+   ↓
+[进程仍存在?]
+   ├── 是 → [记录错误] → [完成]
+   └── 否 → [清理 PID 文件] → [完成]
+```
 
-**返回结构**:
+### 2.3 状态机转换
+
+```
+┌─────────────┐     start      ┌─────────────┐
+│   STOPPED   │ ─────────────→ │   RUNNING   │
+│  (初始状态)  │                │  (PID文件+  │
+└─────────────┘                │   进程存在)  │
+       ↑                       └─────────────┘
+       │                              │
+       │ stop                         │ SIGTERM/SIGKILL
+       │ (清理PID文件)                 │ (终止进程)
+       │                              ↓
+       └──────────────────────┐ ┌─────────────┐
+                              └─┤  STOPPING   │
+                                │  (停止中)    │
+                                └─────────────┘
+```
+
+---
+
+## 3. 具体技术实现
+
+### 3.1 关键数据结构
+
+#### 3.1.1 服务器状态字典
 ```python
 {
-    "running": bool,           # 是否运行中
-    "pid": int | None,         # 进程 ID
-    "pid_file": str,           # PID 文件完整路径
-    "pid_file_exists": bool,   # PID 文件是否存在
+    "running": bool,        # 是否运行中
+    "pid": Optional[int],   # 进程ID（可能为None）
+    "pid_file": str,        # PID文件完整路径
+    "pid_file_exists": bool,# PID文件是否存在
 }
 ```
 
-**检测机制**:
-```python
-os.kill(pid, 0)  # 信号 0 仅检测进程是否存在
-```
-
-### 6. 后台任务停止 (`stop_all_background_tasks`)
-**目的**: 通知后台任务停止（预留接口）
-
-**现状**: 当前仅记录日志，实际任务停止依赖进程终止
-
-### 7. 资源清理 (`cleanup_resources`)
-**目的**: 关闭数据库连接，清理临时文件
-
-**清理项**:
-- 数据库连接池关闭
-- 临时目录清理 (`{log_directory}/temp`, `{backup_directory}/temp`)
-
-### 8. 服务重启 (`restart_server`)
-**目的**: 组合停止和启动操作
-
-**流程**:
-```
-检查运行状态
-├── 运行中
-│   ├── 执行 stop_command()
-│   └── 等待停止完成（带超时）
-│       └── 超时未停止 → 强制停止
-└── 执行 start_command()
-```
-
-### 9. 重载信号发送 (`send_reload_signal`)
-**目的**: 发送 SIGHUP 信号触发配置重载
-
-**信号说明**:
-- `SIGHUP` (1): 挂起信号，常用于配置重载
-
-**注意**: 当前 `start.py` 中 SIGHUP 处理为退出，此功能需配合修改
-
-### 10. 等待服务停止 (`wait_for_server_stop`)
-**目的**: 轮询等待服务完全停止
-
-**参数**:
-- `timeout`: 最大等待时间（默认 30 秒）
-
-**返回值**: 是否在规定时间内停止
-
-### 11. 停止状态摘要 (`get_stop_status_summary`)
-**目的**: 提供停止操作前的状态快照
-
-**返回结构**:
+#### 3.1.2 停止操作状态摘要
 ```python
 {
-    "server_running": bool,
-    "pid": int | None,
-    "pid_file_exists": bool,
-    "can_stop": bool,          # 是否可以停止
-    "cleanup_needed": bool,    # 是否需要清理残留 PID 文件
+    "server_running": bool,     # 服务是否运行
+    "pid": Optional[int],       # 进程ID
+    "pid_file_exists": bool,    # PID文件是否存在
+    "can_stop": bool,           # 是否可以停止（运行中）
+    "cleanup_needed": bool,     # 是否需要清理（残留PID文件）
 }
 ```
 
-## 具体技术实现
+### 3.2 核心流程详解
 
-### 关键流程
+#### 3.2.1 进程状态检测 (`get_server_status`)
 
-```
-stop_command()
-├── get_server_status()
-│   ├── 读取 PID 文件
-│   └── os.kill(pid, 0) 检测进程
-├── _graceful_stop_server() [默认]
-│   ├── os.kill(pid, signal.SIGTERM)
-│   ├── 轮询等待 (最多 timeout 秒)
-│   ├── _cleanup_pid_file()
-│   └── 超时 → _force_stop_server()
-└── _force_stop_server() [force=True]
-    ├── os.kill(pid, signal.SIGKILL)
-    ├── asyncio.sleep(2)
-    ├── 验证进程终止
-    └── _cleanup_pid_file()
-
-restart_server()
-├── is_server_running()
-├── stop_command()
-├── wait_for_server_stop()
-└── start_command() [from start.py]
-```
-
-### 数据结构
-
-**PID 文件格式**:
-```
-{pid}\n  # 纯文本，仅包含进程 ID
-```
-
-**进程检测协议**:
 ```python
-try:
-    os.kill(pid, 0)  # 信号 0 不发送实际信号
-    running = True   # 进程存在
-except OSError:
-    running = False  # 进程不存在
+def get_server_status(settings: Settings) -> dict:
+    pid_file = Path(settings.log_directory) / "wifi-densepose-api.pid"
+    
+    status = {
+        "running": False,
+        "pid": None,
+        "pid_file": str(pid_file),
+        "pid_file_exists": pid_file.exists(),
+    }
+    
+    if pid_file.exists():
+        try:
+            # 读取 PID
+            with open(pid_file, 'r') as f:
+                pid = int(f.read().strip())
+            
+            status["pid"] = pid
+            
+            # 检查进程是否存在
+            try:
+                os.kill(pid, 0)  # Signal 0 仅检查，不发送信号
+                status["running"] = True
+            except OSError:
+                # 进程不存在（errno 3: ESRCH）
+                status["running"] = False
+                
+        except (ValueError, IOError):
+            # PID 文件内容无效
+            status["running"] = False
+    
+    return status
 ```
 
-### 信号处理
+**技术要点**：
+- `os.kill(pid, 0)` 是 POSIX 标准方法，用于检查进程存在性
+- 返回 `OSError` (errno=3) 表示进程不存在
+- 需要处理 PID 文件损坏的情况
+
+#### 3.2.2 优雅停止实现 (`_graceful_stop_server`)
+
+```python
+async def _graceful_stop_server(pid: int, timeout: int, settings: Settings) -> None:
+    logger.info(f"Attempting graceful shutdown (timeout: {timeout}s)...")
+    
+    try:
+        # 1. 发送 SIGTERM
+        os.kill(pid, signal.SIGTERM)
+        logger.info("Sent SIGTERM signal")
+        
+        # 2. 轮询等待进程退出
+        start_time = time.time()
+        while time.time() - start_time < timeout:
+            try:
+                os.kill(pid, 0)  # 检查进程是否存在
+                await asyncio.sleep(1)  # 等待 1 秒后重试
+            except OSError:
+                # 进程已退出
+                logger.info("Server stopped gracefully")
+                _cleanup_pid_file(settings)
+                return
+        
+        # 3. 超时，强制停止
+        logger.warning(f"Graceful shutdown timeout ({timeout}s) reached")
+        await _force_stop_server(pid, settings)
+        
+    except OSError as e:
+        if e.errno == 3:  # ESRCH: No such process
+            logger.info("Process already terminated")
+            _cleanup_pid_file(settings)
+        else:
+            raise
+```
+
+**设计决策**：
+- 轮询间隔 1 秒：平衡响应速度和 CPU 使用
+- 超时后自动降级到强制停止：避免无限等待
+- 处理进程已提前退出的竞态条件
+
+#### 3.2.3 强制停止实现 (`_force_stop_server`)
+
+```python
+async def _force_stop_server(pid: int, settings: Settings) -> None:
+    logger.info("Force stopping server...")
+    
+    try:
+        # 1. 发送 SIGKILL
+        os.kill(pid, signal.SIGKILL)
+        logger.info("Sent SIGKILL signal")
+        
+        # 2. 等待进程终止
+        await asyncio.sleep(2)
+        
+        # 3. 验证进程是否已终止
+        try:
+            os.kill(pid, 0)
+            logger.error(f"Process {pid} still running after SIGKILL")
+            # 进程仍在运行，可能处于不可中断睡眠状态(D 状态)
+        except OSError:
+            logger.info("Server force stopped")
+            
+    except OSError as e:
+        if e.errno == 3:  # 进程已不存在
+            logger.info("Process already terminated")
+        else:
+            raise
+    
+    finally:
+        # 无论如何都清理 PID 文件
+        _cleanup_pid_file(settings)
+```
+
+**SIGKILL 特性**：
+- 信号无法被捕获、阻塞或忽略
+- 进程立即终止，无清理机会
+- 某些情况下（如 D 状态）可能无法立即终止
+
+#### 3.2.4 资源清理 (`cleanup_resources`)
+
+```python
+async def cleanup_resources(settings: Settings) -> None:
+    logger.info("Cleaning up resources...")
+    
+    # 1. 关闭数据库连接
+    try:
+        from src.database.connection import get_database_manager
+        db_manager = get_database_manager(settings)
+        await db_manager.close_all_connections()
+        logger.info("Database connections closed")
+    except Exception as e:
+        logger.warning(f"Failed to close database connections: {e}")
+    
+    # 2. 清理临时文件
+    try:
+        temp_files = [
+            Path(settings.log_directory) / "temp",
+            Path(settings.backup_directory) / "temp",
+        ]
+        
+        for temp_path in temp_files:
+            if temp_path.exists() and temp_path.is_dir():
+                import shutil
+                shutil.rmtree(temp_path)
+                logger.info(f"Cleaned up temporary directory: {temp_path}")
+    except Exception as e:
+        logger.warning(f"Failed to clean up temporary files: {e}")
+```
+
+### 3.3 信号协议
 
 | 信号 | 值 | 用途 | 可捕获 |
-|------|---|------|--------|
-| SIGHUP | 1 | 配置重载 | 是 |
-| SIGTERM | 15 | 优雅终止 | 是 |
+|------|-----|------|--------|
+| SIGTERM | 15 | 优雅关闭请求 | 是 |
 | SIGKILL | 9 | 强制终止 | 否 |
+| SIGHUP | 1 | 配置重载 | 是 |
 
-### 超时控制
-
-**优雅停止超时**:
 ```python
-start_time = time.time()
-while time.time() - start_time < timeout:
+# 发送重载信号
+def send_reload_signal(settings: Settings) -> bool:
+    status = get_server_status(settings)
+    if not status["running"]:
+        return False
+    
     try:
-        os.kill(pid, 0)  # 检查进程
-        await asyncio.sleep(1)
+        os.kill(status["pid"], signal.SIGHUP)
+        return True
     except OSError:
-        # 进程已终止
-        return
-# 超时，强制停止
-await _force_stop_server(pid, settings)
-```
-
-## 关键代码路径与文件引用
-
-### 内部依赖
-
-| 模块路径 | 用途 |
-|---------|------|
-| `src.config.settings.Settings` | 配置访问 |
-| `src.logger.get_logger` | 日志记录 |
-| `src.database.connection.get_database_manager` | 数据库连接管理 |
-| `src.commands.start.start_command` | 重启时调用 |
-
-### 外部依赖
-
-| 包 | 用途 |
-|---|------|
-| `signal` | Unix 信号常量 |
-| `os` | 进程管理 (kill, getpid) |
-| `asyncio` | 异步等待 |
-| `time` | 超时计时 |
-| `pathlib.Path` | 文件路径操作 |
-
-### 关键代码行
-
-- **L18-49**: `stop_command` 主入口
-- **L52-85**: `_graceful_stop_server` 优雅停止
-- **L88-116**: `_force_stop_server` 强制停止
-- **L119-129**: `_cleanup_pid_file` PID 文件清理
-- **L132-163**: `get_server_status` 状态查询
-- **L166-179**: `stop_all_background_tasks` 后台任务停止
-- **L182-214**: `cleanup_resources` 资源清理
-- **L217-221**: `is_server_running` 运行状态检查
-- **L224-228**: `get_server_pid` 获取 PID
-- **L231-241**: `wait_for_server_stop` 等待停止
-- **L244-261**: `send_reload_signal` 重载信号
-- **L264-280**: `restart_server` 服务重启
-- **L283-294**: `get_stop_status_summary` 状态摘要
-
-## 依赖与外部交互
-
-### 进程管理交互
-
-```python
-# 发送信号
-os.kill(pid, signal.SIGTERM)  # 优雅停止
-os.kill(pid, signal.SIGKILL)  # 强制停止
-os.kill(pid, signal.SIGHUP)   # 重载信号
-
-# 检测进程
-os.kill(pid, 0)  # 仅检测，不发送信号
-```
-
-### 文件系统交互
-
-```python
-pid_file = Path(settings.log_directory) / "wifi-densepose-api.pid"
-
-# 读取 PID
-with open(pid_file, 'r') as f:
-    pid = int(f.read().strip())
-
-# 删除 PID 文件
-pid_file.unlink()
-```
-
-### 数据库交互
-
-```python
-# 关闭数据库连接
-from src.database.connection import get_database_manager
-db_manager = get_database_manager(settings)
-await db_manager.close_all_connections()
-```
-
-### 临时文件清理
-
-```python
-import shutil
-
-temp_files = [
-    Path(settings.log_directory) / "temp",
-    Path(settings.backup_directory) / "temp",
-]
-
-for temp_path in temp_files:
-    if temp_path.exists() and temp_path.is_dir():
-        shutil.rmtree(temp_path)
-```
-
-## 风险、边界与改进建议
-
-### 已知风险
-
-1. **PID 复用风险**
-   - 风险: 服务停止后，PID 被新进程复用，误判为原服务
-   - 概率: 低（PID 空间较大）
-   - 缓解: 结合 PID 文件修改时间判断
-
-2. **权限不足**
-   - 风险: 非 root 用户无法向其他用户的进程发送信号
-   - 位置: `os.kill()` 调用
-   - 异常: `PermissionError`
-
-3. **僵尸进程**
-   - 风险: 子进程未正确回收成为僵尸进程
-   - 现状: 依赖父进程正确处理 SIGCHLD
-
-4. **跨平台兼容性**
-   - 风险: `os.kill()` 在 Windows 上行为不同
-   - 现状: 代码未处理 Windows 平台
-
-5. **强制停止数据丢失**
-   - 风险: SIGKILL 导致正在处理的请求中断
-   - 缓解: 优雅停止超时应足够长
-
-### 边界条件
-
-| 场景 | 行为 |
-|------|------|
-| PID 文件不存在 | running=false, pid=None |
-| PID 文件内容无效 | 捕获 ValueError，running=false |
-| PID 文件存在但进程已死 | running=false，建议清理 |
-| 向自身发送停止信号 | 当前进程将终止 |
-| 优雅停止超时 | 自动转为强制停止 |
-| SIGKILL 后进程仍存在 | 记录错误日志 |
-| 数据库连接关闭失败 | 记录警告日志，继续清理 |
-| 临时目录删除失败 | 记录警告日志 |
-
-### 改进建议
-
-1. **添加 PID 文件锁机制**
-```python
-import fcntl
-
-def is_process_alive_with_lock(pid_file):
-    """结合文件锁判断进程是否存活"""
-    try:
-        fd = os.open(pid_file, os.O_RDONLY)
-        try:
-            # 尝试获取锁，非阻塞
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            # 获取锁成功，说明无进程持有
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            return False
-        except BlockingIOError:
-            # 无法获取锁，进程正在运行
-            return True
-        finally:
-            os.close(fd)
-    except FileNotFoundError:
         return False
 ```
 
-2. **添加进程启动时间验证**
+---
+
+## 4. 关键代码路径与文件引用
+
+### 4.1 内部依赖关系
+
+```
+stop.py
+├── src.config.settings.Settings          # 配置类 [v1/src/config/settings.py]
+├── src.logger.get_logger                 # 日志 [v1/src/logger.py]
+├── src.database.connection
+│   └── get_database_manager              # 数据库管理器 [v1/src/database/connection.py]
+└── src.commands.start
+    └── start_command                     # 启动命令（重启时使用）[v1/src/commands/start.py]
+```
+
+### 4.2 外部依赖
+
+| 包 | 用途 | 关键 API |
+|----|------|----------|
+| os | 进程信号发送 | os.kill(), os.getpid() |
+| signal | 信号常量 | signal.SIGTERM, signal.SIGKILL, signal.SIGHUP |
+| asyncio | 异步等待 | asyncio.sleep() |
+| time | 超时计时 | time.time() |
+| pathlib | 路径操作 | Path.exists(), Path.unlink() |
+
+### 4.3 关键代码行引用
+
+| 功能 | 行号 | 代码片段 |
+|------|------|----------|
+| 主入口 | 18-50 | `async def stop_command(...)` |
+| 优雅停止 | 52-86 | `async def _graceful_stop_server(...)` |
+| 强制停止 | 88-117 | `async def _force_stop_server(...)` |
+| PID 清理 | 119-130 | `def _cleanup_pid_file(...)` |
+| 状态获取 | 132-163 | `def get_server_status(...)` |
+| 后台任务停止 | 166-180 | `async def stop_all_background_tasks(...)` |
+| 资源清理 | 182-214 | `async def cleanup_resources(...)` |
+| 运行检查 | 217-222 | `def is_server_running(...)` |
+| 获取 PID | 224-229 | `def get_server_pid(...)` |
+| 等待停止 | 231-242 | `async def wait_for_server_stop(...)` |
+| 重载信号 | 244-262 | `def send_reload_signal(...)` |
+| 重启服务 | 264-281 | `async def restart_server(...)` |
+| 停止摘要 | 283-294 | `def get_stop_status_summary(...)` |
+
+---
+
+## 5. 依赖与外部交互
+
+### 5.1 配置依赖
+
+**必需配置项**：
 ```python
+log_directory: str      # PID 文件位置
+# 默认: "./logs/wifi-densepose-api.pid"
+```
+
+**可选配置项**：
+```python
+# 停止命令参数
+timeout: int = 30       # 优雅停止超时（秒）
+force: bool = False    # 是否强制停止
+```
+
+### 5.2 PID 文件协议
+
+**文件路径**：`{settings.log_directory}/wifi-densepose-api.pid`
+
+**文件格式**：
+```
+<进程ID>\n
+# 示例:
+12345
+```
+
+**生命周期**：
+1. **创建**：`start.py` 启动时写入当前进程 PID
+2. **读取**：`stop.py/status.py` 读取以获取进程 ID
+3. **删除**：进程退出时清理（正常或异常）
+
+### 5.3 数据库交互
+
+```python
+# 关闭所有数据库连接
+from src.database.connection import get_database_manager
+db_manager = get_database_manager(settings)
+await db_manager.close_all_connections()
+
+# 关闭内容：
+# - 异步 PostgreSQL 引擎 (dispose)
+# - 同步 PostgreSQL 引擎 (dispose)
+# - Redis 连接 (close)
+```
+
+### 5.4 启动命令交互
+
+```python
+# 重启时调用 start_command
+from src.commands.start import start_command
+await start_command(settings)
+```
+
+---
+
+## 6. 风险、边界与改进建议
+
+### 6.1 已知风险
+
+| 风险 | 严重程度 | 描述 | 缓解措施 |
+|------|----------|------|----------|
+| PID 复用 | 中 | 原进程退出后，新进程获得相同 PID | 结合启动时间验证 |
+| 僵尸进程 | 低 | 子进程成为僵尸，PID 仍存在 | 无法完全避免，需父进程回收 |
+| D 状态进程 | 低 | 进程处于不可中断睡眠，SIGKILL 无效 | 记录警告，需系统重启 |
+| PID 文件残留 | 中 | 崩溃导致 PID 文件未清理 | 启动时检查进程存在性 |
+| 权限不足 | 中 | 无法向进程发送信号 | 检查用户权限，记录错误 |
+| 竞态条件 | 低 | 检查与停止之间进程状态变化 | 接受短暂不一致 |
+
+### 6.2 边界条件
+
+```python
+# 1. 进程在检查后立即退出
+try:
+    os.kill(pid, signal.SIGTERM)  # 进程可能已不存在
+except OSError as e:
+    if e.errno == 3:  # ESRCH
+        logger.info("Process already terminated")
+
+# 2. PID 文件内容无效
+try:
+    pid = int(f.read().strip())  # 可能抛出 ValueError
+except ValueError:
+    status["running"] = False  # 视为未运行
+
+# 3. 超时为 0 或负数
+# 当前实现：会立即触发强制停止
+# 建议：添加参数验证
+
+# 4. 权限不足发送信号
+# os.kill() 抛出 PermissionError (errno 1)
+# 当前未显式处理
+```
+
+### 6.3 改进建议
+
+#### 6.3.1 高优先级
+
+1. **PID 文件锁机制**
+```python
+# 使用文件锁防止竞态条件
+import fcntl
+
+def acquire_pid_lock(pid_file: Path) -> bool:
+    try:
+        fd = os.open(pid_file, os.O_RDWR | os.O_CREAT)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except (IOError, OSError):
+        return False
+```
+
+2. **启动时间验证**
+```python
+# 防止 PID 复用误判
 import psutil
 
-def verify_process_identity(pid, expected_start_time=None):
-    """通过启动时间验证进程身份"""
+def verify_process_identity(pid: int, expected_start_time: float) -> bool:
     try:
-        proc = psutil.Process(pid)
-        actual_start_time = proc.create_time()
-        if expected_start_time:
-            return abs(actual_start_time - expected_start_time) < 1
-        return True
+        process = psutil.Process(pid)
+        actual_start_time = process.create_time()
+        return abs(actual_start_time - expected_start_time) < 1.0
     except psutil.NoSuchProcess:
         return False
 ```
 
-3. **优雅停止进度反馈**
+3. **停止进度回调**
 ```python
-async def _graceful_stop_server_with_progress(pid, timeout, settings):
-    """带进度反馈的优雅停止"""
-    start_time = time.time()
-    while time.time() - start_time < timeout:
-        elapsed = time.time() - start_time
-        remaining = timeout - elapsed
-        
-        try:
-            os.kill(pid, 0)
-            logger.info(f"Waiting for server to stop... {remaining:.0f}s remaining")
-            await asyncio.sleep(1)
-        except OSError:
-            logger.info("Server stopped gracefully")
-            return True
-    
-    logger.warning(f"Graceful shutdown timeout after {timeout}s")
-    return False
+class StopProgress:
+    def on_signal_sent(self, signal_type: str): ...
+    def on_waiting(self, elapsed: int): ...
+    def on_complete(self, success: bool): ...
+
+async def stop_command(settings, progress: Optional[StopProgress] = None):
+    if progress:
+        progress.on_signal_sent("SIGTERM")
 ```
+
+#### 6.3.2 中优先级
 
 4. **批量停止支持**
 ```python
-async def stop_multiple_servers(pid_files, timeout=30):
-    """停止多个服务实例"""
-    tasks = []
-    for pid_file in pid_files:
-        task = asyncio.create_task(stop_by_pid_file(pid_file, timeout))
-        tasks.append(task)
-    
+async def stop_multiple_servers(pids: List[int], timeout: int) -> Dict[int, bool]:
+    """同时停止多个服务器实例"""
+    tasks = [stop_single_server(pid, timeout) for pid in pids]
     results = await asyncio.gather(*tasks, return_exceptions=True)
-    return results
+    return dict(zip(pids, results))
 ```
 
-5. **Windows 平台支持**
+5. **停止原因记录**
 ```python
-import sys
-import platform
-
-if platform.system() == "Windows":
-    import ctypes
-    from ctypes import wintypes
-    
-    def send_signal_windows(pid, sig):
-        """Windows 下的信号发送"""
-        if sig == signal.SIGTERM:
-            # 使用 GenerateConsoleCtrlEvent 或 TerminateProcess
-            kernel32 = ctypes.windll.kernel32
-            handle = kernel32.OpenProcess(1, False, pid)
-            if handle:
-                kernel32.TerminateProcess(handle, 0)
-                kernel32.CloseHandle(handle)
+async def stop_command(settings: Settings, force: bool = False, 
+                       timeout: int = 30, reason: str = "user_request"):
+    """记录停止原因到日志/审计"""
+    logger.info(f"Stopping server, reason: {reason}")
+    # 可扩展：写入 audit_log 表
 ```
 
-6. **停止原因记录**
+6. **优雅关闭确认**
 ```python
-async def stop_command(settings, force=False, timeout=30, reason=None):
-    """支持记录停止原因"""
-    if reason:
-        logger.info(f"Stopping server, reason: {reason}")
-    
-    # 将原因写入审计日志
-    await audit_log("server_stop", {"force": force, "reason": reason})
+async def _graceful_stop_server(pid: int, timeout: int, settings: Settings):
+    # 添加应用层确认机制
+    # 如：等待 HTTP /health 端点返回 503 或连接拒绝
+    await wait_for_health_check_failure(pid, timeout=5)
+    # 然后发送 SIGTERM
 ```
 
-7. **优雅停止钩子**
+#### 6.3.3 低优先级
+
+7. **停止超时动态调整**
 ```python
-# 允许注册停止前回调
-_stop_hooks = []
-
-def register_stop_hook(callback):
-    _stop_hooks.append(callback)
-
-async def _run_stop_hooks():
-    for hook in _stop_hooks:
-        try:
-            await hook()
-        except Exception as e:
-            logger.error(f"Stop hook failed: {e}")
+# 根据服务负载动态调整超时
+def calculate_timeout(settings: Settings) -> int:
+    # 考虑：活跃连接数、待处理请求数等
+    base_timeout = 30
+    # ... 计算逻辑
+    return min(base_timeout, 300)  # 上限 5 分钟
 ```
 
-### 测试建议
+8. **停止后健康验证**
+```python
+async def stop_with_verification(settings: Settings, timeout: int) -> bool:
+    await stop_command(settings, timeout=timeout)
+    # 验证端口已释放
+    await wait_for_port_release(settings.port, timeout=10)
+    # 验证 PID 文件已清理
+    assert not get_server_status(settings)["pid_file_exists"]
+    return True
+```
 
-1. 单元测试: 模拟各种 PID 文件状态
-2. 集成测试: 实际启动/停止服务验证
-3. 并发测试: 多客户端同时尝试停止
-4. 异常测试: 权限不足、进程不存在等场景
-5. 压力测试: 高负载下的优雅停止时间
-6. 跨平台测试: Linux/macOS/Windows 行为一致性
+### 6.4 测试建议
+
+| 测试类型 | 测试内容 |
+|----------|----------|
+| 单元测试 | 各函数独立测试（mock os.kill）|
+| 集成测试 | 完整停止流程（启动真实服务）|
+| 异常测试 | 进程不存在、权限不足、PID 文件损坏 |
+| 竞态测试 | 并发停止请求处理 |
+| 压力测试 | 高负载下优雅停止时间 |
+| 边界测试 | timeout=0, timeout=-1, PID=0, PID=-1 |
+
+---
+
+## 7. 附录
+
+### 7.1 相关文件清单
+
+| 文件路径 | 说明 |
+|----------|------|
+| v1/src/commands/stop.py | 本文件 |
+| v1/src/commands/start.py | 启动命令（互补，重启时使用）|
+| v1/src/commands/status.py | 状态查询（复用 get_server_status）|
+| v1/src/cli.py | CLI 入口 |
+| v1/src/config/settings.py | 配置定义 |
+| v1/src/database/connection.py | 数据库连接管理 |
+
+### 7.2 信号处理对照表
+
+| 信号 | 命令 | 处理方式 | 应用场景 |
+|------|------|----------|----------|
+| SIGTERM | `stop` | 优雅关闭，等待处理完请求 | 正常维护 |
+| SIGKILL | `stop --force` | 立即终止，无清理 | 服务无响应 |
+| SIGHUP | `send_reload_signal()` | 配置重载 | 更新配置 |
+
+### 7.3 日志输出示例
+
+```
+# 优雅停止成功
+INFO - Stopping WiFi-DensePose API server...
+INFO - Found running server with PID 12345
+INFO - Attempting graceful shutdown (timeout: 30s)...
+INFO - Sent SIGTERM signal
+INFO - Server stopped gracefully
+INFO - Cleaned up PID file
+
+# 优雅停止超时，强制停止
+INFO - Attempting graceful shutdown (timeout: 5s)...
+INFO - Sent SIGTERM signal
+WARNING - Graceful shutdown timeout (5s) reached, forcing stop...
+INFO - Force stopping server...
+INFO - Sent SIGKILL signal
+INFO - Server force stopped
+INFO - Cleaned up PID file
+
+# 服务未运行
+INFO - Stopping WiFi-DensePose API server...
+INFO - Server is not running
+```
+
+### 7.4 POSIX 信号参考
+
+```python
+import errno
+
+# 常见错误码
+errno.EPERM   = 1   # Operation not permitted (权限不足)
+errno.ESRCH   = 3   # No such process (进程不存在)
+errno.EINVAL  = 22  # Invalid argument (无效信号)
+
+# 信号编号
+signal.SIGHUP  = 1   # Hangup
+signal.SIGINT  = 2   # Interrupt (Ctrl+C)
+signal.SIGKILL = 9   # Kill (不可捕获)
+signal.SIGTERM = 15  # Termination (默认终止信号)
+```
