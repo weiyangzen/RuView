@@ -1,7 +1,7 @@
 # Research Blueprint Checklist
 
 Project: `RuView`
-Generated at: 2026-04-05 08:43:16 +0800
+Generated at: 2026-04-05 08:44:41 +0800
 
 Notes: code-only scope. Includes code files plus directories that contain code. Excludes docs, research outputs, dependency caches, and generated runtime paths.
 Legend: `[ ]` pending, `[x]` researched.
@@ -1218,7 +1218,7 @@ Legend: `[ ]` pending, `[x]` researched.
 - [x] [FILE] v1/tests/unit/test_csi_extractor_tdd.py
 - [x] [FILE] v1/tests/unit/test_csi_extractor_tdd_complete.py
 - [x] [FILE] v1/tests/unit/test_csi_processor.py
-- [ ] [FILE] v1/tests/unit/test_csi_processor_tdd.py
+- [x] [FILE] v1/tests/unit/test_csi_processor_tdd.py
 - [x] [FILE] v1/tests/unit/test_csi_standalone.py
 - [x] [FILE] v1/tests/unit/test_densepose_head.py
 - [x] [FILE] v1/tests/unit/test_esp32_binary_parser.py
