@@ -250,3 +250,6 @@ v1/src/sensing/mac_wifi
 # Local build scripts
 firmware/esp32-csi-node/build_firmware.batdata/
 models/
+# MIT Zen No Claude v1.0 — private local cryptographic receipts (GDPR data minimization)
+.aegis/attestation.receipt.json
+.aegis/attestation.receipt.json.sig
